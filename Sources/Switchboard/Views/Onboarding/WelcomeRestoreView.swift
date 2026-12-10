@@ -256,7 +256,7 @@ struct WelcomeRestoreView: View {
                             Image(systemName: picked == name ? "largecircle.fill.circle" : "circle")
                                 .foregroundStyle(picked == name ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(Timetable.date(b["created"].int64).formatted(date: .complete, time: .shortened))
+                                Text(Timetable.date(b["created"].timeMs).formatted(date: .complete, time: .shortened))
                                 Text(newer ? "Made by a newer Switchboard (\(b["build"].string)): update this server to restore it"
                                            : "\(Self.size(b["size"].int64)) · Switchboard \(b["build"].string)")
                                     .font(.caption).foregroundStyle(newer ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))

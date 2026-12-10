@@ -6,6 +6,7 @@ import SwiftUI
 struct DockPulls: View {
     @Environment(AppStore.self) private var store
     @State private var raw: [JSON] = []
+    @State private var seq = 0
     @State private var loaded = false
     @State private var error = ""
     @State private var scope = DockArtifacts.Scope.chat
@@ -24,7 +25,7 @@ struct DockPulls: View {
         VStack(spacing: 0) {
             DockHeader(title: lean ? "Open pull requests" : "Pull requests",
                        detail: lean ? "\(shown.count) open" : DockRules.prSummary(shown)) {
-                DockIconButton(label: "Check again on GitHub/GitLab", symbol: "arrow.clockwise") { Task { await load() } }
+                DockIconButton(label: "Check again on GitHub/GitLab", symbol: "arrow.clockwise") { Task { await load(refresh: true) } }
             }
             Picker("Scope", selection: $scope) {
                 ForEach(DockArtifacts.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -120,12 +121,18 @@ struct DockPulls: View {
         return n == 1 ? "Show the project's request" : "Show the project's \(n) requests"
     }
 
-    private func load() async {
+    private func load(refresh: Bool = false) async {
         guard let c = store.client, let pid = store.currentProjectID else { return }
+        seq += 1
+        let mine = seq
         do {
-            raw = try await c.get("/projects/\(pid)/pulls").array
+            // refresh=1 asks GitHub/GitLab again; without it the server answers from what it holds
+            let list = try await c.get("/projects/\(pid)/pulls", query: refresh ? ["refresh": "1"] : [:]).array
+            guard mine == seq else { return }  // a newer answer is on its way or here
+            raw = list
             error = ""
         } catch {
+            guard mine == seq else { return }
             self.error = error.localizedDescription
         }
         loaded = true
@@ -177,7 +184,7 @@ struct DockPRChips: View {
     var body: some View {
         let open = pr["state"].string == "open"
         let watched = pr["checked"].int64 > 0
-        let mr = pr["kind"].string == "gitlab" || pr["url"].string.contains("/merge_requests/")
+        let mr = ["gitlab", "merge_request"].contains(pr["kind"].string) || pr["url"].string.contains("/merge_requests/")
         FlowChips {
             chip(stateWord, Self.stateColor(pr), filled: true)
             if open && watched {

@@ -639,6 +639,7 @@ private struct OpenRouterModelsSheet: View {
     @State private var onlyPicked = false
     @State private var loading = true
     @State private var saving = false
+    @State private var initial: Set<String> = []
     @State private var err = ""
 
     var shown: [JSON] {
@@ -668,7 +669,9 @@ private struct OpenRouterModelsSheet: View {
                 Text("\(picked.count) chosen").foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(saving)
+                Button("Save") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    // never on an empty catalog: saving nothing would remove every model of it
+                    .disabled(saving || loading || catalog.isEmpty || picked == initial)
             }
             .padding(12)
         }
@@ -704,6 +707,7 @@ private struct OpenRouterModelsSheet: View {
             let j = try await c.get("/providers/\(provider.id)/catalog", query: fresh ? ["fresh": "1"] : [:])
             catalog = j.array
             if picked.isEmpty { picked = Set(catalog.filter { $0["enabled"].bool }.map { $0["id"].string }) }
+            initial = picked
             err = ""
         } catch { err = error.localizedDescription }
         loading = false

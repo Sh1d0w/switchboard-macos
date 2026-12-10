@@ -40,8 +40,9 @@ final class DockStore {
     var comments: [String: [JSON]] = [:]
     var composers: [String: ReviewComposer] = [:]  // "thread|repo|path"
     var overall: [String: String] = [:]
-    var reviewPush = false
-    var reviewPR = false
+    /// Per chat: a permission ticked in one chat's review never goes with another's.
+    var reviewPush: [String: Bool] = [:]
+    var reviewPR: [String: Bool] = [:]
     var selectedRepo: [String: String] = [:]
     var selectedFile: [String: String] = [:]
 
@@ -168,10 +169,10 @@ final class DockStore {
 
     func sendReview(_ store: AppStore, _ tid: String) async {
         let n = drafts(tid).count
-        let body: JSON = ["body": .string(overall[tid] ?? ""), "grant": ["push": .bool(reviewPush), "pr": .bool(reviewPR)],
+        let body: JSON = ["body": .string(overall[tid] ?? ""), "grant": ["push": .bool(reviewPush[tid] ?? false), "pr": .bool(reviewPR[tid] ?? false)],
                           "drafts": true, "comments": []]
         if await reviewCall(store, tid, "POST", "", body: body) != nil {
-            overall[tid] = nil; reviewPush = false; reviewPR = false
+            overall[tid] = nil; reviewPush[tid] = nil; reviewPR[tid] = nil
             store.toast(n == 1 ? "Review sent: 1 comment" : "Review sent: \(n) comments")
         }
     }

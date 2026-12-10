@@ -280,7 +280,9 @@ final class OnbAutomationsModel {
                                  : try await c.call("PATCH", "/automations/\(id)", body: body)
                 isNew = false
                 selectedID = a["id"].string
-                base = AutomationDraft(a); draft = base; baseRev = a["rev"].int
+                base = AutomationDraft(a); baseRev = a["rev"].int
+                // edits typed while it saved stay; otherwise show what the server kept
+                if draft == d { draft = base }
                 conflict = false; escArmed = false
                 upsert(a)
                 loadSpec()

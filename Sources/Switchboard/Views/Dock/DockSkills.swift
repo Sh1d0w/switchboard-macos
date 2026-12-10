@@ -202,6 +202,11 @@ struct DockSkillDetail: View {
             }
         }
         .task(id: name + source) { await load() }
+        // an agent saved this skill: show the new text
+        .onReceive(NotificationCenter.default.publisher(for: .dockEvent)) { n in
+            guard let e = (n.object as? DockEventBox)?.event, e.type == "skill_saved", e.payload["name"].string == name else { return }
+            Task { await load() }
+        }
     }
 
     private func load() async {

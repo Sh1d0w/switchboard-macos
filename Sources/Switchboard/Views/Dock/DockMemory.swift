@@ -129,6 +129,7 @@ struct DockMemoryFile: View {
     @State private var name = "notes/"
     @State private var editing = false
     @State private var loading = false
+    @State private var loaded = false
     @State private var saving = false
     @State private var error = ""
 
@@ -150,7 +151,8 @@ struct DockMemoryFile: View {
                         .disabled(saving)
                         .help("Save (⌘S)")
                 } else if !isNew {
-                    Button("Edit") { text = content; editing = true }
+                    // only over a file that loaded: editing an empty stand-in would save it empty
+                    Button("Edit") { text = content; editing = true }.disabled(!loaded || loading)
                     if !DockRules.memoryKept(path) {
                         DockArmedButton(title: "Delete", symbol: "trash") { Task { await remove() } }
                             .labelStyle(.iconOnly)
@@ -191,6 +193,12 @@ struct DockMemoryFile: View {
         }
         .onChange(of: editing) { _, now in DockStore.shared.editHolds = now ? .memory : nil }
         .onDisappear { if DockStore.shared.editHolds == .memory { DockStore.shared.editHolds = nil } }
+        // an agent wrote to this file: show it, unless it's being edited
+        .onReceive(NotificationCenter.default.publisher(for: .dockEvent)) { n in
+            guard let e = (n.object as? DockEventBox)?.event, e.type == "memory_write", !editing, !isNew,
+                  e.payload["path"].string == path else { return }
+            Task { await load() }
+        }
         .task {
             path = ref.isNew ? "" : ref.path
             if ref.isNew { text = "# \n"; editing = true; DockStore.shared.editHolds = .memory } else { await load() }
@@ -207,6 +215,7 @@ struct DockMemoryFile: View {
         defer { loading = false }
         do {
             content = try await c.get(url(path))["content"].string
+            loaded = true
             error = ""
         } catch { self.error = error.localizedDescription }
     }

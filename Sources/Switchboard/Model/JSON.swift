@@ -86,6 +86,22 @@ enum JSON: Hashable, Sendable {
         }
     }
     var intOrNil: Int? { if case .number(let n) = self, n.isFinite { return JSON.clampInt(n) } else { return nil } }
+    /// A time as Unix milliseconds: a number of ms, or an RFC 3339 string (Go's time.Time).
+    var timeMs: Int64 {
+        switch self {
+        case .number: return int64
+        case .string(let s):
+            if let n = Int64(s) { return n }
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let d = f.date(from: s) { return Int64(d.timeIntervalSince1970 * 1000) }
+            f.formatOptions = [.withInternetDateTime]
+            if let d = f.date(from: s) { return Int64(d.timeIntervalSince1970 * 1000) }
+            return 0
+        default: return 0
+        }
+    }
+
     /// A number as Int without trapping: NaN is 0, out-of-range values clamp.
     static func clampInt(_ n: Double) -> Int {
         guard n.isFinite else { return 0 }

@@ -81,7 +81,7 @@ struct ArmedButton: View {
                 action()
             } else {
                 armedAt = now
-                Task { try? await Task.sleep(for: .seconds(3)); armedAt = nil }
+                Task { try? await Task.sleep(for: .seconds(3)); if armedAt == now { armedAt = nil } }
             }
         } label: {
             if armedAt != nil {

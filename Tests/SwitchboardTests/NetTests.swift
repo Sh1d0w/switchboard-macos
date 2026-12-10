@@ -94,3 +94,12 @@ import Testing
         #expect(throws: Never.self) { try local.routeCheck() }
     }
 }
+
+@Suite struct JSONTimeTests {
+    @Test func rfc3339AndMs() throws {
+        let j = try JSON(data: Data(#"{"a":"2026-03-01T10:00:00Z","b":"2026-03-01T10:00:00.250+02:00","c":1700000000000}"#.utf8))
+        #expect(j["a"].timeMs == 1_772_359_200_000)
+        #expect(j["b"].timeMs == 1_772_352_000_250)
+        #expect(j["c"].timeMs == 1_700_000_000_000)
+    }
+}

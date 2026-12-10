@@ -265,7 +265,7 @@ struct BackupsPane: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack {
-                            Text(Fmt.when(b["created"].int64))
+                            Text(Fmt.when(b["created"].timeMs))
                             if i == 0 { Tag(text: "latest", color: .accentColor) }
                         }
                         Text("\(Fmt.bytes(b["size"].int64)) · Switchboard \(b["build"].string)").font(.caption).foregroundStyle(.secondary)
@@ -397,7 +397,7 @@ private struct RestoreSection: View {
                     ForEach(Array(backups.enumerated()), id: \.offset) { i, b in
                         let newer = (SemVer.compare(b["build"].string, store.whoami["version"].string) ?? 0) > 0
                         VStack(alignment: .leading) {
-                            Text(Fmt.when(b["created"].int64) + (i == 0 ? "  (latest)" : ""))
+                            Text(Fmt.when(b["created"].timeMs) + (i == 0 ? "  (latest)" : ""))
                             Text(newer ? "Made by a newer Switchboard (\(b["build"].string)): update this server to restore it"
                                  : "\(Fmt.bytes(b["size"].int64)) · Switchboard \(b["build"].string)").font(.caption).foregroundStyle(newer ? .yellow : .secondary)
                         }

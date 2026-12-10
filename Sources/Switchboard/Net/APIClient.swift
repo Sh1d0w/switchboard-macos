@@ -51,7 +51,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.timeoutIntervalForRequest = 60
-        cfg.timeoutIntervalForResource = stream ? 60 * 60 * 24 * 365 : 600
+        cfg.timeoutIntervalForResource = stream ? 60 * 60 * 24 * 365 : 900  // above the longest per-call wait (12 min)
         cfg.httpAdditionalHeaders = ["Switchboard-Client-Api": "\(Self.clientApi)", "Accept-Encoding": "gzip"]
         cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)

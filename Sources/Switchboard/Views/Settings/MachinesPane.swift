@@ -240,6 +240,7 @@ private struct MachineInspectSheet: View {
     @State private var storageErr = ""
     @State private var measuring = false
     @State private var cleaning = ""
+    @State private var armedClean = ""
     @State private var err = ""
 
     var body: some View {
@@ -302,7 +303,13 @@ private struct MachineInspectSheet: View {
     @ViewBuilder private var storageSection: some View {
         Section {
             if measuring && !storage.exists { HStack { ProgressView().controlSize(.small); Text("Measuring… (up to two minutes on a big machine)") } }
-            if !storageErr.isEmpty { Text(storageErr).foregroundStyle(.secondary) }
+            if !storageErr.isEmpty {
+                Text(storageErr).foregroundStyle(.secondary)
+                // Tidy needs no reading; not offered to a machine that must be updated first
+                if !storage.exists, !storageErr.lowercased().contains("update this machine") {
+                    HStack { Spacer(); cleanButton("Tidy up now", kind: "tidy", id: "", ok: true) }
+                }
+            }
             if storage.exists {
                 let t = storage["totals"], d = storage["disk"]
                 LabeledContent("Disk") { Text("\(Fmt.bytes(d["free"].int64)) free of \(Fmt.bytes(d["total"].int64))").monospacedDigit() }
@@ -319,7 +326,7 @@ private struct MachineInspectSheet: View {
                 ForEach(storage["images"].array, id: \.self) { im in
                     item(title: im["project_name"].string.isEmpty ? (im["names"].strings.first ?? "untagged image") : "\(im["project_name"].string) image",
                          sub: "\(im["kind"].string)\(im["current"].bool ? " · current" : "")\(im["in_use"].bool ? " · in use" : "") · frees \(Fmt.bytes(im["unique"].int64)) of \(Fmt.bytes(im["size"].int64))",
-                         clean: im["clean"], kind: "image", id: im["id"].string)
+                         clean: im["clean"], kind: "image", id: im["id"].string, about: im)
                 }
                 ForEach(storage["projects"].array, id: \.self) { p in
                     item(title: p["name"].string.isEmpty ? p["id"].string : p["name"].string,
@@ -336,7 +343,7 @@ private struct MachineInspectSheet: View {
         }
     }
 
-    private func item(title: String, sub: String, clean: JSON, kind: String, id: String, extra: (String, String)? = nil) -> some View {
+    private func item(title: String, sub: String, clean: JSON, kind: String, id: String, extra: (String, String)? = nil, about: JSON = .null) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
@@ -345,18 +352,44 @@ private struct MachineInspectSheet: View {
             }
             Spacer()
             if let extra { cleanButton(extra.0, kind: extra.1, id: id, ok: true) }
-            cleanButton(kind == "chat_cache" ? "Clear cache" : "Clean up", kind: kind, id: id, ok: clean["ok"].bool)
+            cleanButton(kind == "chat_cache" ? "Clear cache" : "Clean up", kind: kind, id: id, ok: clean["ok"].bool, about: about)
+                .help(clean["ok"].bool ? clean["note"].string : clean["why_not"].string)
         }
     }
 
-    private func cleanButton(_ title: String, kind: String, id: String, ok: Bool) -> some View {
-        Button {
-            clean(kind, id)
+    /// A clean-up asks once more, saying what it costs (as the desktop words it).
+    private func cleanButton(_ title: String, kind: String, id: String, ok: Bool, about: JSON = .null) -> some View {
+        let key = kind + ":" + id
+        let armed = armedClean == key
+        return Button(role: .destructive) {
+            if armed {
+                armedClean = ""
+                clean(kind, id)
+            } else {
+                armedClean = key
+                Task { try? await Task.sleep(for: .seconds(3)); if armedClean == key { armedClean = "" } }
+            }
         } label: {
-            if cleaning == kind + id { ProgressView().controlSize(.small) } else { Text(title) }
+            if cleaning == kind + id { ProgressView().controlSize(.small) }
+            else if armed { Text(Self.confirmFor(kind, about)).foregroundStyle(.red) }
+            else { Text(title) }
         }
         .controlSize(.small)
-        .disabled(!ok || !cleaning.isEmpty)
+        .disabled(!ok || !cleaning.isEmpty || measuring)
+    }
+
+    static func confirmFor(_ kind: String, _ item: JSON) -> String {
+        switch kind {
+        case "image":
+            if !item["current"].bool { return "Remove? Nothing starts from it" }
+            return item["pulled"].bool ? "Remove? Pulled again next start" : "Remove? Rebuilt next start (minutes)"
+        case "project": return "Remove? Fetched again next start"
+        case "project_cache": return "Empty? Refilled when needed"
+        case "chat_cache": return "Clear? Made again when needed"
+        case "build_cache": return "Clear? Builds redo their steps"
+        case "tidy": return "Tidy now?"
+        default: return "Confirm"
+        }
     }
 
     private func loadUsage() async {
@@ -369,6 +402,7 @@ private struct MachineInspectSheet: View {
     private func loadStorage(refresh: Bool) async {
         guard let c = store.client else { return }
         measuring = true
+        armedClean = ""
         do {
             storage = try await c.call("GET", "/machines/\(machine.id)/storage", query: refresh ? ["refresh": "1"] : [:], timeout: 180)
             storageErr = ""

@@ -233,7 +233,11 @@ struct UsagePane: View {
             let j = try await c.get("/usage", query: ["days": "\(days)"])
             rows = Self.rows(j).sorted { $0.cost != $1.cost ? $0.cost > $1.cost : ($0.input + $0.output) > ($1.input + $1.output) }
             err = ""
-        } catch { err = error.localizedDescription; rows = [] }
+        } catch {
+            // a period switch cancels the earlier read: not an error
+            if error is CancellationError || Task.isCancelled { return }
+            err = error.localizedDescription; rows = []
+        }
         loaded = true
     }
 

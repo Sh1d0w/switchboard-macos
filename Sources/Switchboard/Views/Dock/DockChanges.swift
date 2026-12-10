@@ -497,8 +497,8 @@ struct DockReviewBar: View {
                 .onSubmit { send(left) }
             HStack(spacing: 8) {
                 Text("Allow:").font(.caption).foregroundStyle(.secondary)
-                Toggle("push", isOn: Binding(get: { dock.reviewPush }, set: { dock.reviewPush = $0 }))
-                Toggle("open PR/MR", isOn: Binding(get: { dock.reviewPR }, set: { dock.reviewPR = $0 }))
+                Toggle("push", isOn: Binding(get: { dock.reviewPush[tid] ?? false }, set: { dock.reviewPush[tid] = $0 }))
+                Toggle("open PR/MR", isOn: Binding(get: { dock.reviewPR[tid] ?? false }, set: { dock.reviewPR[tid] = $0 }))
                 Spacer()
                 DockArmedButton(title: "Discard", armedTitle: "Discard all?") {
                     Task { busy = true; await dock.discardDrafts(store, tid); busy = false }
