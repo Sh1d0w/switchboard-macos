@@ -1,0 +1,91 @@
+import Foundation
+import Observation
+
+struct DashPull: Identifiable, Hashable {
+    var projectID: String
+    var pr: PullRequest
+    var id: String { projectID + "/" + pr.id }
+}
+
+/// What the Dashboard fetches itself (on open, on a scope change and on the reload button):
+/// today's usage, every scoped project's pull requests and each machine's live reading. The
+/// todo steps of active chats are fanned out into `store.todos` (kept live by todo_update).
+@MainActor @Observable final class DashboardModel {
+    var scope = ""  // "" every project, else a project id
+    var now = Date()
+    var usage: [JSON] = []
+    var pulls: [DashPull] = []
+    var machUsage: [String: JSON] = [:]
+    @ObservationIgnored private var gen = 0
+    @ObservationIgnored private var todosInFlight: Set<String> = []
+
+    var todayCost: Double { usage.reduce(0) { $0 + $1["cost"].double } }
+    var todayIn: Int { usage.reduce(0) { $0 + $1["input"].int } }
+    var todayOut: Int { usage.reduce(0) { $0 + $1["output"].int } }
+    var todayRequests: Int { usage.reduce(0) { $0 + $1["requests"].int } }
+
+    func refresh(_ store: AppStore) async {
+        gen += 1
+        let mine = gen
+        now = Date()
+        guard let c = store.client else { return }
+        loadTodos(store)
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                if let j = try? await c.get("/usage", query: ["days": "1"]), mine == self.gen { self.usage = j.array }
+            }
+            group.addTask { @MainActor in await store.loadAutomations() }
+            group.addTask { @MainActor in await self.loadPulls(store, c, mine) }
+            group.addTask { @MainActor in await self.loadMachines(store, c, mine) }
+        }
+    }
+
+    private func loadPulls(_ store: AppStore, _ c: APIClient, _ mine: Int) async {
+        let ps = scope.isEmpty ? store.projects : store.projects.filter { $0.id == scope }
+        var acc: [DashPull] = []
+        await withTaskGroup(of: [DashPull].self) { group in
+            for p in ps {
+                group.addTask { @MainActor in
+                    guard let j = try? await c.get("/projects/\(p.id)/pulls") else { return [] }
+                    return j.array.map { DashPull(projectID: p.id, pr: PullRequest($0)) }
+                }
+            }
+            for await part in group { acc += part }
+        }
+        if mine == gen { pulls = acc }  // (a newer refresh counts its own replies)
+    }
+
+    private func loadMachines(_ store: AppStore, _ c: APIClient, _ mine: Int) async {
+        await store.loadMachines()
+        var mu: [String: JSON] = [:]
+        await withTaskGroup(of: (String, JSON?).self) { group in
+            for m in store.machines where m.online {
+                let id = m.id
+                group.addTask { @MainActor in
+                    let enc = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+                    return (id, try? await c.get("/machines/\(enc)/usage"))  // (503 while it can't be read)
+                }
+            }
+            for await (id, j) in group { if let j { mu[id] = j } }
+        }
+        if mine == gen { machUsage = mu }
+    }
+
+    /// GET /threads/{id} for the chats at work, needing you or queued whose steps aren't known
+    /// yet (idle and done chats show their status, not a step).
+    func loadTodos(_ store: AppStore) {
+        guard let c = store.client else { return }
+        for t in store.threads.values where !t.archived && store.todos[t.id] == nil && !todosInFlight.contains(t.id) {
+            let st = ScreensLogic.boardState(store.stateOf(t))
+            guard st == .working || st == .needs || st == .queued else { continue }
+            todosInFlight.insert(t.id)
+            let id = t.id
+            Task {
+                defer { todosInFlight.remove(id) }
+                if let j = try? await c.get("/threads/\(id)"), store.todos[id] == nil {
+                    store.todos[id] = j["todos"].array.enumerated().map { TodoItem($1, index: $0) }
+                }
+            }
+        }
+    }
+}
