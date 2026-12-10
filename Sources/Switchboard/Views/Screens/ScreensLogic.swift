@@ -1,0 +1,178 @@
+import Foundation
+
+/// The Dashboard's and Needs you's pure rules and wording (DashboardPage.qml, Ui.qml,
+/// InboxPopup.qml), kept apart from the views so they can be tested.
+enum ScreensLogic {
+    // MARK: Numbers
+
+    static func fmtTokens(_ n: Int) -> String {
+        if n >= 1_000_000 { return String(format: "%.2fM", Double(n) / 1_000_000) }
+        if n >= 1_000 { return "\(Int((Double(n) / 1_000).rounded()))K" }
+        return "\(n)"
+    }
+
+    static func fmtCost(_ c: Double) -> String { String(format: "$%.2f", c) }
+
+    // MARK: Header
+
+    static func greeting(hour: Int) -> String {
+        hour < 5 ? "Working late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
+    }
+
+    static func headline(greeting: String, needs: Int, working: Int) -> String {
+        if needs > 0 { return "\(greeting). \(needs) waiting on you, \(working) at work." }
+        if working > 0 { return "\(greeting). \(working) at work, nothing waiting on you." }
+        return "\(greeting). All quiet."
+    }
+
+    /// Local midnight of the day `now` falls in, in unix milliseconds.
+    static func dayStart(_ now: Date, calendar: Calendar = .current) -> Int64 {
+        Int64(calendar.startOfDay(for: now).timeIntervalSince1970 * 1000)
+    }
+
+    // MARK: Board
+
+    /// The Dashboard's state for a chat: the sidebar's, with starting counted as working
+    /// (Backend::stateOf on the desktop).
+    static func boardState(_ s: AgentState) -> AgentState { s == .starting ? .working : s }
+
+    struct Board: Equatable {
+        var working = 0, needs = 0, queued = 0, idle = 0, doneToday = 0
+    }
+
+    /// The five tiles: states of the live (not archived) chats, and the chats finished today
+    /// (archived ones too: finishing a chat archives it).
+    static func board(live: [(ChatThread, AgentState)], every: [ChatThread], dayStart: Int64) -> Board {
+        var b = Board()
+        for (_, s) in live {
+            switch boardState(s) {
+            case .working: b.working += 1
+            case .needs: b.needs += 1
+            case .queued: b.queued += 1
+            case .idle: b.idle += 1
+            default: break
+            }
+        }
+        b.doneToday = finishedToday(every, dayStart: dayStart).count
+        return b
+    }
+
+    static func finishedToday(_ chats: [ChatThread], dayStart: Int64) -> [ChatThread] {
+        chats.filter { $0.status == "done" && $0.updated >= dayStart }.sorted { $0.updated > $1.updated }
+    }
+
+    // MARK: Needs you items
+
+    /// A Needs you item's symbol and the word on its button (Ui.inboxLook).
+    static func inboxLook(kind: String) -> (symbol: String, action: String) {
+        switch kind {
+        case "question": return ("questionmark.circle", "Answer")
+        case "mcp_auth": return ("person.badge.key", "Sign in")
+        case "automation": return ("calendar.badge.clock", "Open")
+        default: return ("checkmark.shield", "Review")
+        }
+    }
+
+    /// A Needs you item in one line (Ui.inboxTitle).
+    static func inboxTitle(kind: String, bodyText: String, body: JSON) -> String {
+        if kind == "question" {
+            return String(bodyText.split(separator: "\n", omittingEmptySubsequences: false).first ?? "")
+        }
+        if kind == "mcp_auth" {
+            let n = body["server_name"].string
+            return "\(n.isEmpty ? "A connected tool" : n) needs you to sign in again"
+        }
+        if kind == "automation" {
+            return body["action"].string == "automations_paused" ? "Automations paused after a restore"
+                : "Automation couldn't start: \(body["name"].string)"
+        }
+        let action = body["action"].string
+        if action.isEmpty { return "Approval" }
+        if action == "push_branch" || action == "push" {
+            return body["chat_branch"].string.isEmpty ? "Approval · push" : "Approval · push \(body["chat_branch"].string)"
+        }
+        let names = ["pr": "pull request", "pull_request": "pull request", "open_pull_request": "pull request",
+                     "automation_save": "an automation", "automation_failed": "a failed automation",
+                     "automations_paused": "paused automations", "bootstrap_save": "the bootstrap script",
+                     "mcp_call": "a tool call", "tool": "a command", "skill_save": "a skill",
+                     "skill_import": "a skill", "skill_delete": "deleting a skill"]
+        return "Approval · \(names[action] ?? action)"
+    }
+
+    /// The word over an item's card in Needs you.
+    static func kindWord(kind: String, action: String) -> String {
+        if kind == "automation" || action == "automation_save" { return "Automation" }
+        if kind == "mcp_auth" { return "Sign-in" }
+        return kind == "approval" ? "Approval" : "Question"
+    }
+
+    /// How Needs you answers an item: which card or row it gets.
+    enum InboxForm: Equatable { case question, git, mcp, skill, automationSave, bootstrap, automationNotice, signIn }
+
+    static func inboxForm(kind: String, action: String) -> InboxForm {
+        switch kind {
+        case "question": return .question
+        case "mcp_auth": return .signIn
+        case "automation": return action == "automation_save" ? .automationSave : .automationNotice
+        default:
+            switch action {
+            case "mcp_call": return .mcp
+            case "skill_save", "skill_import", "skill_delete": return .skill
+            case "automation_save": return .automationSave
+            case "automation_failed", "automations_paused": return .automationNotice
+            case "bootstrap_save": return .bootstrap
+            default: return .git
+            }
+        }
+    }
+
+    // MARK: Pull requests
+
+    struct PRLook: Equatable { var text: String; var symbol: String; var tone: Tone }
+    enum Tone: Equatable { case ok, bad, merged, plain }
+
+    static func prLook(state: String, draft: Bool) -> PRLook {
+        if state == "merged" { return PRLook(text: "Merged", symbol: "arrow.triangle.merge", tone: .merged) }
+        if state == "closed" { return PRLook(text: "Closed", symbol: "xmark.circle", tone: .bad) }
+        if draft { return PRLook(text: "Draft", symbol: "arrow.triangle.pull", tone: .plain) }
+        return PRLook(text: "Open", symbol: "arrow.triangle.pull", tone: .ok)
+    }
+
+    static func checksShort(_ s: String) -> String {
+        ["passing": "passing", "failing": "failing", "pending": "running", "none": "no checks"][s] ?? ""
+    }
+
+    /// Open first, then merged, then closed; newest number first within each.
+    static func sortPulls<T>(_ list: [T], state: (T) -> String, number: (T) -> Int) -> [T] {
+        let ord = ["open": 0, "merged": 1, "closed": 2]
+        return list.sorted {
+            let a = ord[state($0)] ?? 3, b = ord[state($1)] ?? 3
+            return a != b ? a < b : number($0) > number($1)
+        }
+    }
+
+    // MARK: Machines
+
+    struct MachineReading: Equatable {
+        var cpu: Double = 0, mem: Double = 0, disk: Double = 0
+        var hasDisk = false, diskLow = false
+        var memUsed: Int64 = 0, memTotal: Int64 = 0, diskFree: Int64 = 0, diskTotal: Int64 = 0
+    }
+
+    /// cpu, memory and the disk Docker keeps images on (else the first), from
+    /// GET /machines/{id}/usage; low below 5 GiB free.
+    static func reading(_ u: JSON) -> MachineReading {
+        var r = MachineReading()
+        r.cpu = u["cpu"]["percent"].double / 100
+        r.memUsed = u["memory"]["used"].int64; r.memTotal = u["memory"]["total"].int64
+        r.mem = r.memTotal > 0 ? Double(r.memUsed) / Double(r.memTotal) : 0
+        let disks = u["disks"].array
+        if let d = disks.first(where: { $0["roles"].strings.contains("docker") }) ?? disks.first {
+            r.hasDisk = true
+            r.diskFree = d["free"].int64; r.diskTotal = d["total"].int64
+            r.disk = r.diskTotal > 0 ? 1 - Double(r.diskFree) / Double(r.diskTotal) : 0
+            r.diskLow = r.diskTotal > 0 && r.diskFree < 5 * 1024 * 1024 * 1024
+        }
+        return r
+    }
+}
