@@ -144,6 +144,19 @@ struct AutomationsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func rowsOf(_ rows: [Automation], _ m: OnbAutomationsModel) -> some View {
+        ForEach(rows) { a in
+            OnbAutomationRow(a: a, model: m)
+                .tag(a.id)
+                .contextMenu {
+                    Button(a.enabled ? "Pause" : "Resume") { m.setEnabled(a.id, !a.enabled) }
+                    Button("Run Now") { m.runNow(a.id) }
+                    Divider()
+                    Button("Delete…", role: .destructive) { deleteAsk = a }
+                }
+        }
+    }
+
     @ViewBuilder
     private func list(_ m: OnbAutomationsModel) -> some View {
         let rows = m.visible
@@ -175,17 +188,11 @@ struct AutomationsView: View {
                     .tag("__new")
                 }
                 ForEach(groups, id: \.id) { g in
-                    Section(g.name) {
-                        ForEach(g.rows) { a in
-                            OnbAutomationRow(a: a, model: m)
-                                .tag(a.id)
-                                .contextMenu {
-                                    Button(a.enabled ? "Pause" : "Resume") { m.setEnabled(a.id, !a.enabled) }
-                                    Button("Run Now") { m.runNow(a.id) }
-                                    Divider()
-                                    Button("Delete…", role: .destructive) { deleteAsk = a }
-                                }
-                        }
+                    // one project's list has no header (an empty one would leave a blank strip)
+                    if g.name.isEmpty {
+                        rowsOf(g.rows, m)
+                    } else {
+                        Section(g.name) { rowsOf(g.rows, m) }
                     }
                 }
             }

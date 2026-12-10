@@ -82,12 +82,15 @@ struct ChatHeader: View {
                 }
                 if chat.isMain {
                     Text("plans and delegates · base sb/main").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .layoutPriority(-1)
                 } else if !t.branch.isEmpty {
                     Text(t.branch).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)
+                        .layoutPriority(-1)
                 }
                 if let m = store.machines.first(where: { $0.id == t.machineID }), !t.machineID.isEmpty, m.name != "" {
-                    Text("on \(m.name)").font(.callout).foregroundStyle(.secondary)
+                    Text("on \(m.name)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        .layoutPriority(-1)
                 }
                 if let s = chat.stats, s.limit > 0 { ContextGauge(stats: s) }
                 TimersChip(chat: chat)
@@ -123,6 +126,11 @@ struct ChatHeader: View {
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
+            // never ask the window for more room than there is: with the inspector open the
+            // chat column can be narrower than all the header's controls, and a minimum width
+            // the split view can't meet makes AppKit re-run layout until it gives up (a crash)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
             .background(.bar)
         }
     }
