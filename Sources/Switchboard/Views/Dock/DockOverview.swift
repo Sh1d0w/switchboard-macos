@@ -347,7 +347,7 @@ struct DockOverview: View {
     private func prRow(_ p: PullRequest) -> some View {
         let j = Self.json(p)
         let g = DockPRChips.glyph(j)
-        return Button { if let u = URL(string: p.url), !p.url.isEmpty { store.openLink(u) } } label: {
+        return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 DockPRChips.stateIcon(j).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
@@ -360,13 +360,16 @@ struct DockOverview: View {
                     .foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if store.threads[p.threadID] != nil {
-                    DockIconButton(label: "Open the agent's chat", symbol: "bubble.left") { store.openChat(p.threadID) }
-                }
             }
-            .modifier(RowStyle())
+            .contentShape(Rectangle())
+            .onTapGesture { if let u = URL(string: p.url), !p.url.isEmpty { store.openLink(u) } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isLink)
+            if store.threads[p.threadID] != nil {
+                DockIconButton(label: "Open the agent's chat", symbol: "bubble.left") { store.openChat(p.threadID) }
+            }
         }
-        .buttonStyle(.plain)
+        .modifier(RowStyle())
     }
 
     static func json(_ p: PullRequest) -> JSON {

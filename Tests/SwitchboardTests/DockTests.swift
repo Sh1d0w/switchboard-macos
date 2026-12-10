@@ -182,3 +182,23 @@ import Testing
         #expect(DockOverview.inboxWords(a).1 == "Approval · push branch sb/x" && DockOverview.inboxWords(a).2 == "Review")
     }
 }
+
+/// Against a scratch server (SB_DOCK_TEST_ADDR, with SB_DOCK_TEST_PROJECT seeded with
+/// notes/my note.md, an artifact and the skill release-notes); skipped otherwise.
+@Suite struct DockServerTests {
+    static let addr = ProcessInfo.processInfo.environment["SB_DOCK_TEST_ADDR"]
+    static let project = ProcessInfo.processInfo.environment["SB_DOCK_TEST_PROJECT"] ?? ""
+
+    @Test(.enabled(if: addr != nil)) func memoryPathArtifactCountSkills() async throws {
+        let c = APIClient(base: URL(string: Self.addr!)!)
+        try await c.prepare(confirmedName: true)
+        let f = try await c.get("/projects/\(Self.project)/memory/" + DockRules.path("notes/my note.md"))
+        #expect(f["path"].string == "notes/my note.md")
+        let (_, resp) = try await c.callFull("GET", "/projects/\(Self.project)/artifacts", query: ["limit": "1"])
+        #expect((Int(resp.value(forHTTPHeaderField: "X-Total-Count") ?? "") ?? 0) >= 1)
+        let skills = try await c.get("/projects/\(Self.project)/skills")
+        #expect(skills.array.contains { $0["name"].string == "release-notes" })
+        let one = try await c.get("/projects/\(Self.project)/skills/\(DockRules.segment("release-notes"))", query: ["source": "project"])
+        #expect(!one["version"].string.isEmpty)
+    }
+}

@@ -152,13 +152,14 @@ struct DockDiffReview: View {
     let truncated: Bool
     @State private var selStart: Int? = nil
     @State private var selEnd: Int? = nil
+    @State private var cache = DiffCache()
 
     private var dock: DockStore { DockStore.shared }
     private var path: String { file["path"].string }
     private var key: String { dock.composerKey(tid, repo, path) }
 
     var body: some View {
-        let rows = DiffParse.parse(file["patch"].string)
+        let rows = cache.rows(file["patch"].string)
         let comments = (dock.comments[tid] ?? []).filter { $0["repo"].string == repo && $0["path"].string == path }
         let placed = place(comments, rows)
         let box = dock.composers[key]
@@ -253,6 +254,16 @@ struct DockDiffReview: View {
     }
 }
 
+/// The last patch parsed, so typing in a comment box doesn't parse the diff again.
+final class DiffCache {
+    private var patch: String? = nil
+    private var parsed: [DiffRow] = []
+    func rows(_ p: String) -> [DiffRow] {
+        if p != patch { patch = p; parsed = DiffParse.parse(p) }
+        return parsed
+    }
+}
+
 /// The comment box: Add to review (⌘↩) / Start a review, Send now (⇧⌘↩), Cancel (Esc).
 struct DockReviewComposerView: View {
     @Environment(AppStore.self) private var store
@@ -262,6 +273,7 @@ struct DockReviewComposerView: View {
     let onDone: () -> Void
     @State private var busy = false
     @State private var preview = false
+    @State private var armedCancel = false
 
     private var dock: DockStore { DockStore.shared }
 
@@ -284,7 +296,7 @@ struct DockReviewComposerView: View {
                         .frame(maxWidth: .infinity, minHeight: 60, alignment: .topLeading)
                 } else {
                     TextField("Ask a question or ask for a change… (Markdown)", text: Binding(
-                        get: { dock.composers[key]?.text ?? "" }, set: { dock.composers[key]?.text = $0 }), axis: .vertical)
+                        get: { dock.composers[key]?.text ?? "" }, set: { dock.composers[key]?.text = $0; armedCancel = false }), axis: .vertical)
                         .lineLimit(3...12)
                         .textFieldStyle(.roundedBorder)
                 }
@@ -296,8 +308,14 @@ struct DockReviewComposerView: View {
                 .toggleStyle(.checkbox).font(.caption)
                 HStack {
                     Spacer()
-                    Button("Cancel") { dock.composers[key] = nil; onDone() }
-                        .keyboardShortcut(.cancelAction)
+                    // With text, Esc (or Cancel) asks once more: "again to discard".
+                    Button(armedCancel ? "Discard?" : "Cancel") {
+                        let empty = box.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        if empty || armedCancel { dock.composers[key] = nil; armedCancel = false; onDone() } else { armedCancel = true }
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .foregroundStyle(armedCancel ? Color.red : Color.primary)
+                    .help(armedCancel ? "Esc again to discard" : "Cancel (Esc)")
                     Button("Send now") { run { await dock.sendNow(store, tid, key) } }
                         .keyboardShortcut(.return, modifiers: [.command, .shift])
                         .help("Send just this comment to the agent now (⇧⌘↩)")

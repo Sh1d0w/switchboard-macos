@@ -137,14 +137,13 @@ struct DockMemoryFile: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                DockIconButton(label: "Back to the memory list", symbol: "chevron.left") {
-                    if !editing || text == content { onClose() } else { editing = false }
-                }
+                DockIconButton(label: editing ? "Save or cancel the edit first." : "Back to the memory list", symbol: "chevron.left") { onClose() }
+                    .disabled(editing)
                 Image(systemName: DockRules.memoryIcon(isNew ? name : path)).foregroundStyle(.secondary)
                 Text(isNew ? "New note" : path).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if editing {
-                    Button("Cancel") { cancel() }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") { cancel() }.help("Discard the edit")
                     Button("Save") { Task { await save() } }
                         .keyboardShortcut("s", modifiers: .command)
                         .buttonStyle(.borderedProminent)
@@ -190,9 +189,11 @@ struct DockMemoryFile: View {
                 }
             }
         }
+        .onChange(of: editing) { _, now in DockStore.shared.editHolds = now ? .memory : nil }
+        .onDisappear { if DockStore.shared.editHolds == .memory { DockStore.shared.editHolds = nil } }
         .task {
             path = ref.isNew ? "" : ref.path
-            if ref.isNew { text = "# \n"; editing = true } else { await load() }
+            if ref.isNew { text = "# \n"; editing = true; DockStore.shared.editHolds = .memory } else { await load() }
         }
     }
 

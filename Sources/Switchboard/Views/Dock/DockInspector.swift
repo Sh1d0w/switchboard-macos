@@ -14,7 +14,7 @@ struct DockInspector: View {
         VStack(spacing: 0) {
             Picker("Panel", selection: Binding(get: { store.dock ?? .overview }, set: { store.dock = $0 })) {
                 ForEach(DockPanel.allCases) { p in
-                    Label(p.title, systemImage: p.symbol).labelStyle(.iconOnly)
+                    Image(systemName: p.symbol)
                         .help("\(p.title) (\(Self.shortcut(p)))")
                         .accessibilityLabel(p.title)
                         .tag(p)
@@ -22,7 +22,8 @@ struct DockInspector: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
+            Text(panel.title).font(.caption).foregroundStyle(.secondary).padding(.bottom, 2)
 
             Group {
                 switch panel {
@@ -42,7 +43,7 @@ struct DockInspector: View {
         }
         .task(id: tid) {
             seenEvents = store.chat?.events.count ?? 0
-            DockStore.shared.seen = max(DockStore.shared.seen, store.lastEventID)
+            DockStore.shared.floor = max(DockStore.shared.floor, store.lastEventID)
             guard !tid.isEmpty, !isLean else { return }
             try? await Task.sleep(for: .milliseconds(250))
             if Task.isCancelled { return }
@@ -51,11 +52,19 @@ struct DockInspector: View {
             await DockStore.shared.loadReview(store, tid)
         }
         // Until the app's event handler posts .dockEvent, the open chat's own events stand in.
-        .onChange(of: store.chat?.events.count ?? 0) { _, n in
+        .onChange(of: store.chat?.events.count ?? 0) { _, _ in
             guard let chat = store.chat else { return }
+            let n = chat.events.count
             let from = min(seenEvents, n)
             seenEvents = n
             for e in chat.events[from..<n] { DockStore.shared.event(e) }
+        }
+        // An edit (a memory file, a skill) holds its panel: the picker, the keys and closing wait.
+        .onChange(of: store.dock) { old, new in
+            if let held = DockStore.shared.editHolds, new != held, old == held {
+                store.dock = held
+                store.toast("Save or cancel the edit first.")
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .dockEvent)) { n in
             guard let e = (n.object as? DockEventBox)?.event else { return }

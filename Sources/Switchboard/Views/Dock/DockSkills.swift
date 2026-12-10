@@ -305,7 +305,6 @@ struct DockSkillEditor: View {
                     .font(.headline).lineLimit(1)
                 Spacer()
                 Button("Cancel") { page = name.isEmpty ? .list : .skill(name: name, source: copy ? "system" : "project") }
-                    .keyboardShortcut(.cancelAction)
                 Button("Save") { Task { await save() } }
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
@@ -351,6 +350,8 @@ struct DockSkillEditor: View {
             }
             .formStyle(.grouped)
         }
+        .onAppear { DockStore.shared.editHolds = .skills }
+        .onDisappear { if DockStore.shared.editHolds == .skills { DockStore.shared.editHolds = nil } }
         .task {
             guard !loaded else { return }
             loaded = true

@@ -47,15 +47,23 @@ final class DockStore {
 
     // MARK: Events
 
-    /// The highest event id passed on.
-    @ObservationIgnored var seen: Int64 = 0
+    /// Stored events at or below this id are history (read when a chat opened), not news.
+    @ObservationIgnored var floor: Int64 = 0
+    @ObservationIgnored private var recent: [Int64] = []
+    /// While a memory file or a skill is being edited, the panel holds ("Save or cancel the edit first.").
+    var editHolds: DockPanel? = nil
     static let types: Set<String> = ["memory_write", "skill_saved", "skill_deleted", "review_changed", "review_reply", "user_message"]
 
-    /// Passes a stream event the panels care about on as `.dockEvent`, once per id. Called by
-    /// the app's event handler (AppStore.handle) and, for the open chat, by the inspector.
+    /// Passes a stream event the panels care about on as `.dockEvent`, once per stored id
+    /// (transient ones, id 0, always). Called by the app's event handler (AppStore.handle) and,
+    /// for the open chat, by the inspector.
     func event(_ e: StreamEvent) {
-        guard Self.types.contains(e.type), e.id > seen else { return }
-        seen = e.id
+        guard Self.types.contains(e.type) else { return }
+        if e.id > 0 {
+            if e.id <= floor || recent.contains(e.id) { return }
+            recent.append(e.id)
+            if recent.count > 200 { recent.removeFirst(recent.count - 200) }
+        }
         NotificationCenter.default.post(name: .dockEvent, object: DockEventBox(e))
     }
 
