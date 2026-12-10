@@ -156,7 +156,9 @@ import UniformTypeIdentifiers
 
     func linkRequested(_ u: URL) {
         if u.scheme?.lowercased() == "artifact" { store.openLink(u); return }
-        pendingLink = u
+        // The first request stands until the user answers it: a page can't swap the address
+        // under the pointer on its way to the button.
+        if pendingLink == nil { pendingLink = u }
     }
 
     // MARK: - Editing
@@ -275,6 +277,7 @@ import UniformTypeIdentifiers
             let file = ArtifactFiles.unique(dir.appendingPathComponent(downloadName(f.ext)))
             do {
                 try Data(text.utf8).write(to: file, options: .withoutOverwriting)
+                Quarantine.mark(file)
                 store.toast("Saved \(file.lastPathComponent) to Downloads", action: "Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
                 }
@@ -309,6 +312,7 @@ import UniformTypeIdentifiers
                 guard let text = await self.fileText(f) else { return }
                 do {
                     try Data(text.utf8).write(to: file)
+                    Quarantine.mark(file)
                     self.store.toast("Saved \(file.lastPathComponent)")
                 } catch { self.store.toast("Not saved: " + error.localizedDescription, error: true) }
             }
@@ -320,7 +324,7 @@ import UniformTypeIdentifiers
     private func fileText(_ f: ArtifactFiles.Format) async -> String? {
         guard let d = doc else { return nil }
         switch f.from {
-        case "page": return d.page
+        case "page": return Sandbox.exportPage(d.page)
         case "svg": return await mermaidSVG()
         default: return d.kind == "html" ? Sandbox.exportPage(d.content) : d.content
         }

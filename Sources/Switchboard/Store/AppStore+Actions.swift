@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import AppKit
 import Foundation
 
@@ -230,10 +231,25 @@ import Foundation
                 panel.nameFieldStringValue = BlobCache.pictureName(name, mime: mime)
                 if panel.runModal() == .OK, let u = panel.url {
                     try data.write(to: u)
+                    Quarantine.mark(u)
                     toast("Saved " + u.lastPathComponent, action: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
                 }
             } catch { toast("Not saved: " + error.localizedDescription, error: true) }
         }
+    }
+}
+
+/// Marks a file the app wrote from server or agent content as downloaded, so Gatekeeper and
+/// the "downloaded from the internet" check apply when it (or what it unpacks to) is opened.
+enum Quarantine {
+    static func mark(_ url: URL) {
+        var u = url
+        var v = URLResourceValues()
+        v.quarantineProperties = [
+            kLSQuarantineAgentNameKey as String: "Switchboard",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+        ]
+        try? u.setResourceValues(v)
     }
 }
 
@@ -257,10 +273,10 @@ actor BlobCache {
 
     static func pictureName(_ name: String, mime: String) -> String {
         let ext = ["image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/bmp": "bmp"][mime]
-        var base = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+            ?? UTType(mimeType: mime)?.preferredFilenameExtension ?? "bin"
+        var base = ArtifactFiles.clean(name).replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         while base.hasPrefix(".") { base.removeFirst() }
         if base.isEmpty { base = "image" }
-        guard let ext else { return base }
         let cur = (base as NSString).pathExtension.lowercased()
         if cur == ext || (ext == "jpg" && cur == "jpeg") { return base }
         return base + "." + ext
@@ -279,6 +295,7 @@ actor BlobCache {
     }
 
     func file(sha: String, name: String, client: APIClient) async throws -> URL {
+        guard APIClient.validSha(sha) else { throw AppError.message("Not a file of this server") }
         let url = dir.appendingPathComponent("\(sha)-\(Self.safeName(name))")
         if FileManager.default.fileExists(atPath: url.path) {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -286,6 +303,7 @@ actor BlobCache {
         }
         let d = try await data(sha: sha, client: client)
         try d.write(to: url, options: .atomic)
+        Quarantine.mark(url)
         return url
     }
 

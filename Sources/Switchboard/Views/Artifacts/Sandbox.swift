@@ -37,7 +37,9 @@ enum Sandbox {
         let re = try! NSRegularExpression(pattern: #"^\s*(<!--[\s\S]*?-->\s*)*<!doctype[^>]*>"#, options: [.caseInsensitive])
         let ns = html as NSString
         let at = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)).map { $0.range.location + $0.range.length } ?? 0
-        return ns.substring(to: at) + meta + ns.substring(from: at)
+        // Ours first, always: a page's own leading comments and doctype are dropped, so no comment
+        // trick can push the policy into a place where it doesn't apply.
+        return "<!doctype html>" + meta + ns.substring(from: at)
     }
 
     /// The page asks for the app's theme: `<meta name="switchboard-theme">` in its head (not in a
@@ -199,7 +201,12 @@ enum Sandbox {
     static let noRTC = """
     (function(){['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceCandidate','RTCSessionDescription','RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver'].forEach(function(n){
     try{Object.defineProperty(window,n,{value:undefined,writable:false,configurable:false})}catch(e){}});
-    try{if(navigator.mediaDevices)Object.defineProperty(navigator,'mediaDevices',{value:undefined,configurable:false})}catch(e){}})();
+    try{if(navigator.mediaDevices)Object.defineProperty(navigator,'mediaDevices',{value:undefined,configurable:false})}catch(e){}
+    try{Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:false})}catch(e){}
+    try{var ex=Document.prototype.execCommand;Object.defineProperty(Document.prototype,'execCommand',{value:function(c){var k=String(c).toLowerCase();if(k==='copy'||k==='cut'||k==='paste')return false;return ex.apply(this,arguments)},writable:false,configurable:false})}catch(e){}
+    ['copy','cut','paste'].forEach(function(t){window.addEventListener(t,function(e){e.stopImmediatePropagation()},true)});
+    try{['WebGLRenderingContext','WebGL2RenderingContext'].forEach(function(n){Object.defineProperty(window,n,{value:undefined,writable:false,configurable:false})});
+    var gc=HTMLCanvasElement.prototype.getContext;Object.defineProperty(HTMLCanvasElement.prototype,'getContext',{value:function(t){if(/webgl|gpu/i.test(String(t)))return null;return gc.apply(this,arguments)},writable:false,configurable:false})}catch(e){}})();
     """
 }
 
@@ -295,6 +302,8 @@ final class SandboxWKWebView: WKWebView {
     private func load(_ source: String, kind: String, canvas: Bool, key k: String) async {
         let rules = await Sandbox.ruleList()
         guard k == key else { return }
+        // No request filter, no page: never run it with less than the full sandbox.
+        guard let rules else { tearDown(); return }
         tearDown()
         onReplaced()
         stopped = false
@@ -318,7 +327,7 @@ final class SandboxWKWebView: WKWebView {
         config.allowsAirPlayForMediaPlayback = false
         config.suppressesIncrementalRendering = true  // nothing half-drawn shows
         let ucc = config.userContentController
-        if let rules { ucc.add(rules) }
+        ucc.add(rules)
         ucc.addUserScript(WKUserScript(source: Sandbox.noRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         let world = WKContentWorld.world(name: "switchboard-app")
         ucc.addUserScript(WKUserScript(source: Sandbox.userHook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))

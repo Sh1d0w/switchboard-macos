@@ -65,7 +65,7 @@ enum ServerAddress {
             scheme == "http" || scheme == "https", let host = c.host, !host.isEmpty,
             c.path.isEmpty, c.user == nil, c.password == nil, c.query == nil, c.fragment == nil
         else { return nil }
-        return url
+        return scheme + url.dropFirst(c.scheme!.count)
     }
 
     /// https, or http to this computer or a mesh IP (fine); http to a name (resolve: fine only

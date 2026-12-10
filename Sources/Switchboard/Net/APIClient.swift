@@ -38,7 +38,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         super.init()
         _session = makeSession()
         _streamSession = makeSession(stream: true)
-        if base.scheme == "http", let host = base.host(percentEncoded: false), let ip = ServerAddress.ip(host), !ip.isLoopback {
+        if base.scheme?.lowercased() == "http", let host = base.host(percentEncoded: false), let ip = ServerAddress.ip(host), !ip.isLoopback {
             routeAddress = ip
         }
     }

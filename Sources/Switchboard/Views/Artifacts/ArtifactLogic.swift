@@ -282,7 +282,7 @@ enum CanvasLine: Equatable {
                 boards.append(Board(id: id, title: t.isEmpty ? id : t))
             }
             let image = j["can"].array.contains { $0.stringOrNil == "image" }
-            return .ready(version: v.isFinite ? Int(v) : 1, boards: boards, image: image)
+            return .ready(version: v.isFinite ? JSON.clampInt(v) : 1, boards: boards, image: image)
         case "pick":
             let id = j["id"].string
             guard partOK(id) else { return nil }
