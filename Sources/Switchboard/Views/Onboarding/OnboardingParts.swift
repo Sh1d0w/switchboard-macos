@@ -64,11 +64,8 @@ struct OnbChoiceCard: View {
         Button(action: pick) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Image(systemName: symbol)
-                        .font(.title3)
-                        .foregroundStyle(on ? tint : .secondary)
-                        .frame(width: 30, height: 30)
-                        .background((on ? tint : Color.secondary).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    IconTile(symbol: symbol, color: on ? tint : .gray, size: 30)
+                        .saturation(on ? 1 : 0.6)
                     Spacer()
                     Image(systemName: on ? "largecircle.fill.circle" : "circle")
                         .foregroundStyle(on ? tint : .secondary)
@@ -80,8 +77,7 @@ struct OnbChoiceCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(on ? AnyShapeStyle(tint.opacity(0.09)) : AnyShapeStyle(.background.secondary), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? tint.opacity(0.6) : Color.secondary.opacity(hover ? 0.35 : 0.15)))
+            .cardSurface(radius: 12, tint: on ? tint : nil, stroke: on ? tint.opacity(0.6) : hover ? Color.secondary.opacity(0.35) : nil)
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)

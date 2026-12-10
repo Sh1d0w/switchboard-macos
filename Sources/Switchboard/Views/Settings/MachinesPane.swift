@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Settings → Machines: the pool chats run on, each machine's settings, its live usage and
-/// storage, and adding one (install by hand: a command and a one-time token).
+/// storage, and adding one: over SSH from here (the server's install command, run there), or
+/// by hand with a command and a one-time token.
 struct MachinesPane: View {
     @Environment(AppStore.self) private var store
     @State private var err = ""
@@ -11,6 +12,7 @@ struct MachinesPane: View {
     @State private var labels = ""
     @State private var added: JSON = .null
     @State private var busy = false
+    @State private var ssh = MachineSetup()
 
     static let uninstallTip = "It leaves the pool and uninstalls itself: its chat containers, the images it pulled or built, its project copies and chat files, its token and its service go. Uncommitted work there is lost. Docker and Tailscale stay. To only pause it, turn Runs chats off."
 
@@ -109,7 +111,9 @@ struct MachinesPane: View {
             Text(local ? "This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines)."
                  : "Any Linux computer with Docker on the server's network (\(net["kind"].string)).")
                 .font(.callout).foregroundStyle(.secondary)
-            if added.exists {
+            if added.exists && (ssh.running || ssh.exitCode != nil) {
+                sshProgress
+            } else if added.exists {
                 Text("On “\(added["machine"]["name"].string)” (Linux with Docker, on the server's network), run this and paste the token when it asks:")
                 CopyRow(label: "Command", value: added["install"].string)
                 CopyRow(label: "Token", value: added["token"].string)
@@ -125,11 +129,20 @@ struct MachinesPane: View {
             } else {
                 TextField("Name", text: $name, prompt: Text("Machine name"))
                 TextField("Labels", text: $labels, prompt: Text("Labels (optional), separated by commas"))
+                TextField("SSH address", text: $ssh.target, prompt: Text("me@box (to set it up from here)"))
+                if let p = RemoteShell.targetProblem(ssh.target), !ssh.target.isEmpty {
+                    Label(p, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                }
                 HStack {
-                    Text("Setting a machine up over SSH needs swbctl on this computer; install it by hand instead.")
+                    Text("Over SSH, with your key: it needs Docker and systemd there, on the server's network.")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Install it by hand", action: add).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                    Button("Install it by hand") { add(viaSSH: false) }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                    Button { add(viaSSH: true) } label: { Label("Set Up over SSH", systemImage: "terminal.fill") }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || busy || local
+                                  || RemoteShell.targetProblem(ssh.target) != nil)
                 }
             }
         } header: { Text("Add a machine") }
@@ -151,7 +164,49 @@ struct MachinesPane: View {
         }
     }
 
-    private func add() {
+    @ViewBuilder private var sshProgress: some View {
+        HStack(spacing: 10) {
+            IconTile(symbol: ssh.succeeded ? "checkmark" : ssh.failed ? "exclamationmark" : "terminal.fill",
+                     color: ssh.succeeded ? .green : ssh.failed ? .red : .indigo, size: 26)
+            Text(ssh.succeeded ? "“\(added["machine"]["name"].string)” joined the pool"
+                 : ssh.failed ? "Setting up \(ssh.target) stopped" : "Setting up \(ssh.target)…").font(.headline)
+            Spacer()
+            if ssh.running { ProgressView().controlSize(.small); Button("Stop") { ssh.cancel() } }
+        }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(ssh.log.enumerated()), id: \.offset) { i, l in
+                        Text(l).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).id(i)
+                    }
+                }
+                .padding(8)
+            }
+            .frame(height: 140)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+            .onChange(of: ssh.log.count) { proxy.scrollTo(ssh.log.count - 1, anchor: .bottom) }
+        }
+        ForEach(Array(ssh.advice.enumerated()), id: \.offset) { _, a in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.text).font(.callout)
+                if !a.command.isEmpty { CopyRow(label: "Command", value: a.command) }
+            }
+        }
+        if ssh.failed {
+            Text("You can also run it there by hand:").font(.callout)
+            CopyRow(label: "Command", value: added["install"].string)
+            CopyRow(label: "Token", value: added["token"].string)
+        }
+        HStack {
+            Spacer()
+            if ssh.failed {
+                Button("Try Again") { ssh.start(install: added["install"].string, token: added["token"].string) }
+            }
+            Button("Done") { added = .null; ssh.exitCode = nil; ssh.log = [] }.disabled(ssh.running)
+        }
+    }
+
+    private func add(viaSSH: Bool) {
         guard let c = store.client else { return }
         busy = true
         let ls = labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -159,6 +214,7 @@ struct MachinesPane: View {
             do {
                 added = try await c.call("POST", "/machines", body: ["name": .string(name.trimmingCharacters(in: .whitespaces)), "labels": .array(ls.map { .string($0) })])
                 name = ""; labels = ""; err = ""
+                if viaSSH { ssh.start(install: added["install"].string, token: added["token"].string) }
             } catch { err = error.localizedDescription }
             busy = false
             await store.loadMachines()
