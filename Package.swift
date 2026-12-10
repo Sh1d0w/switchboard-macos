@@ -13,6 +13,8 @@ let package = Package(
             name: "Switchboard",
             dependencies: [.product(name: "Markdown", package: "swift-markdown")],
             path: "Sources/Switchboard",
+            exclude: ["Views/Artifacts/Resources/mermaid.LICENSE"],
+            resources: [.copy("Views/Artifacts/Resources/mermaid.min.js")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(

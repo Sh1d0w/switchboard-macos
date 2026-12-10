@@ -243,13 +243,14 @@ struct PullRequest: Identifiable, Hashable, Sendable {
     var reviews: Int
     var changesRequested: Bool
     var updated: Int64
+    var checked: Int64
     var id: String { "\(repo)#\(number)" }
     init(_ j: JSON) {
         threadID = j["thread_id"].string; repo = j["repo"].string; kind = j["kind"].string
         number = j["number"].int; url = j["url"].string; title = j["title"].string; branch = j["branch"].string
         base = j["base"].string; state = j["state"].string; draft = j["draft"].bool; checks = j["checks"].string
         conflict = j["conflict"].bool; reviews = j["reviews"].int; changesRequested = j["changes_requested"].bool
-        updated = j["updated"].int64
+        updated = j["updated"].int64; checked = j["checked"].int64
     }
 }
 
@@ -264,12 +265,13 @@ struct ArtifactSummary: Identifiable, Hashable, Sendable {
     var updated: Int64
     var size: Int
     var by: String
+    var versions: Int
     var snippet: String
     init(_ j: JSON) {
         id = j["id"].string; projectID = j["project_id"].string; threadID = j["thread_id"].string
         title = j["title"].string; kind = j["kind"].string; version = j["version"].int
         created = j["created"].int64; updated = j["updated"].int64; size = j["size"].int
-        by = j["by"].string; snippet = j["snippet"].string
+        by = j["author"].stringOrNil ?? j["by"].string; versions = j["versions"].int; snippet = j["snippet"].string
     }
 }
 

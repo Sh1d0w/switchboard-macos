@@ -86,7 +86,13 @@ struct AppCommands: Commands {
                 .disabled(store.currentProject == nil)
             Divider()
             ForEach(Array(zip(DockPanel.allCases, ["o", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
-                Button(panel.title) { store.dock = store.dock == panel ? nil : panel }
+                Button(panel.title) {
+                    if panel == .changes, store.dock != .changes, store.chat?.thread?.isCoordinator == true {
+                        store.toast("The coordinator doesn't change code itself. Open one of its agents to see what it changed.")
+                        return
+                    }
+                    store.dock = store.dock == panel ? nil : panel
+                }
                     .keyboardShortcut(KeyEquivalent(Character(key)), modifiers: [.command, .shift])
                     .disabled(store.chat == nil)
             }

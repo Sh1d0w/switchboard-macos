@@ -138,6 +138,14 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         try await callFull(method, path, body: body, query: query, timeout: timeout).0
     }
 
+    /// Raw bytes of a GET (a skill's file, say).
+    func raw(_ path: String, query: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+        try routeCheck()
+        let (d, r) = try await perform(makeRequest("GET", path, query: query))
+        guard (200..<300).contains(r.statusCode) else { throw AppError.http(r.statusCode, "HTTP \(r.statusCode)", .null) }
+        return (d, r)
+    }
+
     func get(_ path: String, query: [String: String] = [:]) async throws -> JSON {
         try await call("GET", path, query: query)
     }

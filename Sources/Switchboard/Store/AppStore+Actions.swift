@@ -173,6 +173,10 @@ import Foundation
     }
 
     func openArtifact(_ id: String, fromLink: Bool = false) {
+        if openArtifactID != id, ArtifactViewerModel.shared.holds {
+            toast("Save or cancel the edit (or send the comment) first.")
+            return
+        }
         Task {
             do {
                 let j = try await api().get("/artifacts/\(id)")

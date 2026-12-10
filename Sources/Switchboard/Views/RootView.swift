@@ -64,6 +64,11 @@ struct RootView: View {
         .sheet(item: $store.projectSettingsFor) { p in ProjectEditor(project: p) }
         .sheet(isPresented: $store.showAutomations) { AutomationsView() }
         .sheet(isPresented: $store.showArtifactsBrowser) { ArtifactsBrowser() }
+        .sheet(isPresented: Binding(get: { store.openArtifactID != nil }, set: { if !$0 { store.openArtifactID = nil } })) {
+            ArtifactPanel()
+                .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 700)
+                .presentationSizing(.fitted)
+        }
         .sheet(isPresented: Binding(get: { store.meshQuestion != nil }, set: { if !$0 { store.meshQuestion = nil } })) {
             MeshConfirmSheet()
         }
@@ -201,8 +206,16 @@ struct TooOldView: View {
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
             } else {
                 Text("This server is too old for this app").font(.title2)
-                Text("Update the server on its computer with `swbctl server update`, or with Settings → Server once it's updated.")
+                Text(ServerUpdate.canUpdate(store)
+                     ? "Update it from here: the app fetches the signed release, checks it and installs it."
+                     : "Update the server on its computer with `swbctl server update`.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+                if ServerUpdate.canUpdate(store) {
+                    let u = ServerUpdater.shared
+                    Button(u.running ? u.progress : "Update Server") { u.start(store) }
+                        .buttonStyle(.borderedProminent).disabled(u.running)
+                    if !u.error.isEmpty { Text(u.error).foregroundStyle(.red).font(.callout).frame(maxWidth: 460) }
+                }
             }
             Text("Server \(store.whoami["version"].string) · level \(store.whoami["api_min"].string)–\(store.whoami["api"].string); this app speaks level \(APIClient.clientApi)")
                 .font(.caption).foregroundStyle(.secondary)

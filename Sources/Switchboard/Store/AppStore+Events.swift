@@ -103,6 +103,11 @@ import Foundation
             break
         }
 
+        DockStore.shared.event(e)
+        if ["advisor", "backup", "backup_config", "websearch"].contains(e.type) {
+            NotificationCenter.default.post(name: .init("sb.settings.\(e.type)"), object: nil)
+        }
+
         // Unread: in a chat that isn't open.
         if ["assistant_text", "question", "subagent_finished"].contains(e.type), e.threadID != openThreadID, e.id > 0 {
             threads[e.threadID]?.unread = true
