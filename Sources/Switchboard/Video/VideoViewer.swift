@@ -41,6 +41,7 @@ private struct VideoViewerBody: View {
     @Bindable var model: VideoViewerModel
     @Bindable var artifact: ArtifactViewerModel
     @FocusState private var noteFocused: Bool
+    @FocusState private var stageFocused: Bool
     @State private var wide = false  // F: the sidebar hidden, the picture as big as the window allows
 
     var body: some View {
@@ -61,11 +62,14 @@ private struct VideoViewerBody: View {
             }
         }
         .focusable()
+        .focused($stageFocused)
         .focusEffectDisabled()
+        .onAppear { stageFocused = true }  // the keys work as it opens
         .onKeyPress(phases: .down) { k in noteFocused ? .ignored : key(k) }
         .background {
             // Ctrl+Enter sends from anywhere, the note field too
-            Button("") { model.send() }.keyboardShortcut(.return, modifiers: .control).hidden()
+            Button("") { model.send() }.keyboardShortcut(.return, modifiers: .control)
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         }
     }
 

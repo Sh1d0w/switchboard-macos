@@ -21,6 +21,8 @@ final class VideoNotesStore {
         /// The client id of a send under way, kept for its retries.
         var clientID: String? = nil
         var clientText: String? = nil
+        /// Words typed but not yet added, by version (kept when the viewer closes).
+        var typing: [String: String]? = nil
     }
 
     private(set) var entries: [String: Entry] = [:]
@@ -57,6 +59,17 @@ final class VideoNotesStore {
         save(id, e)
     }
 
+    func typing(_ id: String, version: Int) -> String { entry(id).typing?[String(version)] ?? "" }
+
+    func setTyping(_ id: String, version: Int, _ text: String) {
+        var e = entry(id)
+        guard (e.typing?[String(version)] ?? "") != text else { return }
+        var t = e.typing ?? [:]
+        t[String(version)] = text.isEmpty ? nil : text
+        e.typing = t.isEmpty ? nil : t
+        save(id, e)
+    }
+
     func setClient(_ id: String, clientID: String?, text: String?) {
         var e = entry(id)
         e.clientID = clientID; e.clientText = text
@@ -81,7 +94,7 @@ final class VideoNotesStore {
 
     private func save(_ id: String, _ e: Entry) {
         entries[id] = e
-        if e.drafts.isEmpty && e.sent.isEmpty && e.clientID == nil {
+        if e.drafts.isEmpty && e.sent.isEmpty && e.clientID == nil && e.typing == nil {
             try? FileManager.default.removeItem(at: url(id)); return
         }
         if let d = try? JSONEncoder().encode(e) { try? d.write(to: url(id), options: .atomic) }

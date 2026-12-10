@@ -25,6 +25,17 @@ enum BlobDownload {
             return dest
         }
         let part = dest.appendingPathExtension("part")
+        // one download a file at a time: a second caller waits for the first (the viewer and a save)
+        let (task, owner) = await Inflight.shared.join(sha) {
+            Task { try await fetch(sha: sha, part: part, dest: dest, size: size, client: client, progress: progress) }
+        }
+        if owner { defer { Task { await Inflight.shared.end(sha) } } ; return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } }
+        return try await task.value
+    }
+
+    private static func fetch(sha: String, part: URL, dest: URL, size: Int64, client: APIClient,
+                              progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URL {
+        let fm = FileManager.default
         var tries = 0
         while true {
             do {
@@ -49,6 +60,18 @@ enum BlobDownload {
         try fm.moveItem(at: part, to: dest)
         Quarantine.mark(dest)
         return dest
+    }
+
+    private actor Inflight {
+        static let shared = Inflight()
+        private var tasks: [String: Task<URL, Error>] = [:]
+        func join(_ sha: String, _ make: () -> Task<URL, Error>) -> (Task<URL, Error>, Bool) {
+            if let t = tasks[sha] { return (t, false) }
+            let t = make()
+            tasks[sha] = t
+            return (t, true)
+        }
+        func end(_ sha: String) { tasks[sha] = nil }
     }
 
     static func hash(_ url: URL) throws -> String {

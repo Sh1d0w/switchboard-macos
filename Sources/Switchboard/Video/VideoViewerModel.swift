@@ -34,7 +34,7 @@ final class VideoViewerModel {
     var area: [Double]? = nil
     var rangeIn: Double? = nil
     var rangeOut: Double? = nil
-    var text = ""
+    var text = "" { didSet { if editing == nil { VideoNotesStore.shared.setTyping(artifactID, version: doc.version, text) } } }
     var editing: UUID? = nil  // a queued note being changed
     var selected: UUID? = nil
 
@@ -52,6 +52,7 @@ final class VideoViewerModel {
         self.doc = doc
         self.manifest = manifest
         latestVersion = max(latest, doc.version)
+        text = VideoNotesStore.shared.typing(doc.id, version: doc.version)
         player.actionAtItemEnd = .pause
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
@@ -82,6 +83,7 @@ final class VideoViewerModel {
         doc = d; manifest = m
         latestVersion = max(latestVersion, d.version)
         clearMark(); rangeIn = nil; rangeOut = nil; editing = nil; selected = nil
+        text = VideoNotesStore.shared.typing(d.id, version: d.version)
         resumeAt = min(keep, m.duration)
         player.pause()
         startLoading()
