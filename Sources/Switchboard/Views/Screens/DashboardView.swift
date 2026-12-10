@@ -440,10 +440,15 @@ private struct StatTile: View {
             .padding(14)
         }
         .cardSurface(tint: lit ? tone : nil, stroke: lit && state == .needs ? tone.opacity(0.5) : nil)
-        .overlay(alignment: .top) {
-            UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous)
-                .fill(lit ? AnyShapeStyle(tone.gradient) : AnyShapeStyle(Color.secondary.opacity(0.25))).frame(height: 3)
-                .accessibilityHidden(true)
+        .overlay {
+            // the bar follows the card's corners: drawn across the top, clipped to the card
+            VStack(spacing: 0) {
+                Rectangle().fill(lit ? AnyShapeStyle(tone.gradient) : AnyShapeStyle(Color.secondary.opacity(0.25))).frame(height: 3)
+                Spacer(minLength: 0)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(n) \(label)")
