@@ -17,8 +17,9 @@ concurrency:
 jobs:
   build:
     name: Test and build
-    # macOS 26 SDK (Liquid Glass) is required.
-    runs-on: macos-26
+    # The app is built with Xcode 27 (Swift 6.4, macOS 27 SDK); the macos-26 image stops at
+    # Xcode 26.6, which can't build it.
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
@@ -33,16 +34,26 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
           swift --version
+          echo "XCODE_BUILD=$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_ENV"
 
       - name: Cache SwiftPM
         uses: actions/cache@v4
         with:
           path: .build
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
+          # a .build from another Xcode doesn't link with this one
+          key: spm-${{ runner.os }}-${{ env.XCODE_BUILD }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-${{ env.XCODE_BUILD }}-
 
       - name: Test
-        run: swift test
+        # Failures also become annotations, which anyone can read without the job log.
+        run: |
+          set -o pipefail
+          if ! swift test 2>&1 | tee "$RUNNER_TEMP/test.log"; then
+            grep -E "error:|✘|recorded an issue|Fatal error" "$RUNNER_TEMP/test.log" | head -40 | while IFS= read -r line; do
+              echo "::error title=swift test::$line"
+            done
+            exit 1
+          fi
 
       - name: Import signing certificate
         if: env.HAS_CERT == 'true'

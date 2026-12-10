@@ -22,12 +22,12 @@ struct RemoteSetupView: View {
             Text("Switchboard installs itself there with your SSH key: Docker, git and the network if they're missing, then the server as a service that starts with the computer. It may ask for that computer's sudo password.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            LabeledContent("SSH address") {
+            row("SSH address") {
                 TextField("SSH address", text: $setup.target, prompt: Text("me@box or box"))
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { setup.start() }
             }
-            LabeledContent("Its network") {
+            row("Its network") {
                 Picker("Its network", selection: $setup.network) {
                     ForEach(RemoteSetup.Network.allCases) { Text($0.title).tag($0) }
                 }
@@ -38,15 +38,15 @@ struct RemoteSetupView: View {
             case .tailscale:
                 note("Tailscale is installed if needed. If the computer isn't signed in yet, you'll get a sign-in link here.", "network")
             case .headscale:
-                LabeledContent("Headscale server") {
+                row("Headscale server") {
                     TextField("Headscale server", text: $setup.loginServer, prompt: Text("https://hs.example.com"))
                         .textFieldStyle(.roundedBorder)
                 }
             case .mesh:
-                LabeledContent("Mesh interface") {
+                row("Mesh interface") {
                     TextField("Mesh interface", text: $setup.iface, prompt: Text("wg0")).textFieldStyle(.roundedBorder).frame(width: 120)
                 }
-                note("The server listens only on that interface, over plain http that the mesh encrypts.", "lock.shield")
+                note("A WireGuard (or similar) mesh you run yourself. The server listens only on that interface, over plain http that the mesh encrypts.", "lock.shield")
             }
             if !setup.formProblem.isEmpty {
                 Label(setup.formProblem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.sbOrange).font(.callout)
@@ -60,6 +60,15 @@ struct RemoteSetupView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(!setup.canStart)
             }
+        }
+    }
+
+    /// A labelled row: the label keeps one fixed column (so it never wraps, and the rows line
+    /// up), the control takes the rest.
+    private func row<C: View>(_ label: String, @ViewBuilder control: () -> C) -> some View {
+        HStack(spacing: 10) {
+            Text(label).lineLimit(1).frame(width: 130, alignment: .leading)
+            control().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

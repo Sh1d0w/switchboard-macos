@@ -45,7 +45,7 @@ Notification Center when the app is in the background.
 
 ### Set up a server from your Mac
 
-<img src="docs/images/welcome.png" width="100%" alt="The Welcome screen: three choices (Set one up over SSH, recommended; Connect to my server; Set it up by hand). Set one up over SSH is selected, with the SSH address me@homelab, the network picker on Tailscale, and a Set Up Server button.">
+<img src="docs/images/welcome.png" width="100%" alt="The Welcome screen: three choices (Set one up over SSH, recommended; Connect to my server; Set it up by hand). Set one up over SSH is selected, with a field for the SSH address, the network picker (Tailscale, Headscale or Own mesh) on Tailscale, and a Set Up Server button.">
 
 Give it a Linux computer you can SSH into and it does the rest. It downloads the pinned
 `swbctl` release, checks its SHA-256 on your Mac and again over there, installs Docker, git and

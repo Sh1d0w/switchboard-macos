@@ -13,7 +13,7 @@ final class RemoteSetup {
             switch self {
             case .tailscale: return "Tailscale"
             case .headscale: return "Headscale"
-            case .mesh: return "My own mesh (WireGuard…)"
+            case .mesh: return "Own mesh"
             }
         }
     }
