@@ -69,6 +69,8 @@ final class AppStore {
     var compat: Compat = .unknown
     var compatMessage = ""
     var whoami: JSON = .null
+    /// What the server takes in uploads (`GET /uploads/limits`), asked with /whoami and after a reconnect.
+    var uploadLimits = UploadLimits.older
     var health: JSON = .null
     var everLoaded = false
     var meshQuestion: String? = nil
@@ -239,10 +241,19 @@ final class AppStore {
                 if before.blocked { await loadAll(); startStream() }
             }
             if let h = try? await c.get("/health") { health = h }
+            if !compat.blocked { await loadUploadLimits() }
         } catch {
             if let e = error as? AppError, e.status == 426 { compatMessage = e.localizedDescription; compat = .appTooOld; startWhoamiPoll() }
             setDisconnected(error.localizedDescription)
         }
+    }
+
+    /// No API level marks chunked uploads: the probe does (a 404 is an older server).
+    func loadUploadLimits() async {
+        guard let c = client, let (status, j) = try? await c.send("GET", "/uploads/limits", query: [:], body: nil, timeout: 30, progress: nil),
+              status != 0 else { return }  // (not reached: what was known stays)
+        let l = UploadLimits.from(status: status, json: j)
+        if l != uploadLimits { uploadLimits = l }
     }
 
     nonisolated static func compare(api: Int?, apiMin: Int?) -> Compat {

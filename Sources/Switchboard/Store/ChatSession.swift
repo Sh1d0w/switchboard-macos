@@ -15,10 +15,12 @@ struct PendingFile: Identifiable, Equatable {
     var sha: String = ""
     var error: String = ""
     var preview: JSON = .null
+    /// A large file's line while it goes (chunked: "Uploading… 34% · 412 MB of 1.2 GB · …"); "" a small one's.
+    var note = ""
     var uploading: Bool { sha.isEmpty && error.isEmpty }
     var isPicture: Bool { ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].contains(mime) }
     static func == (a: PendingFile, b: PendingFile) -> Bool {
-        a.id == b.id && a.progress == b.progress && a.sha == b.sha && a.error == b.error
+        a.id == b.id && a.progress == b.progress && a.sha == b.sha && a.error == b.error && a.note == b.note
     }
 }
 
@@ -508,27 +510,75 @@ final class ChatSession {
     }
 
     func attach(url: URL) {
-        if files.count >= 10 { store.toast("Up to 10 files a message", error: true); return }
+        let limits = store.uploadLimits
+        if files.count >= limits.maxFiles { store.toast("Up to \(limits.maxFiles) files a message", error: true); return }
         if files.contains(where: { $0.path == url }) { return }
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         var f = PendingFile(name: url.lastPathComponent, path: url, size: size,
                             mime: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
-        if isDir.boolValue { f.error = "Folders can't be attached" }
-        else if size > 20 * 1024 * 1024 { f.error = "Too large (max 20 MB)" }
-        else if size == 0 { f.error = "The file is empty" }
+        f.error = isDir.boolValue ? "Folders can't be attached" : Self.refusal(size: Int64(size), others: files, limits: limits)
         files.append(f)
-        if f.error.isEmpty, let data = try? Data(contentsOf: url) { upload(f.id, data) }
+        guard f.error.isEmpty else { return }
+        if Int64(size) > UploadLimits.small { uploadChunked(f.id, url: url, size: Int64(size), limits: limits) }
+        else if let data = try? Data(contentsOf: url) { upload(f.id, data) }
+        else if let i = files.firstIndex(where: { $0.id == f.id }) { files[i].error = "Can't read this file." }
     }
 
     func attach(data: Data, name: String, mime: String) {
-        if files.count >= 10 { store.toast("Up to 10 files a message", error: true); return }
+        let limits = store.uploadLimits
+        if files.count >= limits.maxFiles { store.toast("Up to \(limits.maxFiles) files a message", error: true); return }
         var f = PendingFile(name: name, path: nil, size: data.count, mime: mime, data: data)
-        if data.count > 20 * 1024 * 1024 { f.error = "Too large (max 20 MB)" }
-        if data.isEmpty { f.error = "The file is empty" }
+        // (pasted bytes go in one request)
+        f.error = Self.refusal(size: Int64(data.count), others: files, limits: limits.chunked ? UploadLimits(maxMessage: limits.maxMessage, chunked: true) : limits)
         files.append(f)
         if f.error.isEmpty { upload(f.id, data) }
+    }
+
+    /// Why a file of this size can't be added, or "".
+    static func refusal(size: Int64, others: [PendingFile], limits: UploadLimits) -> String {
+        let total = others.filter { $0.error.isEmpty }.reduce(size) { $0 + Int64($1.size) }
+        if size > limits.maxFile && !limits.chunked {
+            return "This server takes files up to \(UploadText.limit(limits.maxFile)). Update the server to send larger ones."
+        }
+        if size > limits.maxFile { return "Too large (max \(UploadText.limit(limits.maxFile)))" }
+        if total > limits.maxMessage { return "Too much for one message (max \(UploadText.limit(limits.maxMessage)) in all)" }
+        if size == 0 { return "The file is empty" }
+        return ""
+    }
+
+    /// A large file, in chunks, in its turn.
+    private func uploadChunked(_ id: UUID, url: URL, size: Int64, limits: UploadLimits) {
+        guard let name = files.first(where: { $0.id == id })?.name else { return }
+        let store = self.store, composer = self.composer, thread = threadID
+        let up = ChunkedUpload(threadID: thread, url: url, name: name, size: size, limits: limits) { [weak store] in store?.client }
+        composer.uploads[id] = up
+        func show() {
+            guard let i = composer.files.firstIndex(where: { $0.id == id }) else { return }
+            composer.files[i].note = up.note
+            composer.files[i].progress = size > 0 ? Double(min(max(up.sent, up.offset), size)) / Double(size) : 0
+        }
+        up.onChange = show
+        show()
+        Task {
+            let outcome = await UploadLine.shared.run(up)
+            composer.uploads[id] = nil
+            if let i = composer.files.firstIndex(where: { $0.id == id }) {
+                switch outcome {
+                case .done(let j):
+                    composer.files[i].sha = j["sha"].string; composer.files[i].mime = j["mime"].string
+                    composer.files[i].name = j["name"].string; composer.files[i].size = j["size"].int
+                    composer.files[i].preview = j["preview"]; composer.files[i].note = ""; composer.files[i].progress = 1
+                case .failed(let e): composer.files[i].error = e; composer.files[i].note = ""
+                case .cancelled: break
+                }
+            } else if case .done(let j) = outcome {
+                // removed while it finished: delete it now
+                try? await store.client?.call("DELETE", "/threads/\(thread)/attachments/\(j["sha"].string)")
+            }
+            if closed { if let live = store.chat, live.threadID == thread { live.sendIfQueued() } } else { sendIfQueued() }
+        }
     }
 
     private func upload(_ id: UUID, _ data: Data) {
@@ -565,6 +615,7 @@ final class ChatSession {
     }
 
     func remove(_ f: PendingFile) {
+        composer.uploads.removeValue(forKey: f.id)?.cancel()
         files.removeAll { $0.id == f.id }
         sendIfQueued()
         if !f.sha.isEmpty { Task { try? await store.client?.call("DELETE", "/threads/\(threadID)/attachments/\(f.sha)") } }
@@ -642,6 +693,8 @@ extension Notification.Name {
 final class ComposerState {
     var draft = ""
     var files: [PendingFile] = []
+    /// The large files still going, by file.
+    @ObservationIgnored var uploads: [UUID: ChunkedUpload] = [:]
     var grantPush = false
     var grantPR = false
     var sendQueued = false

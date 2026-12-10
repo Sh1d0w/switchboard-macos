@@ -32,6 +32,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 |---|---|
 | Transcript: every event type, tidy and debug views, work rows, narration folding | **Done.** Tested against the contract's narration table and the desktop's own "narrated turn" test. |
 | Composer: queue, send now (⌘↩), new line (⇧↩), attachments, paste, grants, `/` actions and skills, `@model` mentions, `#` artifact links | **Done.** |
+| Large files: chunked, resumable uploads (COMP-013) | **Done.** Limits from `/uploads/limits` (20 MB and "Update the server" on an older one), 8 MB chunks read from disk, one upload at a time, resume after a drop or restart, 507 final, cancel deletes. |
 | Hex colour swatches and `@color` | **Done.** Swatches in messages and agent markdown, with click to copy. The colour picker is a popover with the system colour panel, a hex field and recent colours. **Adapted:** the composer shows no swatch while you type; macOS text fields can't draw one. |
 | Code blocks: highlight, copy, wrap, fold past 20 lines, long-line cut | **Done.** |
 | Questions, approvals (git, MCP, skill), staged diffs | **Done.** |

@@ -320,3 +320,39 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         return Frame(event: event, data: data.joined(separator: "\n"))
     }
 }
+
+// MARK: - The chunked upload's requests
+
+extension APIClient: UploadTransport {
+    /// (status, JSON); status 0 when the server wasn't reached (a network error, a timeout, the
+    /// route not allowed now). A cancel stops the request under way and throws CancellationError.
+    func send(_ method: String, _ path: String, query: [String: String], body: Data?, timeout: TimeInterval,
+              progress: (@Sendable (Int64) -> Void)?) async throws -> (Int, JSON) {
+        guard (try? routeCheck()) != nil else { return (0, .null) }
+        var r = makeRequest(method, path, query: query, timeout: timeout)
+        do {
+            let (d, resp): (Data, URLResponse)
+            if let body {
+                r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                (d, resp) = try await session.upload(for: r, from: body, delegate: progress.map(SentBytes.init))
+            } else {
+                (d, resp) = try await session.data(for: r)
+            }
+            guard let http = resp as? HTTPURLResponse else { return (0, .null) }
+            return (http.statusCode, (try? JSON(data: d)) ?? .null)
+        } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { throw CancellationError() }
+            return (0, .null)
+        }
+    }
+}
+
+/// A request's bytes sent by now, as they go.
+private final class SentBytes: NSObject, URLSessionTaskDelegate, Sendable {
+    let report: @Sendable (Int64) -> Void
+    init(_ report: @escaping @Sendable (Int64) -> Void) { self.report = report }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        report(totalBytesSent)
+    }
+}

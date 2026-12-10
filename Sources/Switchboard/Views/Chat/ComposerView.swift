@@ -576,7 +576,7 @@ struct AttachmentStrip: View {
                 ForEach(chat.files) { f in
                     ZStack(alignment: .topTrailing) {
                         Group {
-                            if f.isPicture, let d = f.data ?? f.path.flatMap({ try? Data(contentsOf: $0) }), let img = NSImage(data: d) {
+                            if f.isPicture, Int64(f.size) <= UploadLimits.small, let d = f.data ?? f.path.flatMap({ try? Data(contentsOf: $0) }), let img = NSImage(data: d) {
                                 Image(nsImage: img).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay {
                                         if f.uploading {
@@ -591,10 +591,14 @@ struct AttachmentStrip: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(f.name).font(.caption).lineLimit(1).truncationMode(.middle)
                                     if !f.error.isEmpty { Text(f.error).font(.caption2).foregroundStyle(.sbRed).lineLimit(2) }
-                                    else if f.uploading { ProgressView(value: f.progress).controlSize(.mini); Text("Uploading… \(Int(f.progress * 100))%").font(.caption2).foregroundStyle(.secondary) }
+                                    else if f.uploading {
+                                        ProgressView(value: f.progress).controlSize(.mini)
+                                        Text(f.note.isEmpty ? "Uploading… \(Int(f.progress * 100))%" : f.note)
+                                            .font(.caption2).foregroundStyle(.secondary).lineLimit(2).monospacedDigit()
+                                    }
                                     else { Text(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file)).font(.caption2).foregroundStyle(.secondary) }
                                 }
-                                .padding(8).frame(width: 170, height: 64, alignment: .leading)
+                                .padding(8).frame(width: Int64(f.size) > UploadLimits.small ? 230 : 170, height: 64, alignment: .leading)
                                 .background(f.error.isEmpty ? Color.secondary.opacity(0.08) : Color.sbRed.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                             }
                         }
