@@ -88,6 +88,7 @@ import Foundation
         case "artifact", "artifacts_deleted":
             if isOpenProject { Task { await loadArtifacts() }; NotificationCenter.default.post(name: .dockData, object: "artifacts") }
             if e.type == "artifacts_deleted", let open = openArtifactID, p["ids"].strings.contains(open) { openArtifactID = nil }
+            if e.type == "artifacts_deleted" { VideoManifests.shared.markGone(p["ids"].strings) }
         case "build":
             Task { await loadProjects() }
         case "build_log":

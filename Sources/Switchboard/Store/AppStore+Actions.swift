@@ -173,7 +173,7 @@ import Foundation
         NSWorkspace.shared.open(url)
     }
 
-    func openArtifact(_ id: String, fromLink: Bool = false) {
+    func openArtifact(_ id: String, fromLink: Bool = false, version: Int = 0) {
         if openArtifactID != id, ArtifactViewerModel.shared.holds {
             toast("Save or cancel the edit (or send the comment) first.")
             return
@@ -185,6 +185,11 @@ import Foundation
                     toast("That artifact belongs to another project.", error: true); return
                 }
                 // shown in the dock view showing (it takes that view's place), else on its own
+                openArtifactKind = j["kind"].string
+                let viewer = ArtifactViewerModel.shared
+                if version > 0 {
+                    if openArtifactID == id { viewer.open(id, version: version) } else { viewer.wanted = (id, version) }
+                }
                 openArtifactID = id
             } catch let e as AppError where e.status == 404 {
                 toast("This artifact was deleted.", error: true)

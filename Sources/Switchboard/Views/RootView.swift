@@ -109,9 +109,16 @@ struct RootView: View {
             if dockSheetShown, store.openArtifactID != nil, !ArtifactViewerModel.shared.holds { ArtifactViewerModel.shared.close() }
         }
         .sheet(isPresented: Binding(get: { store.openArtifactID != nil && !dockSheetShown }, set: { if !$0 { store.openArtifactID = nil } })) {
-            ArtifactPanel()
-                .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 700)
-                .presentationSizing(.fitted)
+            if store.openArtifactKind == "video" {
+                // a video gets the room it needs: the window's, less a margin
+                ArtifactPanel()
+                    .frame(width: max(760, min(1600, windowSize.width - 80)), height: max(560, windowSize.height - 80))
+                    .presentationSizing(.fitted)
+            } else {
+                ArtifactPanel()
+                    .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 700)
+                    .presentationSizing(.fitted)
+            }
         }
         .sheet(isPresented: Binding(get: { store.meshQuestion != nil }, set: { if !$0 { store.meshQuestion = nil } })) {
             MeshConfirmSheet()

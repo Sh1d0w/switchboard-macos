@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import Switchboard
+
+@Suite struct VideoNotesTests {
+    static func fixture(_ ext: String) throws -> Data {
+        let u = try #require(Bundle.module.url(forResource: "video-notes", withExtension: ext, subdirectory: "Fixtures/video-notes"))
+        return try Data(contentsOf: u)
+    }
+
+    static let meta = VideoReview.Meta(artifact: "ar_a7f3c210d4", version: 3, title: "Thank you, Wikimedia India",
+                                       duration: 84.633, width: 1920, height: 1080, fps: 30)
+
+    /// The fixture's notes as the viewer would have them: times off the frame grid, marks unrounded.
+    static let notes: [VideoNote] = [
+        VideoNote(at: 19.61, mark: "area", area: [0.8191, 0.0442, 0.15204, 0.1061], text: "  Circle this button when I say \"deploy button\"\n"),
+        VideoNote(at: 38.004, to: 53, text: "Add the pricing slide here, keep me in the corner"),
+        VideoNote(at: 34.6, mark: "point", point: [0.6104, 0.4], text: "Arrow to the status pill when it turns green"),
+        VideoNote(at: 5.04, mark: "area", area: [0.05, 0.72, 0.4, 0.12], text: "The caption says Mehdad, it's Mehrdad.\r\nSame at 1:02."),
+        VideoNote(at: 61.49, to: 62.37, mark: "point", point: [0.5, 0.3333], text: "Blur the café's sign here"),
+        VideoNote(at: 70, text: "   "),  // empty: left out
+    ]
+
+    @Test func fileMatchesTheFixture() throws {
+        let clean = VideoReview.clean(Self.notes, duration: Self.meta.duration, fps: Self.meta.fps)
+        #expect(clean.count == 5)
+        let mine = VideoReview.notesJSON(Self.meta, clean)
+        let theirs = try Self.fixture("sbnotes.json")
+        #expect(String(decoding: mine, as: UTF8.self) == String(decoding: theirs, as: UTF8.self))
+        #expect(mine == theirs)
+    }
+
+    @Test func messageMatchesTheFixture() throws {
+        let clean = VideoReview.clean(Self.notes, duration: Self.meta.duration, fps: Self.meta.fps)
+        let mine = VideoReview.message(Self.meta, clean)
+        let theirs = String(decoding: try Self.fixture("txt"), as: UTF8.self)
+        #expect(mine == theirs)
+    }
+
+    @Test func clocksAndNames() {
+        #expect(VideoReview.clock(5.033) == "0:05.0")
+        #expect(VideoReview.clock(62.367) == "1:02.4")
+        #expect(VideoReview.clock(3599.96) == "1:00:00")
+        #expect(VideoReview.clock(3725.4) == "1:02:05")
+        #expect(VideoReview.fileName("ar_a7f3c210d4", version: 3) == "review-a7f3c210-v3.sbnotes.json")
+        #expect(VideoReview.num(38000) == "38" && VideoReview.num(44) == "0.044" && VideoReview.num(19600) == "19.6")
+    }
+
+    @Test func clampsAndDropsBadMarks() {
+        let c = VideoReview.clean(VideoNote(at: 99, to: 5, mark: "area", area: [0.9, -0.2, 0.5, 2], text: "x"), n: 1, duration: 10, fps: 25)
+        #expect(c.at == 10000 && c.to == nil && c.area == [900, 0, 100, 1000])
+        let p = VideoReview.clean(VideoNote(at: 1, mark: "point", point: [Double.nan, 0.5], text: "x"), n: 1, duration: 10, fps: 25)
+        #expect(p.mark == nil && p.point == nil)
+        #expect(VideoReview.str("a\u{1}b") == "\"a\\u0001b\"")
+        #expect(VideoReview.link(title: "A [draft]\n  title", id: "ar_1") == "[A (draft) title](artifact:ar_1)")
+    }
+}
+
+@Suite struct VideoChipTests {
+    @Test func readsTheReviewLine() throws {
+        let clean = VideoReview.clean(VideoNotesTests.notes, duration: 84.633, fps: 30)
+        let r = try #require(VideoReview.reviewLine(VideoReview.message(VideoNotesTests.meta, clean)))
+        #expect(r.id == "ar_a7f3c210d4" && r.version == 3 && r.count == 5)
+        #expect(VideoReview.isNotesFile("review-a7f3c210-v3.sbnotes.json", version: 3))
+        #expect(!VideoReview.isNotesFile("review-a7f3c210-v2.sbnotes.json", version: 3))
+        #expect(VideoReview.reviewLine("hello") == nil)
+    }
+
+    @Test func manifestParses() throws {
+        let sha = String(repeating: "a", count: 64)
+        let m = try #require(VideoManifest.parse(#"{"sbvideo":1,"duration":12,"width":1920,"height":1080,"fps":30,"review":{"sha":"\#(sha)","size":10,"width":1280,"height":720},"poster":{"sha":"\#(sha)","w":1280,"h":720,"at":1},"changes":[{"n":1,"status":"done","at":2,"text":"x"}]}"#))
+        #expect(m.fps == 30 && m.changes.count == 1 && m.file == nil)
+        #expect(VideoManifest.parse(#"{"sbvideo":1,"duration":0}"#) == nil)
+        #expect(VideoManifest.parse("not json") == nil)
+        #expect(VideoManifest.length(84.6) == "1:25" && VideoManifest.length(3725) == "1:02:05")
+    }
+}

@@ -20,7 +20,9 @@ let package = Package(
         .testTarget(
             name: "SwitchboardTests",
             dependencies: ["Switchboard"],
-            path: "Tests/SwitchboardTests"
+            path: "Tests/SwitchboardTests",
+            // the shared review-notes fixture (switchboard-core: docs/site/reference/fixtures/), copied by hand
+            resources: [.copy("Fixtures")]
         ),
     ]
 )

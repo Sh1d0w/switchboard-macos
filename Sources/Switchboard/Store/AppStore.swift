@@ -113,6 +113,8 @@ final class AppStore {
     var showHelp = false
     var showModelPicker = false
     var openArtifactID: String? = nil
+    /// The open artifact's kind, known as it opens (a video's sheet is sized for it from the start).
+    var openArtifactKind = ""
     var toasts: [Toast] = []
     var settingsPane: String = "models"
     var collapsed: Set<String> = Set(Prefs.collapsed)

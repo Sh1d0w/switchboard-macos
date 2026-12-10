@@ -65,7 +65,7 @@ struct UserBubble: View {
                 Text("Reply on a review comment").font(.caption).foregroundStyle(.secondary)
             }
             if !row.files.isEmpty {
-                AttachmentGrid(files: row.files, chat: chat, maxColumns: 3, alignTrailing: true)
+                AttachmentGrid(files: row.files, chat: chat, maxColumns: 3, alignTrailing: true, messageText: row.text)
             }
             if !row.text.isEmpty {
                 HStack(alignment: .bottom, spacing: 6) {
@@ -551,8 +551,12 @@ struct ArtifactCard: View {
     @Environment(AppStore.self) private var store
     let row: Row
     var body: some View {
+        if row.payload["kind"].string == "video" { VideoCard(row: row) } else { fileCard }
+    }
+
+    private var fileCard: some View {
         let p = row.payload
-        Button { if !row.deleted { store.openArtifact(p["id"].string) } } label: {
+        return Button { if !row.deleted { store.openArtifact(p["id"].string) } } label: {
             HStack(spacing: 10) {
                 Image(systemName: ArtifactKind.symbol(p["kind"].string)).font(.title3).foregroundStyle(.tint).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
@@ -581,6 +585,7 @@ enum ArtifactKind {
         case "code": return "chevron.left.forwardslash.chevron.right"
         case "html": return "globe"
         case "mermaid": return "point.3.connected.trianglepath.dotted"
+        case "video": return "film"
         default: return "doc"
         }
     }

@@ -46,6 +46,10 @@ import UniformTypeIdentifiers
     var commentError = ""
     var commentSent = false
     var escFree = false
+    /// A newer version of the open video came while its newest was shown (the "is ready" banner).
+    var ready = 0
+    /// A version asked for with the artifact (a notes chip opens the version it reviewed).
+    @ObservationIgnored var wanted: (id: String, version: Int)?
     var pickGated = false
     var imageBusy = false
     @ObservationIgnored private var clientIDs: [String: (text: String, to: String, id: String)] = [:]
@@ -81,8 +85,10 @@ import UniformTypeIdentifiers
     /// Follows store.openArtifactID.
     func follow(_ id: String?) {
         guard let id else { close(clearStore: false); return }
-        if doc?.id == id, openingID == nil { return }
-        open(id, version: 0)
+        let v = wanted?.id == id ? wanted!.version : 0
+        wanted = nil
+        if doc?.id == id, openingID == nil, v == 0 { return }
+        open(id, version: v)
     }
 
     func open(_ id: String, version: Int) {
@@ -113,6 +119,7 @@ import UniformTypeIdentifiers
         let other = doc?.id != d.id
         openingID = nil
         if wasLatest { seen(d.id, d.version) } else { seen(d.id, d.version) }
+        if other || d.version >= ready { ready = 0 }
         if other {
             pendingLink = nil
             deleteArmed = false
@@ -131,6 +138,8 @@ import UniformTypeIdentifiers
         guard let d = doc, let r = rows.first(where: { $0.id == d.id }) else { return }
         let wasLatest = d.version >= latestVersion
         seen(d.id, r.version)
+        // a video never switches by itself: "Version N is ready" offers it
+        if d.kind == "video" { if r.version > d.version, wasLatest { ready = r.version }; return }
         if r.version > d.version, wasLatest, openingID == nil { open(d.id, version: 0) }
     }
 
@@ -164,7 +173,7 @@ import UniformTypeIdentifiers
     // MARK: - Editing
 
     func toggleEdit() {
-        guard let d = doc, !saving else { return }
+        guard let d = doc, !saving, d.kind != "video" else { return }
         if editing {
             if editText == d.content && baseVersion == d.version { editing = false; return }
             save()
@@ -231,6 +240,7 @@ import UniformTypeIdentifiers
             do {
                 _ = try await c.call("POST", "/projects/\(pid)/artifacts/delete", body: ["ids": .array([.string(d.id)])])
                 deleting = false; deleteArmed = false
+                if d.kind == "video" { VideoManifests.shared.markGone([d.id]) }
                 if doc?.id == d.id { close() }
                 await store.loadArtifacts()
             } catch {
@@ -461,6 +471,7 @@ import UniformTypeIdentifiers
         let now = Date()
         if now.timeIntervalSince(lastEscape) < 0.15 { return }  // (the page's line and the key command for one press)
         lastEscape = now
+        if let v = VideoViewerModel.current, v.artifactID == doc?.id, v.escape() { return }
         if escTaken {
             if commentOpen { closeComposer(byUser: true) } else {
                 fire("tool", ["pan"])

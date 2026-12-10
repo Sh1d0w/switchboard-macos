@@ -421,21 +421,7 @@ struct ComposerView: View {
 
     /// `@Label`, `(model name)` when the account has another of that label, `· Account` when
     /// another account does.
-    private func mentionLabel(_ m: LLMModel) -> String {
-        var label = m.caps.label
-        if let r = label.range(of: ": ", options: .backwards) { label = String(label[r.upperBound...]) }
-        label = label.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        if label.isEmpty { label = m.name }
-        func lab(_ x: LLMModel) -> String {
-            var l = x.caps.label
-            if let r = l.range(of: ": ", options: .backwards) { l = String(l[r.upperBound...]) }
-            return (l.isEmpty ? x.name : l).lowercased()
-        }
-        var out = label
-        if store.models.contains(where: { $0.id != m.id && $0.providerID == m.providerID && lab($0) == label.lowercased() }) { out += " (\(m.name))" }
-        if store.models.contains(where: { $0.providerID != m.providerID && lab($0) == label.lowercased() }) { out += " · " + store.providerName(m.providerID) }
-        return out
-    }
+    private func mentionLabel(_ m: LLMModel) -> String { store.mentionLabel(m) }
 
     @ViewBuilder private var pickerView: some View {
         let items = pickerItems

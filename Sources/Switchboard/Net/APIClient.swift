@@ -102,6 +102,9 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         }
     }
 
+    /// The requests' session, for a download that streams into a file (BlobDownload).
+    var blobSession: URLSession { session }
+
     var needsRouteWatch: Bool { lock.lock(); defer { lock.unlock() }; return routeAddress != nil }
 
     /// Aborts every open request (the stream, uploads) and drops kept-alive connections.

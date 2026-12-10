@@ -56,8 +56,11 @@ struct AttachmentGrid: View {
     var maxColumns = 3
     var alignTrailing = false
     var captions = false
+    /// The message's text: a video review's notes file shows as "3 changes · version 3" (VideoReview.chip).
+    var messageText = ""
 
     var body: some View {
+        let review = VideoReview.reviewLine(messageText)
         let pics = files.filter { pictureMimes.contains($0["mime"].string) && APIClient.validSha($0["sha"].string) }
         let others = files.filter { !(pictureMimes.contains($0["mime"].string) && APIClient.validSha($0["sha"].string)) }
         VStack(alignment: alignTrailing ? .trailing : .leading, spacing: 6) {
@@ -77,7 +80,16 @@ struct AttachmentGrid: View {
                 }
             }
             ForEach(Array(others.enumerated()), id: \.offset) { _, f in
-                if DocumentCard.isDocument(f, previews: chat?.previews ?? [:]) {
+                if let r = review, VideoReview.isNotesFile(f["name"].string, version: r.version) {
+                    Button { store.openArtifact(r.id, version: r.version) } label: {
+                        Label("\(r.count) \(r.count == 1 ? "change" : "changes") · version \(r.version)", systemImage: "film")
+                            .font(.callout).padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.background.secondary, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.quaternary))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open the video at version \(r.version)")
+                } else if DocumentCard.isDocument(f, previews: chat?.previews ?? [:]) {
                     DocumentCard(file: f, chat: chat)
                 } else {
                     FileChip(name: f["name"].string, mime: f["mime"].string, size: f["size"].int, sha: f["sha"].string)

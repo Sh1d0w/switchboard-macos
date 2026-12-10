@@ -16,7 +16,8 @@ struct ArtifactPanel: View {
                     Divider()
                     if model.isOlder && !model.editing {
                         Button { model.toLatest() } label: {
-                            Text("Viewing an older version — newest is v\(model.latestVersion)")
+                            Text(model.ready == model.latestVersion ? "Version \(model.ready) is ready · Show"
+                                 : "Viewing an older version — newest is v\(model.latestVersion)")
                                 .font(.callout).frame(maxWidth: .infinity).padding(.vertical, 7)
                         }
                         .buttonStyle(.plain)
@@ -97,7 +98,8 @@ private struct ArtifactHeader: View {
             Image(systemName: ArtifactKind.symbol(doc.kind)).font(.title3).foregroundStyle(.tint).frame(width: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(doc.title.isEmpty ? "Untitled" : doc.title).font(.headline).lineLimit(1).truncationMode(.tail)
-                Text("\(model.canvas ? "Design canvas" : doc.kind) · edited by \(editedBy)")
+                Text(video.map { "Video · \(VideoManifest.length($0.duration)) · \($0.width)×\($0.height) · by \(editedBy)" }
+                     ?? "\(model.canvas ? "Design canvas" : doc.kind) · edited by \(editedBy)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .layoutPriority(1)
@@ -130,6 +132,8 @@ private struct ArtifactHeader: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
+
+    private var video: VideoManifest? { doc.kind == "video" ? VideoManifest.parse(doc.content) : nil }
 
     @ViewBuilder private var controls: some View {
         if doc.previewable {
@@ -166,6 +170,16 @@ private struct ArtifactHeader: View {
             .menuIndicator(.hidden).fixedSize()
             .help("Copy an artboard as an image").accessibilityLabel("Copy an artboard as an image")
         }
+        if let v = video {
+            VideoDownloadMenu(manifest: v, newest: !model.isOlder)
+            Button { model.armDelete() } label: { Image(systemName: "trash") }
+                .help("Delete this artifact").accessibilityLabel("Delete this artifact")
+        } else {
+            fileControls
+        }
+    }
+
+    @ViewBuilder private var fileControls: some View {
         Button { model.copySource() } label: { Image(systemName: "doc.on.doc") }
             .help("Copy the source").accessibilityLabel("Copy the source")
         Menu {
@@ -195,6 +209,9 @@ private struct ArtifactContent: View {
                 .scrollContentBackground(.hidden)
                 .padding(12)
                 .background(.background)
+        } else if doc.kind == "video", let m = VideoManifest.parse(doc.content) {
+            VideoViewer(doc: doc, manifest: m, artifact: model)
+                .id(doc.id)
         } else if doc.previewable && !model.showSource && (doc.kind != "mermaid" || Sandbox.hasMermaid) {
             ZStack {
                 SandboxView(controller: model.sandbox, source: doc.planPage ? doc.page : doc.content,
@@ -244,5 +261,31 @@ private struct ArtifactContent: View {
             let ext = ArtifactFiles.ownExtension(doc.title)
             return ext.isEmpty ? "code" : ext.lowercased()
         }
+    }
+}
+
+/// A video's downloads: the full-quality file (the newest version only, while the server keeps
+/// it), else the preview copy; its captions; the frame shown.
+private struct VideoDownloadMenu: View {
+    let manifest: VideoManifest
+    let newest: Bool
+
+    var body: some View {
+        Menu {
+            if newest, let f = manifest.file, !manifest.fileRemoved {
+                Button("Full quality (\(f.name), \(UploadText.fileSize(f.size)))") { VideoViewerModel.current?.save(sha: f.sha, name: f.name, size: f.size) }
+            }
+            Button("Preview copy (\(manifest.review.width)×\(manifest.review.height), \(UploadText.fileSize(manifest.review.size)))") {
+                let base = VideoViewerModel.current.map { "\($0.doc.title) v\($0.doc.version) preview.mp4" } ?? "preview.mp4"
+                VideoViewerModel.current?.save(sha: manifest.review.sha, name: base, size: manifest.review.size)
+            }
+            ForEach(manifest.captions, id: \.sha) { c in
+                Button("Captions (\(c.lang.isEmpty ? c.name : c.lang))") { VideoViewerModel.current?.save(sha: c.sha, name: c.name.isEmpty ? "captions.srt" : c.name, size: 0) }
+            }
+            Divider()
+            Button("This Frame as a Picture") { VideoViewerModel.current?.saveFrame() }
+        } label: { Image(systemName: "arrow.down.circle") }
+            .menuIndicator(.hidden).fixedSize()
+            .help("Download").accessibilityLabel("Download")
     }
 }
