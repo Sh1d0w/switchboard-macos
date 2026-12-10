@@ -35,8 +35,10 @@ struct DockInspector: View {
                 case .pulls: DockPulls().id(tid)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .clipped()
         }
+        .frame(minHeight: 0, maxHeight: .infinity)
         // A turn ended: the branch was published, so its changes may have moved.
         .onChange(of: store.chat?.thread?.isWorking ?? false) { was, now in
             if was && !now, !tid.isEmpty, !isLean { DockStore.shared.fetchChanges(store, tid) }

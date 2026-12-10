@@ -6,7 +6,7 @@ struct SidebarView: View {
 
     var body: some View {
         let tree = store.sidebar()
-        List(selection: Binding(get: { store.openThreadID }, set: { id in
+        List(selection: Binding(get: { store.showDashboard ? nil : store.openThreadID }, set: { id in
             if let id {
                 if id.hasPrefix("p:") { store.openProject(String(id.dropFirst(2))) } else if store.threads[id] != nil { store.openChat(id) }
             }
@@ -109,6 +109,10 @@ struct ProjectSection: View {
         } label: {
             ProjectRow(sp: sp)
                 .tag(sp.main?.id ?? "p:" + sp.id)
+                .contentShape(Rectangle())
+                .onTapGesture { store.openProject(sp.id) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { store.openProject(sp.id) }
         }
     }
 
