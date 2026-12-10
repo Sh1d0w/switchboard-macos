@@ -205,7 +205,7 @@ struct ComposerView: View {
         chat.draft = ""
         Task {
             do {
-                let j = try await store.client!.call("POST", "/threads/\(chat.threadID)/\(name)")
+                let j = try await store.api().call("POST", "/threads/\(chat.threadID)/\(name)")
                 if name == "compact" {
                     store.toast(j["after_turn"].bool ? "The context is compacted when the agent's current turn ends" : "Compacting the context…")
                 } else if j["after_turn"].bool {

@@ -536,7 +536,6 @@ final class AppStore {
                     setDisconnected(error.localizedDescription)
                 }
                 try? await Task.sleep(for: .milliseconds(1500))
-                if let e = try? c.routeCheck() as Void? { _ = e } else { continue }
             }
         }
     }

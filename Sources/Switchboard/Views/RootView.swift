@@ -16,6 +16,7 @@ struct RootView: View {
                 main
             }
         }
+        .overlay { LightboxView() }
         .overlay(alignment: .bottom) { ToastStack() }
         .onAppear { SettingsOpener.action = { openSettings() } }
         .sheet(isPresented: $store.showHelp) { HelpView() }

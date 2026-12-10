@@ -448,7 +448,7 @@ struct StagedDiffView: View {
         loading = true
         defer { loading = false }
         do {
-            let j = try await store.client!.get("/inbox/\(inboxID)/diff")
+            let j = try await store.api().get("/inbox/\(inboxID)/diff")
             if !j["error"].string.isEmpty { error = j["error"].string; return }
             if commit.isEmpty || j["head"].string != commit {
                 error = "The server's staged copy is at \(j["head"].string.isEmpty ? "nothing" : String(j["head"].string.prefix(12))), not at the commit this approval names (\(String(commit.prefix(12)))). Deny it and ask the agent to push again."

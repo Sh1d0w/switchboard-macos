@@ -537,7 +537,7 @@ final class ChatSession {
         if let effort { body["effort"] = .string(effort) }
         Task {
             do {
-                let t = ChatThread(try await store.client!.call("PATCH", "/threads/\(threadID)", body: .object(body)))
+                let t = ChatThread(try await store.api().call("PATCH", "/threads/\(threadID)", body: .object(body)))
                 if !t.id.isEmpty { store.threads[t.id] = t }
             } catch { store.toast(error.localizedDescription, error: true) }
         }
@@ -546,7 +546,7 @@ final class ChatSession {
     func setEffort(_ level: String) {
         Task {
             do {
-                let t = ChatThread(try await store.client!.call("PATCH", "/threads/\(threadID)", body: ["effort": .string(level)]))
+                let t = ChatThread(try await store.api().call("PATCH", "/threads/\(threadID)", body: ["effort": .string(level)]))
                 if !t.id.isEmpty { store.threads[t.id] = t }
             } catch { store.toast(error.localizedDescription, error: true) }
         }

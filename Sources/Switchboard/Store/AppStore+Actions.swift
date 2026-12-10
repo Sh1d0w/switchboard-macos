@@ -43,7 +43,7 @@ import Foundation
     func setArchived(_ id: String, _ archived: Bool) {
         Task {
             do {
-                let t = ChatThread(try await client!.call("PATCH", "/threads/\(id)", body: ["archived": .bool(archived)]))
+                let t = ChatThread(try await api().call("PATCH", "/threads/\(id)", body: ["archived": .bool(archived)]))
                 if !t.id.isEmpty { var x = t; x.unread = threads[id]?.unread ?? false; threads[id] = x }
             } catch { toast(error.localizedDescription, error: true) }
         }
@@ -52,7 +52,7 @@ import Foundation
     func deleteChat(_ id: String) {
         Task {
             do {
-                try await client!.call("DELETE", "/threads/\(id)")
+                try await api().call("DELETE", "/threads/\(id)")
                 toast("Chat deleted")
             } catch { toast(error.localizedDescription, error: true) }
         }
@@ -60,7 +60,7 @@ import Foundation
 
     func rename(_ id: String, _ title: String) {
         Task {
-            do { try await client!.call("PATCH", "/threads/\(id)", body: ["title": .string(title)]) } catch {
+            do { try await api().call("PATCH", "/threads/\(id)", body: ["title": .string(title)]) } catch {
                 toast(error.localizedDescription, error: true)
             }
         }
@@ -68,7 +68,7 @@ import Foundation
 
     func markDone(_ id: String) {
         Task {
-            do { try await client!.call("POST", "/threads/\(id)/done") } catch {
+            do { try await api().call("POST", "/threads/\(id)/done") } catch {
                 toast(error.localizedDescription, error: true)
             }
         }
@@ -77,7 +77,7 @@ import Foundation
     func dropPending(_ id: String) {
         pendingSpawns.removeAll { $0.id == id }
         Task {
-            do { try await client!.call("DELETE", "/pending-spawns/\(id)") } catch let e as AppError where e.status == 404 {
+            do { try await api().call("DELETE", "/pending-spawns/\(id)") } catch let e as AppError where e.status == 404 {
             } catch { toast(error.localizedDescription, error: true) }
             await loadPendingSpawns()
         }
@@ -86,7 +86,7 @@ import Foundation
     func deleteArchived(projectID: String, olderThanDays: Int) {
         Task {
             do {
-                let j = try await client!.call("POST", "/projects/\(projectID)/archive/delete", body: ["older_than_days": .num(olderThanDays)])
+                let j = try await api().call("POST", "/projects/\(projectID)/archive/delete", body: ["older_than_days": .num(olderThanDays)])
                 let n = j["deleted"].exists ? (j["deleted"].array.isEmpty ? j["deleted"].int : j["deleted"].array.count) : 0
                 var t = n == 0 ? "No archived chats to delete" : n == 1 ? "Deleting 1 archived chat" : "Deleting \(n) archived chats"
                 let sk = j["skipped"].array
@@ -109,21 +109,21 @@ import Foundation
     // MARK: - Projects
 
     func createProject(_ body: JSON) async throws -> Project {
-        let p = Project(try await client!.call("POST", "/projects", body: body))
+        let p = Project(try await api().call("POST", "/projects", body: body))
         if !projects.contains(where: { $0.id == p.id }) { projects.append(p) }
         openProject(p.id)
         return p
     }
 
     func updateProject(_ id: String, _ body: JSON) async throws {
-        let p = Project(try await client!.call("PATCH", "/projects/\(id)", body: body))
+        let p = Project(try await api().call("PATCH", "/projects/\(id)", body: body))
         if let i = projects.firstIndex(where: { $0.id == id }), !p.id.isEmpty { projects[i] = p }
     }
 
     func deleteProject(_ id: String) {
         Task {
             do {
-                try await client!.call("DELETE", "/projects/\(id)")
+                try await api().call("DELETE", "/projects/\(id)")
                 projects.removeAll { $0.id == id }
                 toast("Project deleted")
                 if currentProjectID == id { currentProjectID = nil; openThreadID = nil; chat = nil; ensureProjectOpen() }
@@ -167,7 +167,7 @@ import Foundation
     func openArtifact(_ id: String, fromLink: Bool = false) {
         Task {
             do {
-                let j = try await client!.get("/artifacts/\(id)")
+                let j = try await api().get("/artifacts/\(id)")
                 if fromLink, j["project_id"].string != currentProjectID, !j["project_id"].string.isEmpty {
                     toast("That artifact belongs to another project.", error: true); return
                 }
@@ -183,7 +183,7 @@ import Foundation
 
     func testModel(_ id: String) {
         Task {
-            do { try await client!.call("POST", "/models/test", body: ["id": .string(id)], timeout: 600) } catch {
+            do { try await api().call("POST", "/models/test", body: ["id": .string(id)], timeout: 600) } catch {
                 toast(error.localizedDescription, error: true)
             }
             await loadModels()
@@ -197,7 +197,7 @@ import Foundation
     func openBlob(sha: String, name: String) {
         Task {
             do {
-                let url = try await BlobCache.shared.file(sha: sha, name: name, client: client!)
+                let url = try await BlobCache.shared.file(sha: sha, name: name, client: api())
                 let inert = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "md", "csv", "log", "json"]
                 if inert.contains(url.pathExtension.lowercased()) {
                     NSWorkspace.shared.open(url)
@@ -212,7 +212,7 @@ import Foundation
     func saveBlob(sha: String, name: String, mime: String) {
         Task {
             do {
-                let data = try await client!.blob(sha)
+                let data = try await api().blob(sha)
                 let panel = NSSavePanel()
                 panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
                 panel.nameFieldStringValue = BlobCache.pictureName(name, mime: mime)
@@ -286,5 +286,13 @@ actor BlobCache {
             let last = max(v?.contentModificationDate ?? .distantPast, v?.contentAccessDate ?? .distantPast)
             if last < cutoff { try? fm.removeItem(at: u) }
         }
+    }
+}
+
+@MainActor extension AppStore {
+    /// The client, or a plain error when there's no server (e.g. mid Change Server).
+    func api() throws -> APIClient {
+        guard let c = client else { throw AppError.message("Not connected to a server") }
+        return c
     }
 }

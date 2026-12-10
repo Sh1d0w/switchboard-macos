@@ -3,3 +3,5 @@ build/
 *.xcodeproj/xcuserdata/
 .swiftpm/
 DerivedData/
+.claude/worktrees/
+.build-*/

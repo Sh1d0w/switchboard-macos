@@ -93,6 +93,8 @@ import Foundation
         case "automation":
             Task { await loadAutomations() }
             if p["notify"].bool { toast("\(p["automation"]["name"].stringOrNil ?? s("name")): \(s("reason").isEmpty ? s("action") : s("reason"))") }
+        case "skill_saved", "skill_deleted":
+            NotificationCenter.default.post(name: .skillsChanged, object: nil)
         case "archive_deleted":
             let skipped = p["skipped"].array
             if skipped.count == 1 { toast("An archived chat wasn't deleted: " + skipped[0]["reason"].string) }
