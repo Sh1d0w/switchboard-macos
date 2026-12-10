@@ -99,7 +99,7 @@ import Testing
         #expect(SwbctlRelease.arch(uname: "aarch64") == "arm64")
         #expect(SwbctlRelease.arch(uname: "armv7l") == nil)
         #expect(SwbctlRelease.url("arm64").absoluteString
-            == "https://github.com/Sh1d0w/switchboard-core/releases/download/v1.0.0-rc.4/swbctl-linux-arm64")
+            == "https://github.com/Sh1d0w/switchboard-core/releases/download/v1.0.1/swbctl-linux-arm64")
     }
 
     @MainActor @Test func commandLines() {

@@ -117,12 +117,12 @@ enum SemVer {
 /// (Sh1d0w/switchboard:swbctl.lock), with the release keys switchboard-core trusts
 /// (internal/release/keys.go; docs/release.pub).
 enum ReleasePin {
-    static let version = "1.0.0-rc.4"
+    static let version = "1.0.1"
     static let repo = "Sh1d0w/switchboard-core"
     struct Asset: Equatable { var sha256: String; var size: Int64 }
     static let assets: [String: Asset] = [
-        "swbctl-linux-amd64": Asset(sha256: "20d3e9dbf56f1c2cb7eab3e1184144dc84aea3278ff9a085ff162b3eda9f4690", size: 39_796_642),
-        "swbctl-linux-arm64": Asset(sha256: "eb845d047772dadafa41be9d0e8adb5b740e31b2f91c45fdfc6f86fe8e9c8802", size: 37_575_091),
+        "swbctl-linux-amd64": Asset(sha256: "5ba00010fced5f5e7fd6e3accdaf67dba2a6c85ae36004d27ec6469a72d565ed", size: 40_407_280),
+        "swbctl-linux-arm64": Asset(sha256: "d354dd86cb742737f78f3e3bd48dcc7748146cf4cb200de99ca1526e74463df0", size: 38_181_633),
     ]
     /// Ed25519 public keys, raw 32 bytes in base64: the current key (id c738f503108f64c7) and
     /// the offline next key (id 3ecb92167769dfe8). Both verify any release.
