@@ -99,10 +99,11 @@ server, which adds the keys and applies each project's rules.
 
 ## Download
 
-Each push to `master` builds the app in GitHub Actions (`.github/workflows/build.yml`). The zip
-is attached to the workflow run under **Artifacts**. Tagging a version
-(`git tag v1.0.0 && git push --tags`) publishes a GitHub Release with `Switchboard-<version>.zip`
-and its SHA-256.
+Releases are on the [Releases page](https://github.com/Sh1d0w/switchboard-macos/releases):
+`Switchboard-<version>.zip` and `SHA256SUMS`. They're cut by hand with **Actions → Release →
+Run workflow** (`.github/workflows/release.yml`), the same flow as the Linux app's:
+[docs/RELEASING.md](docs/RELEASING.md). Each push to `master` also tests and builds the app
+(`.github/workflows/build.yml`); that zip is attached to the run under **Artifacts**.
 
 The build is universal (Apple silicon and Intel) and needs macOS 26 or later. It's signed and
 notarized when the repository has these secrets:

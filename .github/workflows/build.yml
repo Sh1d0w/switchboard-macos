@@ -1,18 +1,43 @@
 name: Build
 
+# Tests and builds the app on every push and pull request, and by hand (Actions → Build → Run
+# workflow). release.yml calls it too, with the commit it releases and the version to build it
+# as; releases themselves are cut only by release.yml (docs/RELEASING.md).
 on:
   push:
     branches: [master]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to test and build (release.yml passes the one it releases)
+        type: string
+        required: true
+      version:
+        description: The version to build it as (release.yml's plan)
+        type: string
+        required: true
+    outputs:
+      zip:
+        description: The zip's file name
+        value: ${{ jobs.build.outputs.zip }}
+      notarized:
+        description: true when the app was signed with a Developer ID and notarized
+        value: ${{ jobs.build.outputs.notarized }}
 
 permissions:
   contents: read
 
+# Pushes to a branch cancel its older runs. When release.yml calls this file, github.workflow is
+# "Release", so a release's build never cancels, nor waits on, a push's run.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'Build' }}
+
+defaults:
+  run:
+    shell: bash # = bash -eo pipefail
 
 jobs:
   build:
@@ -21,12 +46,20 @@ jobs:
     # Xcode 26.6, which can't build it.
     runs-on: xcode-27
     timeout-minutes: 45
+    outputs:
+      zip: ${{ steps.package.outputs.zip }}
+      notarized: ${{ steps.package.outputs.notarized }}
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      VERSION_IN: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      # Actions are pinned by commit (a tag can be moved); the comment says which release it is.
+      # The same pins as the Linux app's workflows.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0  # tags and commit count give the version and build number
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0 # tags and commit count give the version and build number
+          persist-credentials: false
 
       - name: Select Xcode
         run: |
@@ -37,7 +70,7 @@ jobs:
           echo "XCODE_BUILD=$(xcodebuild -version | tail -1 | awk '{print $NF}')" >> "$GITHUB_ENV"
 
       - name: Cache SwiftPM
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
           # a .build from another Xcode doesn't link with this one
@@ -47,7 +80,6 @@ jobs:
       - name: Test
         # Failures also become annotations, which anyone can read without the job log.
         run: |
-          set -o pipefail
           if ! swift test 2>&1 | tee "$RUNNER_TEMP/test.log"; then
             grep -E "error:|✘|recorded an issue|Fatal error" "$RUNNER_TEMP/test.log" | head -40 | while IFS= read -r line; do
               echo "::error title=swift test::$line"
@@ -77,49 +109,42 @@ jobs:
           UNIVERSAL: "1"
           SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          if [ -n "$VERSION_IN" ]; then export VERSION="$VERSION_IN"; fi
           bin/build release
           lipo -archs build/Switchboard.app/Contents/MacOS/Switchboard
           codesign --verify --deep --strict --verbose=2 build/Switchboard.app
+          got=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/Switchboard.app/Contents/Info.plist)
+          if [ -n "$VERSION_IN" ] && [ "$got" != "$VERSION_IN" ]; then
+            echo "::error::The app says it is $got, the plan $VERSION_IN"; exit 1
+          fi
 
-      - name: Package (notarized when the keys are set)
+      - id: package
+        name: Package (notarized when the keys are set)
         env:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
         run: |
-          if [ -n "$NOTARY_KEY_P8" ]; then
+          notarized=false
+          if [ -n "$NOTARY_KEY_P8" ] && [ "$HAS_CERT" = true ]; then
             echo "$NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
             export NOTARY_KEY="$RUNNER_TEMP/notary.p8"
+            notarized=true
           fi
-          bin/package
+          zip=$(bin/package | tail -1)
+          echo "zip=$(basename "$zip")" >> "$GITHUB_OUTPUT"
+          echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Built $(basename "$zip")"
+            echo "- Architectures: $(lipo -archs build/Switchboard.app/Contents/MacOS/Switchboard)"
+            echo "- Signed with a Developer ID and notarized: $notarized"
+            echo "- SHA-256: \`$(shasum -a 256 "$zip" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Switchboard-macOS
-          path: |
-            build/Switchboard-*.zip
-            build/Switchboard-*.zip.sha256
+          path: build/${{ steps.package.outputs.zip }}
           if-no-files-found: error
-
-  release:
-    name: Publish release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Switchboard-macOS
-          path: dist
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Switchboard for macOS ${GITHUB_REF_NAME#v}" \
-            --generate-notes
+          retention-days: 14
