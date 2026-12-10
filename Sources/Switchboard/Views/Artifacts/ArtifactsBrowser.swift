@@ -22,7 +22,7 @@ struct ArtifactsBrowser: View {
             Divider()
             footer
         }
-        .frame(minWidth: 860, idealWidth: 980, minHeight: 540, idealHeight: 680)
+        .frame(minWidth: 1000, idealWidth: 1080, minHeight: 540, idealHeight: 680)
         .onAppear {
             m.projectID = store.currentProjectID ?? store.projects.first?.id ?? ""
             searchFocused = true
@@ -86,7 +86,7 @@ struct ArtifactsBrowser: View {
             .padding(.horizontal, 8).padding(.vertical, 5)
             .background(.background, in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary))
-            .frame(maxWidth: 320)
+            .frame(minWidth: 200, maxWidth: 320)
 
             Picker("Kind", selection: $m.kind) {
                 Text("All  \(m.allCount)").tag("")
@@ -173,7 +173,7 @@ struct ArtifactsBrowser: View {
                 }
                 .padding(.vertical, 2)
             }
-            .width(min: 260, ideal: 420)
+            .width(min: 240, ideal: 380)
             TableColumn("Chat") { a in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(chatName(a.threadID)).lineLimit(1)
@@ -182,7 +182,7 @@ struct ArtifactsBrowser: View {
                     }
                 }
             }
-            .width(min: 120, ideal: 180)
+            .width(min: 110, ideal: 160)
             TableColumn("Version") { a in
                 Text("v\(a.version)").monospacedDigit()
                     .help(a.versions == 1 ? "1 version" : "\(a.versions) versions")

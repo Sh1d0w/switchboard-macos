@@ -181,3 +181,77 @@ import WebKit
         c.clear()
     }
 }
+
+/// Against a scratch server seeded with artifacts (SB_ARTIFACTS_TEST_ADDR, SB_ARTIFACTS_TEST_ID:
+/// an artifact to open and edit). Skipped without them.
+@Suite(.serialized) struct ArtifactServerTests {
+    static let addr = ProcessInfo.processInfo.environment["SB_ARTIFACTS_TEST_ADDR"]
+    static let id = ProcessInfo.processInfo.environment["SB_ARTIFACTS_TEST_ID"] ?? ""
+
+    @MainActor func wait(_ cond: () -> Bool) async throws {
+        for _ in 0..<50 where !cond() { try await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    @MainActor @Test(.enabled(if: addr != nil)) func openVersionsEditAndConflict() async throws {
+        let store = AppStore.shared
+        let c = APIClient(base: URL(string: Self.addr!)!)
+        store.client = c
+        let m = ArtifactViewerModel.shared
+        m.close(clearStore: false)
+        m.open(Self.id, version: 0)
+        try await wait { m.doc?.id == Self.id }
+        let v = try #require(m.doc?.version)
+        #expect(m.latestVersion == v)
+        if v > 1 {
+            m.older()
+            try await wait { m.doc?.version == v - 1 }
+            #expect(m.isOlder)
+            // edit from an older version first opens the latest
+            m.toggleEdit()
+            try await wait { m.doc?.version == v }
+            #expect(!m.editing)
+        }
+        m.toggleEdit()
+        #expect(m.editing && m.baseVersion == v)
+        m.editText = "mine"
+        // an agent saves meanwhile
+        _ = try await c.call("PUT", "/artifacts/\(Self.id)", body: ["content": "theirs", "base_version": .number(Double(v))])
+        m.toggleEdit()
+        try await wait { !m.saving }
+        #expect(m.editing)
+        #expect(m.editText == "mine")
+        #expect(m.notice == "The agent saved v\(v + 1) while you were editing. Your text is kept: save again to keep yours.")
+        #expect(m.baseVersion == v + 1)
+        m.toggleEdit()
+        try await wait { !m.saving && !m.editing }
+        #expect(m.doc?.version == v + 2)
+        #expect(m.doc?.content == "mine")
+        #expect(m.doc?.author == "user")
+        m.close(clearStore: false)
+    }
+
+    @MainActor @Test(.enabled(if: addr != nil)) func browserSearchAndCounts() async throws {
+        let store = AppStore.shared
+        let c = APIClient(base: URL(string: Self.addr!)!)
+        store.client = c
+        let j = try await c.get("/projects")
+        let b = ArtifactsBrowserModel()
+        b.projectID = j[0]["id"].string
+        await b.reload()
+        await b.loadCounts()
+        #expect(!b.rows.isEmpty)
+        #expect(b.allCount == b.rows.count)
+        #expect(b.counts.values.reduce(0, +) == b.allCount)
+        b.kind = "plan"
+        await b.reload()
+        #expect(b.rows.allSatisfy { $0.kind == "plan" })
+        b.kind = ""
+        b.query = "OAuth"
+        await b.reload()
+        #expect(b.rows.count == 1 && b.rows.first?.snippet.contains("OAuth") == true)
+        b.query = ""
+        b.sort = "title"; b.ascending = true
+        await b.reload()
+        #expect(b.rows.map(\.title) == b.rows.map(\.title).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
+    }
+}
