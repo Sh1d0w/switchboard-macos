@@ -72,7 +72,7 @@ matches, or that you start yourself by typing `/name` in the composer.
 
 ### Automations
 
-<img src="docs/images/automations.png" width="100%" alt="The Automations editor over the Dashboard: Nightly dependency check and Monday changelog for Booking site on the left, each with its schedule and next run; on the right the selected automation, which is on, with Run now: its instructions (update the dependencies, run the tests, and open a draft pull request if they pass), the project, the model (project default, qwen4-35b), and a daily schedule at 02:00 Europe/Sofia with its next three runs.">
+<img src="docs/images/automations.png" width="100%" alt="The Automations editor over the coordinator chat: Nightly dependency check and Monday changelog for Booking site on the left, each with its schedule and next run; on the right the selected automation, which is on, with Run now: its instructions (update the dependencies, run the tests, and open a draft pull request if they pass), the project, the model (project default, qwen4-35b), and a daily schedule at 02:00 Europe/Sofia with its next three runs.">
 
 "Every night at 2, update the dependencies and open a draft PR if the tests pass": scheduled
 runs with their own model, permissions and run history (⇧⌘T).
