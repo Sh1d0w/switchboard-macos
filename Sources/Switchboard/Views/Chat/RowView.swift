@@ -75,9 +75,14 @@ struct UserBubble: View {
                             Label("/" + row.payload["skill"].string, systemImage: "wand.and.stars")
                                 .font(.caption.weight(.semibold)).foregroundStyle(.tint)
                         }
-                        Text(row.text)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        let body = Swatches.plain(row.text)
+                        if LinkText.hasLinks(body) {
+                            LinkText(text: body)
+                        } else {
+                            Text(body)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 16))

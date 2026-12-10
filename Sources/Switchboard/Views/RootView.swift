@@ -16,6 +16,7 @@ struct RootView: View {
                 main
             }
         }
+        .environment(\.openURL, OpenURLAction { url in store.openLink(url); return .handled })
         .overlay { LightboxView() }
         .overlay(alignment: .bottom) { ToastStack() }
         .onAppear { SettingsOpener.action = { openSettings() } }

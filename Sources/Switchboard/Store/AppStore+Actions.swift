@@ -136,6 +136,14 @@ import Foundation
     /// Opens a link from agent content only when it's safe (client contract §1, "Protections").
     func openLink(_ url: URL) {
         let s = url.absoluteString
+        if s.hasPrefix("sbcolor:") {
+            let hex = HexColors.parse(String(s.dropFirst(8)))
+            guard !hex.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(hex, forType: .string)
+            toast("Copied " + hex)
+            return
+        }
         if s.lowercased().hasPrefix("artifact:") {
             let re = try! NSRegularExpression(pattern: #"^artifact:(?://)?(ar_[0-9a-f]{10})/?$"#, options: [.caseInsensitive])
             if let m = re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) {

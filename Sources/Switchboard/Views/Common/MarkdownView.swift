@@ -65,8 +65,8 @@ enum MDConvert {
         var out: [MDBlock] = []
         for c in children {
             switch c {
-            case let p as Paragraph: out.append(.paragraph(inline(p.children)))
-            case let h as Heading: out.append(.heading(h.level, inline(h.children)))
+            case let p as Paragraph: out.append(.paragraph(inlineBlock(p.children)))
+            case let h as Heading: out.append(.heading(h.level, inlineBlock(h.children)))
             case let cb as CodeBlock:
                 var code = cb.code
                 if code.hasSuffix("\n") { code.removeLast() }
@@ -81,8 +81,8 @@ enum MDConvert {
                     (item.checkbox.map { $0 == .checked }, blocks(item.children))
                 }))
             case let t as Markdown.Table:
-                let head = t.head.cells.map { inline($0.children) }
-                let rows = t.body.rows.map { r in r.cells.map { inline($0.children) } }
+                let head = t.head.cells.map { inlineBlock($0.children) }
+                let rows = t.body.rows.map { r in r.cells.map { inlineBlock($0.children) } }
                 let align: [HorizontalAlignment] = t.columnAlignments.map {
                     switch $0 { case .center: return .center; case .right: return .trailing; default: return .leading }
                 }
@@ -100,6 +100,11 @@ enum MDConvert {
         var out = AttributedString()
         for c in children { out += inlineOne(c, base) }
         return out
+    }
+
+    /// A block's inline text with colour swatches.
+    static func inlineBlock(_ children: MarkupChildren, _ base: AttributeContainer = AttributeContainer()) -> AttributedString {
+        Swatches.apply(inline(children, base))
     }
 
     static func inlineOne(_ c: Markup, _ base: AttributeContainer) -> AttributedString {
@@ -148,10 +153,21 @@ struct BlockView: View {
     var body: some View {
         switch block {
         case .paragraph(let a):
-            Text(a).font(.system(size: size)).fixedSize(horizontal: false, vertical: true)
+            if LinkText.hasLinks(a) {
+                LinkText(text: a, size: size)
+            } else {
+                Text(a).font(.system(size: size)).fixedSize(horizontal: false, vertical: true)
+            }
         case .heading(let level, let a):
-            Text(a).font(.system(size: size * [1.5, 1.3, 1.15, 1.05, 1, 1][min(level, 6) - 1], weight: .semibold))
-                .padding(.top, level <= 2 ? 4 : 2)
+            let hs = size * [1.5, 1.3, 1.15, 1.05, 1, 1][min(level, 6) - 1]
+            Group {
+                if LinkText.hasLinks(a) {
+                    LinkText(text: a, size: hs, weight: .semibold)
+                } else {
+                    Text(a).font(.system(size: hs, weight: .semibold))
+                }
+            }
+            .padding(.top, level <= 2 ? 4 : 2)
         case .code(let lang, let code):
             CodeBlockView(language: lang, code: code)
         case .quote(let inner):
@@ -197,7 +213,7 @@ struct TableBlockView: View {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(head.enumerated()), id: \.offset) { i, h in
-                        cell(h, i).font(.system(size: size - 1, weight: .semibold))
+                        cell(h, i, bold: true).font(.system(size: size - 1, weight: .semibold))
                     }
                 }
                 .background(.quaternary.opacity(0.5))
@@ -216,8 +232,14 @@ struct TableBlockView: View {
         }
     }
 
-    func cell(_ a: AttributedString, _ i: Int) -> some View {
-        Text(a)
+    func cell(_ a: AttributedString, _ i: Int, bold: Bool = false) -> some View {
+        Group {
+            if LinkText.hasLinks(a) {
+                LinkText(text: a, size: size - 1, weight: bold ? .semibold : .regular)
+            } else {
+                Text(a)
+            }
+        }
             .frame(maxWidth: 360, alignment: Alignment(horizontal: i < align.count ? align[i] : .leading, vertical: .center))
             .padding(.horizontal, 10).padding(.vertical, 6)
             .gridColumnAlignment(i < align.count ? align[i] : .leading)
