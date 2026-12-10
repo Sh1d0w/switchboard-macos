@@ -31,6 +31,23 @@ import Testing
         #expect(r.finished && !r.failed)
     }
 
+    /// What a real swbctl wrote, set up in a container without systemd.
+    @Test func realOutput() {
+        var r = SetupRun()
+        for l in [
+            #"{"type":"hello","schema":1,"swbctl":"dev","command":"setup server"}"#,
+            #"{"type":"plan","steps":[{"id":"install","title":"Installing Switchboard"},{"id":"start","title":"Starting it"},{"id":"check","title":"Checking this computer"}]}"#,
+            #"{"type":"step","id":"install","state":"run","text":""}"#,
+            #"{"type":"step","id":"install","state":"ok","text":"swbctl dev in ~/.local/bin"}"#,
+            #"{"type":"step","id":"start","state":"run","text":""}"#,
+            #"{"type":"step","id":"start","state":"fail","text":""}"#,
+            #"{"type":"error","message":"systemctl --user daemon-reload failed: exec: \"systemctl\": executable file not found in $PATH","step":"start","resumable":true,"command":"swbctl setup server --here","code":1}"#,
+        ] { r.apply(line: l) }
+        #expect(r.steps.map(\.state) == ["ok", "fail", "wait"])
+        #expect(r.steps[0].text == "swbctl dev in ~/.local/bin")
+        #expect(r.failed && r.resumable && r.error.hasPrefix("systemctl --user daemon-reload failed"))
+    }
+
     @Test func onlyHttpsSignInLinks() {
         var r = SetupRun()
         r.apply(line: #"{"type":"auth","url":"http://evil.example/x"}"#)
