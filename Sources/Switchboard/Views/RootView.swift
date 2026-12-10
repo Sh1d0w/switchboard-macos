@@ -28,7 +28,7 @@ struct RootView: View {
         @Bindable var store = store
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
+                .navigationSplitViewColumnWidth(min: 230, ideal: 290, max: 400)
         } detail: {
             ZStack {
                 if let gate = firstRunGate {

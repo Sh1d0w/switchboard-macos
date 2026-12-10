@@ -79,7 +79,13 @@ struct ProjectSection: View {
                 if open { store.collapsed.remove(sp.id) } else { store.collapsed.insert(sp.id) }
                 Prefs.collapsed = Array(store.collapsed)
             })
-        DisclosureGroup(isExpanded: expanded) {
+        // Flat rows rather than an outline: the chevron sits on the row's trailing edge, as in
+        // Mail and Finder, instead of pressed against the project's monogram.
+        ProjectRow(sp: sp, expanded: expanded)
+            .tag(sp.main?.id ?? "p:" + sp.id)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { store.openProject(sp.id) }
+        if expanded.wrappedValue {
             ForEach(sp.rows) { r in
                 if r.kind == .pending, let s = r.spawn {
                     PendingSpawnRow(spawn: s, depth: r.depth)
@@ -89,34 +95,20 @@ struct ProjectSection: View {
                 }
             }
             if !sp.archived.isEmpty {
-                DisclosureGroup(isExpanded: $showArchived) {
+                ArchivedRow(count: sp.archived.count, open: $showArchived) { confirmDeleteArchived = true }
+                    .sheet(isPresented: $confirmDeleteArchived) {
+                        DeleteArchivedSheet(projectID: sp.id, count: sp.archived.count)
+                    }
+                if showArchived {
                     TextField("Search archived", text: $archiveQuery)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+                        .padding(.leading, SidebarIndent.child)
                     ForEach(archivedMatches) { t in
                         ChatRow(thread: t, depth: 1, muted: true).tag(t.id)
                     }
-                } label: {
-                    HStack {
-                        Label("Archived · \(sp.archived.count)", systemImage: "archivebox").foregroundStyle(.secondary)
-                        Spacer()
-                        Button { confirmDeleteArchived = true } label: { Image(systemName: "trash") }
-                            .buttonStyle(.borderless)
-                            .help("Delete archived chats…")
-                            .accessibilityLabel("Delete archived chats")
-                    }
-                }
-                .sheet(isPresented: $confirmDeleteArchived) {
-                    DeleteArchivedSheet(projectID: sp.id, count: sp.archived.count)
                 }
             }
-        } label: {
-            ProjectRow(sp: sp)
-                .tag(sp.main?.id ?? "p:" + sp.id)
-                .contentShape(Rectangle())
-                .onTapGesture { store.openProject(sp.id) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { store.openProject(sp.id) }
         }
     }
 
@@ -126,9 +118,35 @@ struct ProjectSection: View {
     }
 }
 
+/// How far a project's rows sit in from its own: under its name, past the monogram.
+enum SidebarIndent {
+    static let child: CGFloat = 26
+    static let level: CGFloat = 14
+}
+
+/// A collapse chevron for a sidebar row's trailing edge.
+struct SidebarChevron: View {
+    @Binding var expanded: Bool
+    var body: some View {
+        Button { withAnimation(.snappy(duration: 0.2)) { expanded.toggle() } } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(expanded ? "Collapse" : "Expand")
+        .accessibilityLabel(expanded ? "Collapse" : "Expand")
+    }
+}
+
 struct ProjectRow: View {
     @Environment(AppStore.self) private var store
     let sp: SidebarProject
+    @Binding var expanded: Bool
+    @State private var hover = false
 
     var body: some View {
         let current = store.currentProjectID == sp.id
@@ -146,7 +164,14 @@ struct ProjectRow: View {
             } else if let m = sp.main {
                 StateGlyph(state: store.stateOf(m))
             }
+            // (the open project can't fold: its chat is showing)
+            if !sp.rows.isEmpty || !sp.archived.isEmpty, !current {
+                SidebarChevron(expanded: $expanded)
+                    .opacity(hover || !expanded ? 1 : 0)
+            }
         }
+        .padding(.vertical, 2)
+        .onHover { hover = $0 }
         .contentShape(Rectangle())
         .onTapGesture { store.openProject(sp.id) }
         .contextMenu {
@@ -155,6 +180,35 @@ struct ProjectRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(sp.project.name)\(sp.needs > 0 ? ", \(sp.needs) need you" : "")\(sp.working > 0 ? ", \(sp.working) working" : "")")
+        .accessibilityAction(named: expanded ? "Collapse" : "Expand") { expanded.toggle() }
+    }
+}
+
+/// "Archived · N" under a project's chats: opens the archived ones, with a search and a
+/// delete for them all.
+struct ArchivedRow: View {
+    let count: Int
+    @Binding var open: Bool
+    let onDelete: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "archivebox").foregroundStyle(.secondary).frame(width: 14)
+            Text("Archived · \(count)").foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            if hover {
+                Button(action: onDelete) { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help("Delete archived chats…")
+                    .accessibilityLabel("Delete archived chats")
+            }
+            SidebarChevron(expanded: $open)
+        }
+        .padding(.leading, SidebarIndent.child)
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.snappy(duration: 0.2)) { open.toggle() } }
+        .onHover { hover = $0 }
     }
 }
 
@@ -246,7 +300,7 @@ struct ChatRow: View {
                     .fixedSize()
             }
         }
-        .padding(.leading, CGFloat(max(0, depth - 1)) * 14)
+        .padding(.leading, SidebarIndent.child + CGFloat(max(0, depth - 1)) * SidebarIndent.level)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .listRowBackground(armedAt != nil ? Color.red.opacity(0.12) : nil)
@@ -332,7 +386,7 @@ struct PendingSpawnRow: View {
                 }
             }
         }
-        .padding(.leading, CGFloat(max(0, depth - 1)) * 14)
+        .padding(.leading, SidebarIndent.child + CGFloat(max(0, depth - 1)) * SidebarIndent.level)
         .onHover { hover = $0 }
         .help("Waiting for a free slot for \(Steps.timeSpan(Int64(Date().timeIntervalSince1970 * 1000) - spawn.created))\n\(firstLine)\nThe coordinator starts it when an agent finishes, or drops it.")
     }
