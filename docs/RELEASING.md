@@ -61,13 +61,9 @@ The run:
 Publishing creates the tag at the planned commit, so a failed run leaves no tag behind. The run's
 summary shows the version, the notes, the zip's SHA-256 and whether it was notarized.
 
-**The first release, v1.0.0.** There is no tag yet, so `auto` would give `0.1.1`. Run the first
-release with **bump: major** (the plan refuses any 0.x version): `v1.0.0-rc.1` first if you want
-a candidate (prerelease on), then a run with prerelease off, which gives `v1.0.0`.
-
-```sh
-gh workflow run release.yml -R Sh1d0w/switchboard-macos --ref master -f bump=major -f prerelease=false
-```
+**The first release, v1.0.0.** With no release tag yet, `auto` gives `1.0.0` (the script alone
+would count from 0.1.0 and give `0.1.1`, which the plan refuses: there are no 0.x releases).
+Prerelease on gives `v1.0.0-rc.1` first, if you want a candidate.
 
 ## Signing
 
@@ -92,7 +88,7 @@ nothing is tagged until the last step.
 | Where | What to do |
 |---|---|
 | **Plan**: "Run Release from master" | Start it from `master`. |
-| **Plan**: "would be a 0.x release" | Run with **bump: major** (the first release). |
+| **Plan**: "would be a 0.x release" | A tag below 1.0 exists: run with **bump: major**. |
 | **Plan**: shallow clone, or a tag that isn't `vX.Y.Z` | Fix or delete that tag (`git push --delete origin <tag>`). |
 | **Test and build**: a test fails | A real failure at that commit. Fix it on `master` and start a new run (a re-run tests the same commit). The failing lines are the job's annotations. |
 | **Test and build**: signing or notarization | Check the secrets above; Apple's notary service can also be slow or down: re-run failed jobs. |

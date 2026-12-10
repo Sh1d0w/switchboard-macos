@@ -176,6 +176,18 @@ import Testing
 
 /// The loopback listener answers only its own path, once.
 @Suite(.serialized) struct LoopbackAuthTests {
+    /// A GET that tries again when the connection is refused: once, on a loaded CI machine, a
+    /// listener that had said it was ready refused the first connect. A real failure still fails.
+    static func get(_ url: String) async throws -> (Data, URLResponse) {
+        var tries = 0
+        while true {
+            do { return try await URLSession.shared.data(from: URL(string: url)!) } catch let e as URLError where e.code == .cannotConnectToHost && tries < 4 {
+                tries += 1
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+
     @MainActor @Test func oneUseCallback() async throws {
         let a = LoopbackAuth()
         var got: LoopbackAuth.Outcome? = nil
@@ -183,9 +195,9 @@ import Testing
         #expect(ok && a.port > 0)
         a.expect(path: "/callback", state: "st123")
         let base = "http://127.0.0.1:\(a.port)"
-        let (_, r404) = try await URLSession.shared.data(from: URL(string: base + "/callback?state=wrong&code=1")!)
+        let (_, r404) = try await Self.get(base + "/callback?state=wrong&code=1")
         #expect((r404 as? HTTPURLResponse)?.statusCode == 404)
-        let (_, r200) = try await URLSession.shared.data(from: URL(string: base + "/callback?state=st123&code=xyz&iss=")!)
+        let (_, r200) = try await Self.get(base + "/callback?state=st123&code=xyz&iss=")
         #expect((r200 as? HTTPURLResponse)?.statusCode == 200)
         try await Task.sleep(for: .milliseconds(100))
         guard case .query(let q, let hasIss)? = got else { Issue.record("no callback"); return }

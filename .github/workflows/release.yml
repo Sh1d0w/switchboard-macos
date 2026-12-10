@@ -70,6 +70,11 @@ jobs:
           BUMP: ${{ inputs.bump }}
           PRE: ${{ inputs.prerelease }}
         run: |
+          # The first release (no vX.Y.Z tag yet) is 1.0.0: auto would count from 0.1.0.
+          if [ "$BUMP" = auto ] && ! git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD >/dev/null 2>&1; then
+            echo "::notice::No release yet: the first one is 1.0.0"
+            BUMP=major
+          fi
           args=(--bump "$BUMP" --notes "$RUNNER_TEMP/notes.md")
           [ "$PRE" != true ] || args+=(--prerelease)
           scripts/next-version.sh "${args[@]}" > "$RUNNER_TEMP/next"
