@@ -1,0 +1,82 @@
+import SwiftUI
+
+/// The Settings scene (⌘,): its sections in a sidebar, grouped as the desktop's, and the open one
+/// on the right. `store.settingsPane` names the section to show ("models", "connections", …).
+struct SettingsView: View {
+    @Environment(AppStore.self) private var store
+
+    struct Section: Identifiable, Hashable {
+        let id: String
+        let name: String
+        let symbol: String
+        let blurb: String
+    }
+
+    static let agents: [Section] = [
+        Section(id: "models", name: "Models", symbol: "cpu", blurb: "Model providers, the models agents use, the advisor and memory search."),
+        Section(id: "connections", name: "Connections", symbol: "powerplug", blurb: "Git hosts, outside tools, and which repositories projects may use."),
+        Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server."),
+        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept."),
+        Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing."),
+    ]
+    static let server: [Section] = [
+        Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version."),
+        Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on."),
+        Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own."),
+        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model."),
+        Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did."),
+    ]
+    static var all: [Section] { agents + server }
+
+    private var selection: Binding<String?> {
+        Binding(get: { Self.all.contains { $0.id == store.settingsPane } ? store.settingsPane : "models" },
+                set: { if let v = $0 { store.settingsPane = v } })
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: selection) {
+                SwiftUI.Section("Agents") {
+                    ForEach(Self.agents) { s in Label(s.name, systemImage: s.symbol).tag(s.id) }
+                }
+                SwiftUI.Section("Server") {
+                    ForEach(Self.server) { s in Label(s.name, systemImage: s.symbol).tag(s.id) }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
+            .safeAreaInset(edge: .bottom) {
+                Text("Switchboard \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")")
+                    .font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .leading).padding(10)
+            }
+        } detail: {
+            let s = Self.all.first { $0.id == selection.wrappedValue } ?? Self.agents[0]
+            Group {
+                if store.client == nil {
+                    ContentUnavailableView("Not connected", systemImage: "network.slash",
+                                           description: Text("Choose a server first: these settings live on it."))
+                } else {
+                    pane(s.id)
+                }
+            }
+            .navigationTitle(s.name)
+            .navigationSubtitle(s.blurb)
+            .id(s.id)
+        }
+        .frame(minWidth: 820, idealWidth: 940, minHeight: 560, idealHeight: 720)
+    }
+
+    @ViewBuilder private func pane(_ id: String) -> some View {
+        switch id {
+        case "connections": ConnectionsPane()
+        case "websearch": WebSearchPane()
+        case "chat": ChatSettingsPane()
+        case "notifications": NotificationsPane()
+        case "server": ServerPane()
+        case "machines": MachinesPane()
+        case "backups": BackupsPane()
+        case "usage": UsagePane()
+        case "export": ExportPane()
+        default: ModelsPane()
+        }
+    }
+}
