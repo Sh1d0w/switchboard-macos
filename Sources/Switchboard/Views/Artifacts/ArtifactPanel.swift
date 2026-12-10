@@ -17,6 +17,7 @@ struct ArtifactPanel: View {
                     if model.isOlder && !model.editing {
                         Button { model.toLatest() } label: {
                             Text(model.ready == model.latestVersion ? "Version \(model.ready) is ready · Show"
+                                 : d.kind == "video" ? "Viewing an older version, newest is v\(model.latestVersion). Only the newest keeps its full-quality file."
                                  : "Viewing an older version — newest is v\(model.latestVersion)")
                                 .font(.callout).frame(maxWidth: .infinity).padding(.vertical, 7)
                         }
@@ -98,7 +99,9 @@ private struct ArtifactHeader: View {
             Image(systemName: ArtifactKind.symbol(doc.kind)).font(.title3).foregroundStyle(.tint).frame(width: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(doc.title.isEmpty ? "Untitled" : doc.title).font(.headline).lineLimit(1).truncationMode(.tail)
-                Text(video.map { "Video · \(VideoManifest.length($0.duration)) · \($0.width)×\($0.height) · by \(editedBy)" }
+                Text(video.map { m in
+                    let file = m.file != nil && !m.fileRemoved && !model.isOlder ? (m.file!.size > 0 ? UploadText.fileSize(m.file!.size) : "") : "preview only"
+                    return (["Video", VideoManifest.length(m.duration), "\(m.width)×\(m.height)", file].filter { !$0.isEmpty } + ["by \(editedBy)"]).joined(separator: " · ") }
                      ?? "\(model.canvas ? "Design canvas" : doc.kind) · edited by \(editedBy)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -274,10 +277,15 @@ private struct VideoDownloadMenu: View {
         Menu {
             if newest, let f = manifest.file, !manifest.fileRemoved {
                 Button("Full quality (\(f.name), \(UploadText.fileSize(f.size)))") { VideoViewerModel.current?.save(sha: f.sha, name: f.name, size: f.size) }
+            } else if newest {
+                Button("Full quality: no longer kept") {}.disabled(true)
+            } else {
+                Button("Full quality: only the newest version keeps it") {}.disabled(true)
             }
             Button("Preview copy (\(manifest.review.width)×\(manifest.review.height), \(UploadText.fileSize(manifest.review.size)))") {
                 let base = VideoViewerModel.current.map { "\($0.doc.title) v\($0.doc.version) preview.mp4" } ?? "preview.mp4"
-                VideoViewerModel.current?.save(sha: manifest.review.sha, name: base, size: manifest.review.size)
+                VideoViewerModel.current?.save(sha: manifest.review.sha, name: base, size: manifest.review.size,
+                                               cache: VideoViewerModel.current.map { VideoViewerModel.previewName($0.doc.version) })
             }
             ForEach(manifest.captions, id: \.sha) { c in
                 Button("Captions (\(c.lang.isEmpty ? c.name : c.lang))") { VideoViewerModel.current?.save(sha: c.sha, name: c.name.isEmpty ? "captions.srt" : c.name, size: 0) }

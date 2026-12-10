@@ -187,6 +187,7 @@ import Foundation
                 // shown in the dock view showing (it takes that view's place), else on its own
                 openArtifactKind = j["kind"].string
                 let viewer = ArtifactViewerModel.shared
+                viewer.seen(id, j["version"].int)  // (a chip opening an older version shows it as older)
                 if version > 0 {
                     if openArtifactID == id { viewer.open(id, version: version) } else { viewer.wanted = (id, version) }
                 }

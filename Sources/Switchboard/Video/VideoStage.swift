@@ -14,6 +14,13 @@ struct VideoStage: View {
             let rect = Self.fit(CGSize(width: max(1, model.manifest.width), height: max(1, model.manifest.height)), in: geo.size)
             ZStack(alignment: .topLeading) {
                 Color.black
+                if model.load != .ready {
+                    // the poster while the preview comes
+                    BlobImage(sha: model.manifest.poster.sha)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: rect.width, height: rect.height)
+                        .offset(x: rect.minX, y: rect.minY)
+                }
                 PlayerLayerView(player: model.player)
                 marks(rect)
                 if model.tool != .none {

@@ -57,7 +57,7 @@ private struct VideoViewerBody: View {
             }
             if !wide {
                 Divider()
-                VideoSidebar(model: model, noteFocused: $noteFocused)
+                VideoSidebar(model: model, noteFocused: $noteFocused) { noteFocused = false; stageFocused = true }
                     .frame(width: 320)
             }
         }
@@ -119,10 +119,10 @@ private struct VideoViewerBody: View {
         switch k.key {
         case .space: model.togglePlay(); return .handled
         case .leftArrow:
-            if alt { chapter(-1) } else if model.hasMark { model.nudge(dx: -0.01, dy: 0, resize: shift) } else { model.jump(shift ? -1 : -5) }
+            if alt { artifact.older() } else if model.hasMark { model.nudge(dx: -0.01, dy: 0, resize: shift) } else { model.jump(shift ? -1 : -5) }
             return .handled
         case .rightArrow:
-            if alt { chapter(1) } else if model.hasMark { model.nudge(dx: 0.01, dy: 0, resize: shift) } else { model.jump(shift ? 1 : 5) }
+            if alt { artifact.newer() } else if model.hasMark { model.nudge(dx: 0.01, dy: 0, resize: shift) } else { model.jump(shift ? 1 : 5) }
             return .handled
         case .upArrow where model.hasMark: model.nudge(dx: 0, dy: -0.01, resize: shift); return .handled
         case .downArrow where model.hasMark: model.nudge(dx: 0, dy: 0.01, resize: shift); return .handled
@@ -152,13 +152,6 @@ private struct VideoViewerBody: View {
         }
         return .handled
     }
-
-    private func chapter(_ d: Int) {
-        let cs = model.manifest.chapters.map(\.t).sorted()
-        let t = model.time
-        if d < 0, let c = cs.last(where: { $0 < t - 1 }) { model.seek(c) } else if d < 0 { model.seek(0) }
-        if d > 0, let c = cs.first(where: { $0 > t + 0.05 }) { model.seek(c) }
-    }
 }
 
 /// What the agent says about this version, the notes for it, and Send.
@@ -166,6 +159,8 @@ private struct VideoSidebar: View {
     @Environment(AppStore.self) private var store
     @Bindable var model: VideoViewerModel
     var noteFocused: FocusState<Bool>.Binding
+    /// Out of the note field, back to the video's keys.
+    var leaveField: () -> Void
     @State private var notes = VideoNotesStore.shared
 
     var body: some View {
@@ -233,8 +228,11 @@ private struct VideoSidebar: View {
                         .help("Bring back “\(u.note.text.prefix(40))”")
                 }
             }
-            if model.isOlder {
-                Text("Notes go on the newest version (v\(model.latestVersion)).").font(.callout).foregroundStyle(.secondary)
+            if model.isOlder && !list.isEmpty {
+                Text("These notes are on version \(model.doc.version); the agent will match them to the newest.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if model.isOlder {
+                Text("New notes go on the newest version (v\(model.latestVersion)).").font(.callout).foregroundStyle(.secondary)
             } else if list.isEmpty {
                 Text("Pause where something should change, mark it with Point or Area if it helps, and say what to do.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -243,8 +241,8 @@ private struct VideoSidebar: View {
                 NoteRow(n: n, index: i + 1, count: list.count, model: model, noteFocused: noteFocused)
             }
             let waiting = notes.draftVersions(model.artifactID).filter { $0 != model.doc.version }
-            if !waiting.isEmpty && !model.isOlder && list.isEmpty {
-                Text("Notes on version \(waiting.map(String.init).joined(separator: ", ")) are waiting: Send sends them as they are.")
+            if !waiting.isEmpty && !model.isOlder {
+                Text("Notes on version \(waiting.map(String.init).joined(separator: ", ")) are still waiting there: open it to send them.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -278,7 +276,7 @@ private struct VideoSidebar: View {
             if model.canNote || model.editing != nil {
                 HStack(spacing: 6) {
                     Text(model.rangeOut.map { "From \(VideoReview.clock(model.rangeIn ?? 0)) to \(VideoReview.clock($0))" }
-                         ?? "At \(VideoReview.clock(model.rangeIn ?? model.time))")
+                         ?? "At \(VideoReview.clock(model.rangeIn ?? model.frameTime))")
                         .font(.caption.monospacedDigit())
                     if model.point != nil { Label("point", systemImage: "scope").font(.caption) }
                     if model.area != nil { Label("area", systemImage: "rectangle.dashed").font(.caption) }
@@ -294,10 +292,7 @@ private struct VideoSidebar: View {
                     .textFieldStyle(.roundedBorder)
                     .focused(noteFocused)
                     .onSubmit { model.addNote() }
-                    .onKeyPress(.escape) {
-                        if model.text.isEmpty { noteFocused.wrappedValue = false; return .handled }
-                        return .ignored
-                    }
+                    .onKeyPress(.escape) { leaveField(); return .handled }
                     .accessibilityLabel("Note")
                 HStack {
                     Text("Return adds it · Option-Return for a new line").font(.caption2).foregroundStyle(.tertiary)
@@ -328,9 +323,6 @@ private struct VideoSidebar: View {
             .buttonStyle(.borderedProminent)
             .disabled(to == nil || model.sending)
             .help(to == nil ? "Open a chat in this project to send them" : "Send (Control-Return)")
-            if model.sendVersion != model.doc.version {
-                Text("These are notes on version \(model.sendVersion).").font(.caption).foregroundStyle(.secondary)
-            }
         }
     }
 }

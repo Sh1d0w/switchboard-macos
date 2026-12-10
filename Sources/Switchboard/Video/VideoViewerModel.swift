@@ -43,6 +43,8 @@ final class VideoViewerModel {
     var sendError = ""
     var undo: (note: VideoNote, index: Int)? = nil
 
+    static func previewName(_ version: Int) -> String { "review-v\(version).mp4" }
+
     static let rates: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]
     /// The viewer on screen (the panel's header and Esc reach it).
     static weak var current: VideoViewerModel?
@@ -80,12 +82,25 @@ final class VideoViewerModel {
     /// Another version: the playhead's time kept (clamped), paused.
     func show(_ d: ArtifactDoc, _ m: VideoManifest) {
         let keep = time
+        let from = doc.version, wasOlder = isOlder, typed = editing == nil ? text : VideoNotesStore.shared.typing(artifactID, version: from)
+        editing = nil
         doc = d; manifest = m
         latestVersion = max(latestVersion, d.version)
-        clearMark(); rangeIn = nil; rangeOut = nil; editing = nil; selected = nil
+        clearMark(); rangeIn = nil; rangeOut = nil; selected = nil
+        undo = nil  // (an undo is for the version it was offered on)
+        sendError = ""
         text = VideoNotesStore.shared.typing(d.id, version: d.version)
+        // words typed on a version a newer one overtook come along to the newest (notes go there),
+        // unless something is being typed there already
+        if wasOlder, d.version == latestVersion, d.version != from, text.isEmpty,
+           !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            VideoNotesStore.shared.setTyping(artifactID, version: from, "")
+            text = typed
+        }
         resumeAt = min(keep, m.duration)
         player.pause()
+        player.replaceCurrentItem(with: nil)  // (the old picture never plays under the new one's loading)
+        statusWatch = nil
         startLoading()
     }
 
@@ -96,10 +111,11 @@ final class VideoViewerModel {
         loadTask?.cancel()
         let r = manifest.review, total = r.size
         let version = doc.version
+        let name = Self.previewName(version)
         load = .loading(0, total)
         loadTask = Task {
             do {
-                let url = try await BlobDownload.file(sha: r.sha, name: "review-v\(version).mp4", size: total, client: c) { done, all in
+                let url = try await BlobDownload.file(sha: r.sha, name: name, size: total, client: c) { done, all in
                     Task { @MainActor [weak self] in
                         guard let self, case .loading = self.load else { return }
                         self.load = .loading(done, all)
@@ -108,8 +124,10 @@ final class VideoViewerModel {
                 guard !Task.isCancelled, doc.version == version else { return }
                 play(url)
             } catch is CancellationError {
+                // (a cancel this viewer didn't ask for still says so, with Try Again)
+                if !Task.isCancelled, doc.version == version { load = .failed("The download stopped.") }
             } catch {
-                if doc.version == version { load = .failed(error.localizedDescription) }
+                if !Task.isCancelled, doc.version == version { load = .failed(error.localizedDescription) }
             }
         }
     }
@@ -120,7 +138,7 @@ final class VideoViewerModel {
         player.replaceCurrentItem(with: item)
         statusWatch = item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, item === self.player.currentItem else { return }
                 if item.status == .readyToPlay {
                     self.load = .ready
                     if let t = self.resumeAt { self.resumeAt = nil; self.seek(t) }
@@ -135,7 +153,9 @@ final class VideoViewerModel {
 
     func togglePlay() {
         if playing { player.pause() } else {
-            if time >= duration - 0.5 / fps { seek(0) }
+            let itemEnd = player.currentItem?.duration.seconds
+            let end = min(duration, itemEnd.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? duration)
+            if time >= end - 0.5 / fps { seek(0) }
             player.playImmediately(atRate: rate)
         }
         playing.toggle()
@@ -143,8 +163,10 @@ final class VideoViewerModel {
 
     func pause() { player.pause(); playing = false }
 
-    /// Frame k is at k / fps, in the review copy and the full file alike.
-    var frame: Int { Int((time * fps).rounded()) }
+    /// The frame shown: frame k covers k / fps up to the next (the review copy and the full file
+    /// alike). A note and a range take its moment.
+    var frame: Int { Int((time * fps + 1e-6).rounded(.down)) }
+    var frameTime: Double { Double(frame) / fps }
 
     func seek(_ t: Double) {
         let c = min(max(t, 0), duration)
@@ -202,10 +224,11 @@ final class VideoViewerModel {
         }
     }
 
-    func markIn() { rangeIn = time; if let o = rangeOut, o <= time { rangeOut = nil } }
+    func markIn() { let t = frameTime; rangeIn = t; if let o = rangeOut, o <= t { rangeOut = nil } }
     func markOut() {
+        let t = frameTime
         if rangeIn == nil { rangeIn = 0 }
-        if time > (rangeIn ?? 0) { rangeOut = time }
+        if t > (rangeIn ?? 0) { rangeOut = t }
     }
     func clearRange() { rangeIn = nil; rangeOut = nil }
 
@@ -227,15 +250,13 @@ final class VideoViewerModel {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, canNote || editing != nil else { return }
         var list = drafts
-        let mentions = AppStore.shared.mentions(in: text)
         if let id = editing, let i = list.firstIndex(where: { $0.id == id }) {
             list[i].text = text
-            list[i].mentions = mentions
             if hasMark { list[i].mark = point != nil ? "point" : "area"; list[i].point = point; list[i].area = area }
         } else {
             guard list.count < VideoReview.maxNotes else { AppStore.shared.toast("At most \(VideoReview.maxNotes) changes a review."); return }
-            let at = rangeIn ?? time
-            var n = VideoNote(at: at, text: text, mentions: mentions)
+            let at = rangeIn ?? frameTime
+            var n = VideoNote(at: at, text: text)
             if let o = rangeOut, o > at { n.to = o }
             if let p = point { n.mark = "point"; n.point = p } else if let a = area { n.mark = "area"; n.area = a }
             list.append(n)
@@ -304,22 +325,15 @@ final class VideoViewerModel {
         return nil
     }
 
-    /// The version whose drafts go: this one's, else (on the newest) an older version's waiting.
-    var sendVersion: Int {
-        if !drafts.isEmpty { return doc.version }
-        return VideoNotesStore.shared.draftVersions(artifactID).last ?? doc.version
-    }
-
-    var sendCount: Int { VideoNotesStore.shared.drafts(artifactID, version: sendVersion).count }
+    /// The notes that go: the shown version's (an older one's too: those left on it when a newer came).
+    var sendCount: Int { drafts.count }
 
     func send() {
         guard !sending, let to = target, let c = AppStore.shared.client else { return }
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { addNote() }  // text typed but not added goes too
-        let version = sendVersion
-        let notes = VideoNotesStore.shared.drafts(artifactID, version: version)
+        let version = doc.version, m = manifest
+        let notes = drafts
         guard !notes.isEmpty else { return }
-        // the version reviewed: its manifest gives the file's numbers
-        let m = version == doc.version ? manifest : (VideoManifests.shared.manifest(artifactID, version: version) ?? manifest)
         let meta = VideoReview.Meta(artifact: artifactID, version: version, title: doc.title, duration: m.duration,
                                     width: m.width, height: m.height, fps: m.fps)
         let clean = VideoReview.clean(notes, duration: m.duration, fps: m.fps)
@@ -330,9 +344,6 @@ final class VideoViewerModel {
         let entry = VideoNotesStore.shared.entry(artifactID)
         let clientID = entry.clientText == message && entry.clientID != nil ? entry.clientID! : "vr-" + UUID().uuidString.lowercased()
         VideoNotesStore.shared.setClient(artifactID, clientID: clientID, text: message)
-        var mentions: [JSON] = []
-        for n in notes { for s in n.mentions { if let j = try? JSON(data: Data(s.utf8)), !mentions.contains(j) { mentions.append(j) } } }
-        mentions = Array(mentions.prefix(VideoReview.maxMentions))
         sending = true; sendError = ""
         let id = artifactID
         Task {
@@ -343,7 +354,6 @@ final class VideoViewerModel {
                     "text": .string(message), "grant": ["push": false, "pr": false],
                     "attachments": [["sha": a["sha"], "name": a["name"]]], "client_id": .string(clientID),
                 ]
-                if !mentions.isEmpty { body["mentions"] = .array(mentions) }
                 _ = try await c.call("POST", "/threads/\(to.id)/messages", body: .object(body))
                 VideoNotesStore.shared.markSent(id, version: version, notes: notes)
                 sending = false
@@ -357,7 +367,8 @@ final class VideoViewerModel {
 
     // MARK: Downloads
 
-    func save(sha: String, name: String, size: Int64) {
+    /// `cache`: the name it's kept under (the preview the viewer plays: no second download).
+    func save(sha: String, name: String, size: Int64, cache: String? = nil) {
         guard let c = AppStore.shared.client else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = ArtifactFiles.clean(name)
@@ -365,7 +376,7 @@ final class VideoViewerModel {
         AppStore.shared.toast("Downloading \(name)…")
         Task {
             do {
-                let u = try await BlobDownload.file(sha: sha, name: name, size: size, client: c)
+                let u = try await BlobDownload.file(sha: sha, name: cache ?? name, size: size, client: c)
                 try? FileManager.default.removeItem(at: dest)
                 try FileManager.default.copyItem(at: u, to: dest)
                 Quarantine.mark(dest)
@@ -416,22 +427,6 @@ final class VideoViewerModel {
         var out = label
         if models.contains(where: { $0.id != m.id && $0.providerID == m.providerID && lab($0) == label.lowercased() }) { out += " (\(m.name))" }
         if models.contains(where: { $0.providerID != m.providerID && lab($0) == label.lowercased() }) { out += " · " + providerName(m.providerID) }
-        return out
-    }
-
-
-    /// The `@` mentions written in a text (the composer's mention objects, as JSON text): each model
-    /// whose "@label" it holds, the longest labels first so one isn't taken for a shorter one.
-    func mentions(in text: String) -> [String] {
-        var rest = text
-        var out: [String] = []
-        for m in models.sorted(by: { mentionLabel($0).count > mentionLabel($1).count }) {
-            let token = "@" + mentionLabel(m)
-            guard rest.contains(token) else { continue }
-            rest = rest.replacingOccurrences(of: token, with: "")
-            let j = JSON.object(["model_id": .string(m.id), "text": .string(token)])
-            out.append(String(decoding: j.data(), as: UTF8.self))
-        }
         return out
     }
 }

@@ -41,8 +41,13 @@ enum BlobDownload {
     private static func fetch(sha: String, part: URL, dest: URL, size: Int64, client: APIClient,
                               progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URL {
         let fm = FileManager.default
+        // (a download that finished while this one waited for it to stop)
+        if fm.fileExists(atPath: dest.path) { return dest }
         var tries = 0
+        func have() -> Int64 { (try? fm.attributesOfItem(atPath: part.path)[.size] as? Int64) ?? 0 }
+        var before = have()
         while true {
+            try Task.checkCancellation()
             do {
                 try await client.fetchBlob(sha, to: part, size: size, progress: progress)
                 break
@@ -52,6 +57,8 @@ enum BlobDownload {
                 throw f
             } catch {
                 // a drop: wait and go on from what's there (1, 2, 5 s), then let the user try again
+                // (a try that got further starts the count again)
+                if have() > before { tries = 0; before = have() }
                 if tries >= 3 { throw error }
                 try await Task.sleep(for: .seconds([1.0, 2, 5][tries]))
                 tries += 1
@@ -157,10 +164,10 @@ extension APIClient {
                 sink.done = { err in if let err { cont.resume(throwing: err) } else { cont.resume() } }
                 let task = blobSession.dataTask(with: r)
                 task.delegate = sink
-                sink.task = task
-                task.resume()
+                // (a cancel that came before the request had started cancels it as it starts)
+                if sink.attach(task) { task.resume() } else { task.cancel() }
             }
-        } onCancel: { sink.task?.cancel() }
+        } onCancel: { sink.cancelByCaller() }
     }
 }
 
@@ -172,7 +179,22 @@ private final class BlobSink: NSObject, URLSessionDataDelegate, @unchecked Senda
     var total: Int64
     let progress: @Sendable (Int64, Int64) -> Void
     var done: ((Error?) -> Void)?
-    var task: URLSessionTask?
+    private let lock = NSLock()
+    private var task: URLSessionTask?
+    /// The caller went away (else a cancel is the app's own: its requests dropped on a route change).
+    private var byCaller = false
+
+    /// The request, unless the caller has gone already (false: cancel it).
+    func attach(_ t: URLSessionTask) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        task = t
+        return !byCaller
+    }
+
+    func cancelByCaller() {
+        lock.lock(); byCaller = true; let t = task; lock.unlock()
+        t?.cancel()
+    }
     private var failure: Error?
     private var finished = false
 
@@ -219,7 +241,11 @@ private final class BlobSink: NSObject, URLSessionDataDelegate, @unchecked Senda
         finished = true
         try? handle.close()
         if let failure { done?(failure); return }
-        if let e = error as? URLError, e.code == .cancelled { done?(CancellationError()); return }
+        if let e = error as? URLError, e.code == .cancelled {
+            lock.lock(); let mine = byCaller; lock.unlock()
+            // the app dropped its requests (a route change): a drop, tried again from the offset
+            done?(mine ? CancellationError() : URLError(.networkConnectionLost)); return
+        }
         done?(error)
     }
 }

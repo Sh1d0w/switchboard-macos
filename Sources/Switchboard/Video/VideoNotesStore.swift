@@ -28,12 +28,15 @@ final class VideoNotesStore {
     private(set) var entries: [String: Entry] = [:]
     @ObservationIgnored private var loaded: Set<String> = []
 
-    let dir: URL = {
-        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let dir: URL
+
+    /// `dir`: where the notes are kept (Application Support/Switchboard/video-notes; a test's own).
+    init(dir: URL? = nil) {
+        let d = dir ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Switchboard/video-notes", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return d
-    }()
+        self.dir = d
+    }
 
     private func url(_ id: String) -> URL { dir.appendingPathComponent(BlobCache.safeName(id) + ".json") }
 
@@ -76,10 +79,11 @@ final class VideoNotesStore {
         save(id, e)
     }
 
-    /// The drafts of `version` went: they become a sent group.
+    /// These drafts of `version` went: they become a sent group (any added or changed meanwhile stay).
     func markSent(_ id: String, version: Int, notes: [VideoNote]) {
         var e = entry(id)
-        e.drafts[String(version)] = nil
+        let left = (e.drafts[String(version)] ?? []).filter { d in !notes.contains(d) }
+        e.drafts[String(version)] = left.isEmpty ? nil : left
         e.sent.append(Sent(version: version, at: Date(), notes: notes))
         e.clientID = nil; e.clientText = nil
         save(id, e)

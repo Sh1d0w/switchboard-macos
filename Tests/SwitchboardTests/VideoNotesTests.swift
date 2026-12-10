@@ -141,3 +141,29 @@ import Testing
         #expect(a.seen == [7] && b.seen == [7])
     }
 }
+
+@MainActor @Suite struct VideoNotesStoreTests {
+    @Test func notesAddedDuringASendStay() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vn-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = VideoNotesStore(dir: dir)
+        let a = VideoNote(at: 1, text: "a"), b = VideoNote(at: 2, text: "b")
+        store.setDrafts("ar_1", version: 3, [a, b])
+        let sending = store.drafts("ar_1", version: 3)
+        // meanwhile: b changed, c added
+        var b2 = b; b2.text = "b, better"
+        let c = VideoNote(at: 3, text: "c")
+        store.setDrafts("ar_1", version: 3, [a, b2, c])
+        store.markSent("ar_1", version: 3, notes: sending)
+        #expect(store.drafts("ar_1", version: 3).map(\.text) == ["b, better", "c"])
+        #expect(store.entry("ar_1").sent.count == 1 && store.entry("ar_1").sent[0].notes.map(\.text) == ["a", "b"])
+        // kept on disk
+        let again = VideoNotesStore(dir: dir)
+        #expect(again.drafts("ar_1", version: 3).count == 2)
+        // typing kept per version, gone with the artifact
+        store.setTyping("ar_1", version: 3, "half")
+        #expect(VideoNotesStore(dir: dir).typing("ar_1", version: 3) == "half")
+        store.forget("ar_1")
+        #expect(VideoNotesStore(dir: dir).waiting("ar_1") == 0)
+    }
+}
