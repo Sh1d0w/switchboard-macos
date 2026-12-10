@@ -14,6 +14,7 @@ A native SwiftUI app for macOS 26, with Liquid Glass and the Mac conventions you
 ![Swift](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 ![Universal](https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-blue)
 ![Client API](https://img.shields.io/badge/client%20API-level%202-6f42c1)
+![MIT licence](https://img.shields.io/badge/licence-MIT-green)
 
 </div>
 
@@ -152,3 +153,7 @@ See [PARITY.md](PARITY.md) for each feature. In short:
 
 The user guide, the client contract and the feature inventory live with the server, in
 [switchboard-core's docs](https://github.com/Sh1d0w/switchboard-core/blob/main/docs/site/index.md).
+
+## Licence
+
+[MIT](LICENSE).
