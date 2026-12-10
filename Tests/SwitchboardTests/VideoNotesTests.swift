@@ -75,3 +75,69 @@ import Testing
         #expect(VideoManifest.length(84.6) == "1:25" && VideoManifest.length(3725) == "1:02:05")
     }
 }
+
+@Suite struct BlobDownloadSharingTests {
+    final class Box: @unchecked Sendable { var n = 0; var seen: [Int64] = []; let lock = NSLock()
+        func add(_ v: Int64) { lock.lock(); seen.append(v); lock.unlock() } }
+
+    /// A download that reports once and then waits to be cancelled (or for `gate`).
+    static func slow(_ started: Box, _ gate: AsyncStream<Void>) -> (@escaping BlobDownload.Inflight.Progress, Task<URL, Error>?) -> Task<URL, Error> {
+        { fanout, _ in
+            started.n += 1
+            return Task {
+                fanout(5, 10)
+                for await _ in gate { break }
+                try Task.checkCancellation()
+                return URL(fileURLWithPath: "/tmp/x")
+            }
+        }
+    }
+
+    @Test func oneCallerLeavingDoesNotCancelTheOther() async throws {
+        let inflight = BlobDownload.Inflight()
+        let started = Box(), a = Box(), b = Box()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let ida = UUID(), idb = UUID()
+        let t1 = inflight.join("s", ida, { d, _ in a.add(d) }, start: Self.slow(started, gate))
+        let t2 = inflight.join("s", idb, { d, _ in b.add(d) }, start: Self.slow(started, gate))
+        #expect(t1 == t2 && started.n == 1)
+        inflight.leave("s", ida, cancel: true)  // the viewer closes
+        #expect(!t1.isCancelled)
+        open.yield(())
+        let u = try await t2.value
+        #expect(u.path == "/tmp/x")
+    }
+
+    @Test func lastCallerLeavingCancelsAndANewOneStartsAfresh() async throws {
+        let inflight = BlobDownload.Inflight()
+        let started = Box()
+        let (gate, _) = AsyncStream<Void>.makeStream()
+        let id = UUID()
+        let t1 = inflight.join("s", id, { _, _ in }, start: Self.slow(started, gate))
+        inflight.leave("s", id, cancel: true)
+        #expect(t1.isCancelled)
+        let (gate2, open2) = AsyncStream<Void>.makeStream()
+        let t2 = inflight.join("s", UUID(), { _, _ in }, start: Self.slow(started, gate2))
+        #expect(t2 != t1 && started.n == 2)
+        open2.yield(())
+        _ = try await t2.value
+    }
+
+    @Test func everyCallerHearsProgress() async throws {
+        let inflight = BlobDownload.Inflight()
+        let a = Box(), b = Box()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let start: (@escaping BlobDownload.Inflight.Progress, Task<URL, Error>?) -> Task<URL, Error> = { fanout, _ in
+            Task {
+                for await _ in gate { break }  // reports only once both have joined
+                fanout(7, 10)
+                return URL(fileURLWithPath: "/tmp/x")
+            }
+        }
+        let t = inflight.join("s", UUID(), { d, _ in a.add(d) }, start: start)
+        _ = inflight.join("s", UUID(), { d, _ in b.add(d) }, start: start)
+        open.yield(())
+        _ = try await t.value
+        #expect(a.seen == [7] && b.seen == [7])
+    }
+}

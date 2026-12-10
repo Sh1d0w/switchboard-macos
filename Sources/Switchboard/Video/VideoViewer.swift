@@ -284,7 +284,7 @@ private struct VideoSidebar: View {
                     if model.area != nil { Label("area", systemImage: "rectangle.dashed").font(.caption) }
                     Spacer()
                     if model.editing != nil {
-                        Button("Cancel") { _ = model.escape(); model.editing = nil; model.text = "" }
+                        Button("Cancel") { model.endEdit(); model.clearMark(); model.tool = .none }
                             .buttonStyle(.link).font(.caption)
                     }
                 }

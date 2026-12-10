@@ -213,7 +213,7 @@ final class VideoViewerModel {
     func escape() -> Bool {
         if hasMark { clearMark(); return true }
         if rangeIn != nil || rangeOut != nil { clearRange(); return true }
-        if editing != nil { editing = nil; text = ""; return true }
+        if editing != nil { endEdit(); clearMark(); return true }
         return false
     }
 
@@ -241,7 +241,14 @@ final class VideoViewerModel {
             list.append(n)
         }
         VideoNotesStore.shared.setDrafts(artifactID, version: doc.version, list)
-        text = ""; editing = nil; clearMark(); clearRange(); tool = .none
+        if editing != nil { endEdit() } else { text = "" }
+        clearMark(); clearRange(); tool = .none
+    }
+
+    /// Out of changing a note: the field shows again the words typed before it (kept in the store).
+    func endEdit() {
+        editing = nil
+        text = VideoNotesStore.shared.typing(artifactID, version: doc.version)
     }
 
     func edit(_ n: VideoNote) {
@@ -259,7 +266,7 @@ final class VideoViewerModel {
         list.remove(at: i)
         undo = (n, i)
         VideoNotesStore.shared.setDrafts(artifactID, version: doc.version, list)
-        if editing == n.id { editing = nil; text = "" }
+        if editing == n.id { endEdit() }
     }
 
     func undoDelete() {

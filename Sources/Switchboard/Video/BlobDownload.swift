@@ -25,12 +25,17 @@ enum BlobDownload {
             return dest
         }
         let part = dest.appendingPathExtension("part")
-        // one download a file at a time: a second caller waits for the first (the viewer and a save)
-        let (task, owner) = await Inflight.shared.join(sha) {
-            Task { try await fetch(sha: sha, part: part, dest: dest, size: size, client: client, progress: progress) }
+        // one download a file at a time: a later caller joins it (the viewer and a save), with its own
+        // progress; it's cancelled only when every caller has gone
+        let id = UUID()
+        let task = Inflight.shared.join(sha, id, progress) { fanout, previous in
+            Task {
+                _ = try? await previous?.value  // (a cancelled one stops writing the part file first)
+                return try await fetch(sha: sha, part: part, dest: dest, size: size, client: client, progress: fanout)
+            }
         }
-        if owner { defer { Task { await Inflight.shared.end(sha) } } ; return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } }
-        return try await task.value
+        defer { Inflight.shared.leave(sha, id, cancel: false) }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { Inflight.shared.leave(sha, id, cancel: true) }
     }
 
     private static func fetch(sha: String, part: URL, dest: URL, size: Int64, client: APIClient,
@@ -62,16 +67,62 @@ enum BlobDownload {
         return dest
     }
 
-    private actor Inflight {
+    /// The downloads under way, by blob: their callers and their progress.
+    final class Inflight: @unchecked Sendable {
         static let shared = Inflight()
-        private var tasks: [String: Task<URL, Error>] = [:]
-        func join(_ sha: String, _ make: () -> Task<URL, Error>) -> (Task<URL, Error>, Bool) {
-            if let t = tasks[sha] { return (t, false) }
-            let t = make()
-            tasks[sha] = t
-            return (t, true)
+        typealias Progress = @Sendable (Int64, Int64) -> Void
+        private final class Job {
+            var task: Task<URL, Error>?
+            var observers: [UUID: Progress] = [:]
         }
-        func end(_ sha: String) { tasks[sha] = nil }
+        private let lock = NSLock()
+        private var jobs: [String: Job] = [:]
+        /// Cancelled downloads still finishing (a new one waits for it before it writes).
+        private var draining: [String: Task<URL, Error>] = [:]
+
+        /// The download of `sha`, started with `start` when there's none (or the last ended).
+        func join(_ sha: String, _ id: UUID, _ progress: @escaping Progress,
+                  start: (@escaping Progress, Task<URL, Error>?) -> Task<URL, Error>) -> Task<URL, Error> {
+            lock.lock(); defer { lock.unlock() }
+            if let j = jobs[sha], let t = j.task {
+                j.observers[id] = progress
+                return t
+            }
+            let j = Job()
+            j.observers[id] = progress
+            jobs[sha] = j
+            let fanout: Progress = { [weak self] d, t in self?.report(sha, j, d, t) }
+            let inner = start(fanout, draining[sha])
+            // the entry goes as the download ends, before any caller hears of it
+            let t = Task<URL, Error> {
+                defer { self.finished(sha, j) }
+                return try await withTaskCancellationHandler { try await inner.value } onCancel: { inner.cancel() }
+            }
+            j.task = t
+            return t
+        }
+
+        /// A caller is done (cancel: it went away): the last one to go cancels the download.
+        func leave(_ sha: String, _ id: UUID, cancel: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            guard let j = jobs[sha], j.observers.removeValue(forKey: id) != nil else { return }
+            if cancel, j.observers.isEmpty, let t = j.task {
+                jobs[sha] = nil
+                draining[sha] = t
+                t.cancel()
+            }
+        }
+
+        private func report(_ sha: String, _ j: Job, _ done: Int64, _ total: Int64) {
+            lock.lock(); let obs = Array(j.observers.values); lock.unlock()
+            for o in obs { o(done, total) }
+        }
+
+        private func finished(_ sha: String, _ j: Job) {
+            lock.lock(); defer { lock.unlock() }
+            if jobs[sha] === j { jobs[sha] = nil }
+            if let t = j.task, draining[sha] == t { draining[sha] = nil }
+        }
     }
 
     static func hash(_ url: URL) throws -> String {
