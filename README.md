@@ -15,6 +15,7 @@ A native SwiftUI app for macOS 26, with Liquid Glass and the Mac conventions you
 ![Universal](https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-blue)
 ![Client API](https://img.shields.io/badge/client%20API-level%202-6f42c1)
 ![MIT licence](https://img.shields.io/badge/licence-MIT-green)
+[![Sponsor](https://img.shields.io/github/sponsors/Sh1d0w?style=flat-square&logo=githubsponsors&logoColor=white&label=sponsor&color=ea4aaa)](https://github.com/sponsors/Sh1d0w)
 
 </div>
 
@@ -178,3 +179,11 @@ The user guide, the client contract and the feature inventory live with the serv
 ## Licence
 
 [MIT](LICENSE).
+
+<div align="center">
+
+<br>
+
+**If Switchboard saves you a few hours, a star helps others find it,<br>and [sponsoring](https://github.com/sponsors/Sh1d0w) keeps it going.**
+
+</div>
