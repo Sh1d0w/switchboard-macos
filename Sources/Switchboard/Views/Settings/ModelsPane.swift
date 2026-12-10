@@ -7,6 +7,15 @@ struct ModelsPane: View {
 
     struct Kind: Identifiable {
         let id: String, name: String, symbol: String, hint: String, keyURL: String
+        var color: Color {
+            switch id {
+            case "anthropic": return .orange
+            case "openai": return .green
+            case "google": return .blue
+            case "openrouter": return .purple
+            default: return .indigo
+            }
+        }
     }
     static let kinds: [Kind] = [
         Kind(id: "openai-compatible", name: "Self-hosted", symbol: "server.rack", hint: "Any server with an OpenAI-compatible API, such as one on your own hardware. The key is optional.", keyURL: ""),
@@ -96,7 +105,7 @@ struct ModelsPane: View {
         let k = Self.kind(p.kind)
         let count = store.models.filter { $0.providerID == p.id }.count
         return HStack(spacing: 10) {
-            Image(systemName: k.symbol).frame(width: 22).foregroundStyle(.secondary)
+            IconTile(symbol: k.symbol, color: k.color, size: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(p.name).fontWeight(.medium)
                 Text(p.kind == "openai-compatible" ? p.baseURL : "\(k.name) API")
@@ -511,7 +520,7 @@ private struct AddProviderSection: View {
                 if name.isEmpty || ModelsPane.kinds.contains(where: { $0.name == name }) { name = compat ? "" : freeName(info.name) }
             }
             HStack(alignment: .top) {
-                Image(systemName: info.symbol).foregroundStyle(.secondary)
+                IconTile(symbol: info.symbol, color: info.color, size: 24)
                 Text(info.hint).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if !info.keyURL.isEmpty {

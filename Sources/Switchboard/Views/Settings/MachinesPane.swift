@@ -66,8 +66,9 @@ struct MachinesPane: View {
         let o = m.raw["outdated"]
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Image(systemName: m.id == "local" ? "server.rack" : "desktopcomputer").frame(width: 22)
-                    .foregroundStyle(o.exists ? .yellow : !m.online ? .red : m.state == "draining" ? .yellow : .green)
+                IconTile(symbol: m.id == "local" ? "server.rack" : "desktopcomputer",
+                         color: o.exists ? .yellow : !m.online ? .red : m.state == "draining" ? .orange : .green, size: 28)
+                    .accessibilityLabel(o.exists ? "Outdated" : !m.online ? "Offline" : m.state == "draining" ? "Draining" : "Online")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(m.name).fontWeight(.medium)
                     Text(Self.detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(2)

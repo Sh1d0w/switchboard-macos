@@ -264,7 +264,7 @@ extension ProjectEditor {
                 }
                 ForEach(secrets, id: \.self) { s in
                     HStack(spacing: 10) {
-                        Image(systemName: "key.fill").foregroundStyle(.tint).frame(width: 22)
+                        IconTile(symbol: "key.fill", color: .yellow, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Text(s["name"].string).font(.body.monospaced())
@@ -514,7 +514,7 @@ extension ProjectEditor {
                 ForEach(servers, id: \.self) { s in
                     let on = s["enabled"].bool
                     HStack(spacing: 10) {
-                        Image(systemName: "powerplug").foregroundStyle(on ? Color.accentColor : Color.secondary).frame(width: 22)
+                        IconTile(symbol: "powerplug.fill", color: on ? .green : .gray, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(s["name"].string)
                             Text(mcpSubtitle(s)).font(.caption).foregroundStyle(.secondary)
@@ -654,7 +654,7 @@ extension ProjectEditor {
             }
             ForEach(mine) { a in
                 HStack(spacing: 10) {
-                    Image(systemName: "calendar.badge.clock").foregroundStyle(a.enabled ? Color.accentColor : Color.secondary).frame(width: 22)
+                    IconTile(symbol: "calendar.badge.clock", color: a.enabled ? .orange : .gray, size: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(a.name)
