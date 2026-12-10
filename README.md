@@ -4,10 +4,26 @@ A native macOS client for [Switchboard](https://github.com/Sh1d0w/switchboard-co
 
 It requires macOS 26 (Liquid Glass) and Xcode 26 or later.
 
+## Download
+
+Each push to `main` builds the app in GitHub Actions (`.github/workflows/build.yml`). The zip is attached to the workflow run under **Artifacts**. Tagging a version (`git tag v1.0.0 && git push --tags`) publishes a GitHub Release with `Switchboard-<version>.zip` and its SHA-256.
+
+The build is universal (Apple silicon and Intel). It's signed and notarized when the repository has these secrets:
+
+| Secret | What |
+|---|---|
+| `MACOS_CERT_P12` | A Developer ID Application certificate with its key, exported as .p12, then base64 |
+| `MACOS_CERT_PASSWORD` | The .p12's password |
+| `MACOS_SIGN_IDENTITY` | e.g. `Developer ID Application: Your Name (TEAMID)` |
+| `NOTARY_KEY_ID`, `NOTARY_ISSUER`, `NOTARY_KEY_P8` | An App Store Connect API key (the .p8's contents) for `notarytool` |
+
+Without the secrets the app is ad-hoc signed, and macOS blocks it the first time it opens. To allow it, open the app, then go to System Settings → Privacy & Security and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/Switchboard.app`.
+
 ## Build and run
 
 ```sh
 bin/build            # release build → build/Switchboard.app (ad-hoc signed)
+UNIVERSAL=1 bin/build && bin/package   # universal build, zipped (what CI ships)
 bin/build debug      # debug build
 bin/run              # build and open it
 SB_ADDR=http://127.0.0.1:7777 bin/run   # point it at a server (overrides the saved one)

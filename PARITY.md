@@ -1,0 +1,92 @@
+# Parity with the Linux desktop app
+
+This file maps the desktop app's features (`features.md` in switchboard-core) to this Mac app.
+
+- **Done:** behaves as the desktop does, following the client contract.
+- **Adapted:** the same feature, done the Mac way.
+- **Not done:** missing, with the reason.
+
+## Connecting and the server
+
+| Feature | Status |
+|---|---|
+| Server address rules, mesh check, no proxy, no redirects, Host header (SRV-009) | **Done.** The address rules match the contract. Plain http goes only to private addresses, and only when the macOS routing table sends that address through a tunnel interface (utun, wg, …); the app re-checks this every second. It never uses a proxy and never follows a redirect. Tests cover the rules, and one runs against a live server. |
+| Startup, event stream, reconnect, API level checks | **Done.** `SB_ADDR` overrides the saved server, as on the desktop. |
+| Welcome: connect to a running server (SRV-001) | **Adapted.** "I already have one running" is the main path. A "No server yet?" card gives the setup command and links to the guides. |
+| "On this computer", SSH setup of a server or pool machine (SRV-002, SRV-003) | **Not done.** Both shell out to a local `swbctl`, and no macOS build of `swbctl` exists. Machines → "Install it by hand" gives the command and the token. |
+| Restore from a backup into a new server (BACK-002) | **Adapted.** It restores into a server that's already running, entirely over the API. |
+| Update server (SRV-005, 010, 014) | **Done, natively.** The app fetches the pinned release's manifest and checks its Ed25519 signature against core's release keys (pinned in the app). It then checks the binary's SHA-256 and size against the desktop's `swbctl.lock` pins, uploads it and waits for the new version. This was tested end to end: rc.3 → rc.4. The "server too old" screen offers it too. A new release means updating `ReleasePin`. |
+
+## Sidebar, Dashboard, Needs you
+
+| Feature | Status |
+|---|---|
+| Sidebar tree: projects A–Z, main chat, agents, pending spawns, archive with search, delete archived | **Done.** Two-step archive and delete as on the desktop. |
+| Dashboard (CHAT-011) | **Done.** The app opens on it, as the desktop does. The scope picker is a native menu. |
+| Needs you (NOTIF-001/002/003) | **Done.** A toolbar popover (⌘I) reusing the chat's question and approval cards. It doesn't yet open scrolled to one item. |
+| Notifications: needs you, agent finished, chime, dock badge (NOTIF-005) | **Done.** Through macOS notifications. |
+
+## The chat
+
+| Feature | Status |
+|---|---|
+| Transcript: every event type, tidy and debug views, work rows, narration folding | **Done.** Tested against the contract's narration table and the desktop's own "narrated turn" test. |
+| Composer: queue, send now (⌘↩), new line (⇧↩), attachments, paste, grants, `/` actions and skills, `@model` mentions, `#` artifact links | **Done.** |
+| Hex colour swatches and `@color` | **Done.** Swatches in messages and agent markdown, with click to copy. The colour picker is a popover with the system colour panel, a hex field and recent colours. **Adapted:** the composer shows no swatch while you type; macOS text fields can't draw one. |
+| Code blocks: highlight, copy, wrap, fold past 20 lines, long-line cut | **Done.** |
+| Questions, approvals (git, MCP, skill), staged diffs | **Done.** |
+| Pictures, lightbox, PDFs with page comments, media | **Done.** |
+| Model picker (⌘K), effort, context gauge, timers, Mark done, stop / stop tree | **Done.** |
+| Consult agents | **Done.** |
+| Link rules (artifact:, thread:, http(s), mailto; no userinfo) | **Done.** Every link click goes through the app's checks, including in selectable text. |
+
+## The dock (beside the chat)
+
+| Feature | Status |
+|---|---|
+| Panels (CHAT-012) | **Adapted.** A trailing inspector with a segmented picker. ⇧⌘O/D/A/M/K/P toggle the panels. |
+| Overview (CHAT-017) | **Done.** No arrow-key navigation. |
+| Changes and review (CHG-001/002) | **Done.** Line comments, threads, drafts, send review, allow push or PR. **Not done:** drag-select, and the C/N/P keys. |
+| Memory (MEM-001) | **Done.** |
+| Skills, import (SKILL-002/006) | **Done.** A skill's individual files can't be opened yet. |
+| Pull requests (GIT-010) | **Done.** |
+| Artifacts list | **Done.** |
+
+## Artifacts
+
+| Feature | Status |
+|---|---|
+| Viewer (ART-002/003/006/007/009) | **Done.** A sheet with versions, edit and save (⌘S), delete. HTML and mermaid run in a locked-down WKWebView: the contract's CSP, every request blocked, no navigation away, and WebRTC off. A test confirms a hostile page can't reach the network. |
+| Browser (ART-004) | **Done.** Search, filters, sort, multi-select and delete. |
+| Canvas comments (ART-008), download (ART-012), copy as image (ART-013) | **Done.** |
+| `@model` in a canvas comment (ART-014) | **Not done.** |
+
+## Projects and automations
+
+| Feature | Status |
+|---|---|
+| Project settings (PROJ-001..006) | **Done.** All sections, secrets, image build and log, two-step delete. |
+| Project connected tools (MCP-005) | **Partly done.** An on/off switch for each server; signing in and choosing tools are in Settings → Connections. |
+| Automations (AUTO-001..007, 010) | **Done.** |
+| Automation review from an approval, restore a deleted one (AUTO-008) | **Not done.** |
+
+## Settings
+
+| Feature | Status |
+|---|---|
+| Models and providers, OpenRouter sign-in, service tier, advisor, memory search | **Done.** |
+| Git connections (GitHub App and token, GitLab), repository policy | **Done.** |
+| Connected tools (MCP), with OAuth sign-in | **Done.** |
+| Web search, Chat, Notifications, Server, Machines, Backups, Usage, Export | **Done.** |
+
+## Mac conventions used instead of the desktop's
+
+- **Shortcuts.** ⌘ replaces Ctrl:
+  - ⌘, opens the app's Settings; ⌥⌘, opens Project Settings.
+  - ⌘K switches model; ⌘. stops; ⇧⌘. stops with agents.
+  - ⌘I opens Needs you; ⇧⌘H the Dashboard; ⇧⌘T Automations; ⇧⌘F the artifacts browser.
+  - ⌥⌘↑ and ⌥⌘↓ go to the previous and next chat; ⌘/ shows Help.
+- **Icons.** SF Symbols replace the Lucide icons.
+- **Look.** Light and dark mode follow the system. Floating controls use Liquid Glass.
+- **Settings.** A standard Settings window with a sidebar.
+- **Sheets.** Modal tasks (project settings, automations, artifacts) open as sheets.
