@@ -131,7 +131,8 @@ final class AppStore {
     // MARK: - Start and connect
 
     func start() {
-        guard let s = serverURL ?? ProcessInfo.processInfo.environment["SB_ADDR"], let url = URL(string: s) else { return }
+        guard let s = ProcessInfo.processInfo.environment["SB_ADDR"] ?? serverURL, let url = URL(string: s) else { return }
+        if serverURL == nil { serverURL = s }
         let c = APIClient(base: url)
         client = c
         connect()
@@ -238,7 +239,7 @@ final class AppStore {
         }
     }
 
-    static func compare(api: Int?, apiMin: Int?) -> Compat {
+    nonisolated static func compare(api: Int?, apiMin: Int?) -> Compat {
         guard let api, api > 0 else { return .unknown }
         let lo = apiMin ?? api
         let c = APIClient.clientApi

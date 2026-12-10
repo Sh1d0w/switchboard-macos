@@ -215,6 +215,8 @@ struct TranscriptBuilder {
                     if pendingRightAfterSaid, let card = saidCard, Steps.isNarration(pe.payload["text"].string) {
                         d.hidden.insert(pe.id)
                         d.saidAfter[card] = pe.payload["text"].string
+                    } else {
+                        messageAfterLastFold = true  // it stays a message, after the last fold
                     }
                     pending = nil
                 }
