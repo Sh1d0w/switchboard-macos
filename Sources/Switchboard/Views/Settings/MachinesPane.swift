@@ -1,0 +1,392 @@
+import SwiftUI
+
+/// Settings → Machines: the pool chats run on, each machine's settings, its live usage and
+/// storage, and adding one (install by hand: a command and a one-time token).
+struct MachinesPane: View {
+    @Environment(AppStore.self) private var store
+    @State private var err = ""
+    @State private var editing: Machine? = nil
+    @State private var inspecting: Machine? = nil
+    @State private var name = ""
+    @State private var labels = ""
+    @State private var added: JSON = .null
+    @State private var busy = false
+
+    static let uninstallTip = "It leaves the pool and uninstalls itself: its chat containers, the images it pulled or built, its project copies and chat files, its token and its service go. Uncommitted work there is lost. Docker and Tailscale stay. To only pause it, turn Runs chats off."
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(store.machines) { m in row(m) }
+            } header: { Text("Where chats run") } footer: {
+                Text("A new chat goes to the one with the most room (CPU, memory, disk and chats) among those that run chats, are online and have the labels its project asks for, preferring one that already has its image, then the cheaper one; it stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            addSection
+            ErrorLine(text: $err)
+        }
+        .formStyle(.grouped)
+        .task { await store.loadMachines() }
+        .sheet(item: $editing) { m in MachineEditSheet(machine: m) }
+        .sheet(item: $inspecting) { m in MachineInspectSheet(machine: m) }
+    }
+
+    static func detail(_ m: Machine) -> String {
+        let i = m.info
+        var parts: [String] = []
+        if m.id == "local" { parts.append("the server itself") }
+        if !i["os"].string.isEmpty { parts.append(i["os"].string) }
+        if !i["arch"].string.isEmpty { parts.append(i["arch"].string) }
+        if i["cpus"].int > 0 { parts.append(i["cpus"].int == 1 ? "1 CPU" : "\(i["cpus"].int) CPUs") }
+        if i["memory_mb"].int > 0 { parts.append("\(Int((Double(i["memory_mb"].int) / 1024).rounded())) GB") }
+        let d = m.raw["disk"]
+        if d["total"].int64 > 0 {
+            parts.append(d["low"].bool ? "low on disk: \(Fmt.bytes(d["free"].int64)) free" : "\(Fmt.bytes(d["free"].int64)) of \(Fmt.bytes(d["total"].int64)) disk free")
+        }
+        if !i["tailscale_version"].string.isEmpty { parts.append("Tailscale \(i["tailscale_version"].string)") }
+        if !m.labels.isEmpty { parts.append(m.labels.joined(separator: ", ")) }
+        if m.price > 0 { parts.append("\(m.price) an hour") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func stateTag(_ m: Machine) -> (String, Color)? {
+        let o = m.raw["outdated"]
+        if o.exists {
+            return (o["self_update"].bool ? "updating itself" : "outdated", .yellow)
+        }
+        if !m.online { return ("offline", .red) }
+        if m.raw["removing"].bool { return ("removing when idle", .yellow) }
+        if m.state == "draining" { return ("no new chats", .yellow) }
+        return nil
+    }
+
+    private func row(_ m: Machine) -> some View {
+        let o = m.raw["outdated"]
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: m.id == "local" ? "server.rack" : "desktopcomputer").frame(width: 22)
+                    .foregroundStyle(o.exists ? .yellow : !m.online ? .red : m.state == "draining" ? .yellow : .green)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(m.name).fontWeight(.medium)
+                    Text(Self.detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if o.exists {
+                        Text(o["self_update"].bool ? "runs \(o["build"].string): updating itself to the server's"
+                             : "runs \(o["build"].string) on \(o["arch"].string): update it by hand (swbctl setup machine)")
+                            .font(.caption).foregroundStyle(.yellow)
+                    }
+                }
+                Spacer()
+                if let (t, c) = stateTag(m) { Tag(text: t, color: c) }
+                Text("\(m.raw["running"].int) of \(m.capacity)").monospacedDigit().foregroundStyle(.secondary).help("Chats running here, of how many at once")
+                Button { inspecting = m } label: { Image(systemName: "chart.bar.xaxis") }
+                    .buttonStyle(.borderless).accessibilityLabel("CPU, memory, disks and storage").help("CPU, memory, disks and storage")
+                Button { editing = m } label: { Image(systemName: "pencil") }
+                    .buttonStyle(.borderless).accessibilityLabel("Labels, chats at once and price").help("Labels, chats at once and price")
+                Toggle("Runs chats", isOn: Binding(get: { m.state == "active" }, set: { patch(m, ["state": .string($0 ? "active" : "draining")]) }))
+                    .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    .help(m.state == "active" ? "New chats can start here" : "No new chats start here; running ones finish here, then move elsewhere when they next start")
+            }
+            if m.raw["removing"].bool {
+                HStack {
+                    Text("Removed once its chats finish, then it uninstalls itself.").font(.callout)
+                    Spacer()
+                    Button("Keep") { patch(m, ["state": "active"]) }
+                    ArmedButton(title: "Remove now", armed: "Stop its chats and uninstall it?") { remove(m, force: true) }
+                }
+                .padding(.leading, 32)
+            }
+        }
+        .contextMenu {
+            Button("Edit…") { editing = m }
+            Button("Usage and storage…") { inspecting = m }
+        }
+    }
+
+    @ViewBuilder private var addSection: some View {
+        let net = store.whoami["network"]
+        let local = net["kind"].string == "local" || (net.exists && !net["machines"].bool)
+        Section {
+            Text(local ? "This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines)."
+                 : "Any Linux computer with Docker on the server's network (\(net["kind"].string)).")
+                .font(.callout).foregroundStyle(.secondary)
+            if added.exists {
+                Text("On “\(added["machine"]["name"].string)” (Linux with Docker, on the server's network), run this and paste the token when it asks:")
+                CopyRow(label: "Command", value: added["install"].string)
+                CopyRow(label: "Token", value: added["token"].string)
+                if local {
+                    Text("This server only knows its local address, which other machines can't reach: forward its port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 on the machine), or set the server up on a network and add the machine again.")
+                        .font(.caption).foregroundStyle(.yellow)
+                }
+                HStack {
+                    Text("The token is shown only now. The machine appears above as soon as it connects.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Done") { added = .null }
+                }
+            } else {
+                TextField("Name", text: $name, prompt: Text("Machine name"))
+                TextField("Labels", text: $labels, prompt: Text("Labels (optional), separated by commas"))
+                HStack {
+                    Text("Setting a machine up over SSH needs swbctl on this computer; install it by hand instead.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Install it by hand", action: add).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                }
+            }
+        } header: { Text("Add a machine") }
+    }
+
+    private func patch(_ m: Machine, _ body: JSON) {
+        guard let c = store.client else { return }
+        Task {
+            do { _ = try await c.call("PATCH", "/machines/\(m.id)", body: body); err = "" } catch { err = error.localizedDescription }
+            await store.loadMachines()
+        }
+    }
+
+    private func remove(_ m: Machine, force: Bool) {
+        guard let c = store.client else { return }
+        Task {
+            do { _ = try await c.call("DELETE", "/machines/\(m.id)", query: force ? ["force": "1"] : [:]); err = "" } catch { err = error.localizedDescription }
+            await store.loadMachines()
+        }
+    }
+
+    private func add() {
+        guard let c = store.client else { return }
+        busy = true
+        let ls = labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        Task {
+            do {
+                added = try await c.call("POST", "/machines", body: ["name": .string(name.trimmingCharacters(in: .whitespaces)), "labels": .array(ls.map { .string($0) })])
+                name = ""; labels = ""; err = ""
+            } catch { err = error.localizedDescription }
+            busy = false
+            await store.loadMachines()
+        }
+    }
+}
+
+private struct MachineEditSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let machine: Machine
+    @State private var name = ""
+    @State private var labels = ""
+    @State private var capacity = 4
+    @State private var price = ""
+    @State private var err = ""
+
+    var body: some View {
+        Form {
+            Section(machine.name) {
+                TextField("Name", text: $name)
+                TextField("Labels", text: $labels, prompt: Text("Separated by commas"))
+                Stepper("Chats at once: \(capacity)", value: $capacity, in: 1...256)
+                TextField("Price an hour", text: $price, prompt: Text("Free"))
+                    .help("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
+            }
+            if machine.id != "local" {
+                Section {
+                    HStack {
+                        Text(MachinesPane.uninstallTip).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        ArmedButton(title: "Remove machine", armed: machine.raw["running"].int > 0 ? "Uninstall after its chats?" : "Uninstall it?") { remove() }
+                    }
+                }
+            }
+            ErrorLine(text: $err)
+        }
+        .formStyle(.grouped).frame(width: 480)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty) }
+        }
+        .onAppear {
+            name = machine.name; labels = machine.labels.joined(separator: ", "); capacity = max(1, machine.capacity)
+            price = machine.price > 0 ? "\(machine.price)" : ""
+        }
+    }
+
+    private func save() {
+        guard let c = store.client else { return }
+        let ls = labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        Task {
+            do {
+                _ = try await c.call("PATCH", "/machines/\(machine.id)", body: ["name": .string(name.trimmingCharacters(in: .whitespaces)), "labels": .array(ls.map { .string($0) }),
+                                                                                 "capacity": .num(capacity), "price": .number(Fmt.number(price))])
+                await store.loadMachines()
+                dismiss()
+            } catch { err = error.localizedDescription }
+        }
+    }
+
+    private func remove() {
+        guard let c = store.client else { return }
+        Task {
+            do { _ = try await c.call("DELETE", "/machines/\(machine.id)"); await store.loadMachines(); dismiss() } catch { err = error.localizedDescription }
+        }
+    }
+}
+
+/// A machine's live usage (CPU, memory, disks, Docker) and what Switchboard keeps on its disk,
+/// with the clean-ups each item allows.
+private struct MachineInspectSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let machine: Machine
+    @State private var usage: JSON = .null
+    @State private var usageErr = ""
+    @State private var storage: JSON = .null
+    @State private var storageErr = ""
+    @State private var measuring = false
+    @State private var cleaning = ""
+    @State private var err = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                usageSection
+                storageSection
+                ErrorLine(text: $err)
+            }
+            .formStyle(.grouped)
+            .navigationTitle(machine.name)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem { Button("Measure again", systemImage: "arrow.clockwise") { Task { await loadUsage(); await loadStorage(refresh: true) } }.disabled(measuring) }
+            }
+        }
+        .frame(width: 640, height: 640)
+        .task { await loadUsage(); await loadStorage(refresh: false) }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                await loadUsage()
+            }
+        }
+    }
+
+    @ViewBuilder private var usageSection: some View {
+        Section("Now") {
+            if !usageErr.isEmpty { Text(usageErr).foregroundStyle(.secondary) }
+            if usage.exists {
+                let cpu = usage["cpu"], mem = usage["memory"]
+                LabeledContent("CPU") {
+                    Text(String(format: "%.0f%% of %d cores · load %.2f %.2f %.2f", cpu["percent"].double, cpu["cores"].int,
+                                cpu["load"][0].double, cpu["load"][1].double, cpu["load"][2].double)).monospacedDigit()
+                }
+                ProgressView(value: min(1, cpu["percent"].double / 100))
+                LabeledContent("Memory") { Text("\(Fmt.bytes(mem["used"].int64)) of \(Fmt.bytes(mem["total"].int64))").monospacedDigit() }
+                ProgressView(value: mem["total"].double > 0 ? min(1, mem["used"].double / mem["total"].double) : 0)
+                ForEach(Array(usage["disks"].array.enumerated()), id: \.offset) { _, d in
+                    LabeledContent("\(d["mount"].string) (\(d["roles"].strings.joined(separator: ", ")))") {
+                        Text("\(Fmt.bytes(d["free"].int64)) free of \(Fmt.bytes(d["total"].int64))").monospacedDigit()
+                    }
+                    ProgressView(value: min(1, d["percent"].double / 100)).tint(d["percent"].double > 90 ? .red : .accentColor)
+                }
+                let dk = usage["docker"]
+                if dk.exists {
+                    LabeledContent("Docker") {
+                        Text("\(dk["chats"].int) chats · \(dk["containers"].int) containers · \(dk["images"].int) images (\(Fmt.bytes(dk["images_bytes"].int64))) · build cache \(Fmt.bytes(dk["cache_bytes"].int64))")
+                            .font(.caption).monospacedDigit()
+                    }
+                }
+                LabeledContent("Host") {
+                    Text([usage["hostname"].string, usage["os"].string, usage["kernel"].string, usage["arch"].string,
+                          "up \(usage["uptime_s"].int / 3600) h"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var storageSection: some View {
+        Section {
+            if measuring && !storage.exists { HStack { ProgressView().controlSize(.small); Text("Measuring… (up to two minutes on a big machine)") } }
+            if !storageErr.isEmpty { Text(storageErr).foregroundStyle(.secondary) }
+            if storage.exists {
+                let t = storage["totals"], d = storage["disk"]
+                LabeledContent("Disk") { Text("\(Fmt.bytes(d["free"].int64)) free of \(Fmt.bytes(d["total"].int64))").monospacedDigit() }
+                LabeledContent("Images · projects · chats") {
+                    Text("\(Fmt.bytes(t["images"].int64)) · \(Fmt.bytes(t["projects"].int64)) · \(Fmt.bytes(t["chats"].int64))").monospacedDigit()
+                }
+                HStack {
+                    Text("The offered clean-ups free \(Fmt.bytes(t["reclaimable"].int64)).")
+                    Spacer()
+                    cleanButton("Tidy up now", kind: "tidy", id: "", ok: true)
+                    cleanButton("Clear build cache", kind: "build_cache", id: "", ok: storage["build_cache"]["clean"]["ok"].bool)
+                }
+                if storage["partial"].bool { Text("Part of it couldn't be measured in time: sizes are at least these.").font(.caption).foregroundStyle(.yellow) }
+                ForEach(storage["images"].array, id: \.self) { im in
+                    item(title: im["project_name"].string.isEmpty ? (im["names"].strings.first ?? "untagged image") : "\(im["project_name"].string) image",
+                         sub: "\(im["kind"].string)\(im["current"].bool ? " · current" : "")\(im["in_use"].bool ? " · in use" : "") · frees \(Fmt.bytes(im["unique"].int64)) of \(Fmt.bytes(im["size"].int64))",
+                         clean: im["clean"], kind: "image", id: im["id"].string)
+                }
+                ForEach(storage["projects"].array, id: \.self) { p in
+                    item(title: p["name"].string.isEmpty ? p["id"].string : p["name"].string,
+                         sub: "project · \(Fmt.bytes(p["size"].int64))", clean: p["clean"], kind: "project", id: p["id"].string,
+                         extra: p["clean_cache"]["ok"].bool ? ("Clear package cache", "project_cache") : nil)
+                }
+                ForEach(storage["chats"].array, id: \.self) { ch in
+                    item(title: ch["title"].string.isEmpty ? ch["id"].string : ch["title"].string,
+                         sub: "chat · \(ch["state"].string) · \(Fmt.bytes(ch["size"].int64))", clean: ch["clean_cache"], kind: "chat_cache", id: ch["id"].string)
+                }
+            }
+        } header: { Text("Storage") } footer: {
+            Text("What Switchboard keeps on this machine's disk, item by item, with the clean-ups each allows.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func item(title: String, sub: String, clean: JSON, kind: String, id: String, extra: (String, String)? = nil) -> some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                Text(sub).font(.caption).foregroundStyle(.secondary)
+                Text(clean["ok"].bool ? clean["note"].string : clean["why_not"].string).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
+            }
+            Spacer()
+            if let extra { cleanButton(extra.0, kind: extra.1, id: id, ok: true) }
+            cleanButton(kind == "chat_cache" ? "Clear cache" : "Clean up", kind: kind, id: id, ok: clean["ok"].bool)
+        }
+    }
+
+    private func cleanButton(_ title: String, kind: String, id: String, ok: Bool) -> some View {
+        Button {
+            clean(kind, id)
+        } label: {
+            if cleaning == kind + id { ProgressView().controlSize(.small) } else { Text(title) }
+        }
+        .controlSize(.small)
+        .disabled(!ok || !cleaning.isEmpty)
+    }
+
+    private func loadUsage() async {
+        guard let c = store.client else { return }
+        do { usage = try await c.get("/machines/\(machine.id)/usage"); usageErr = "" } catch {
+            usageErr = (error as? AppError)?.status == 503 ? "Can't be read now: it's offline, restarting, out of date, or not Linux." : error.localizedDescription
+        }
+    }
+
+    private func loadStorage(refresh: Bool) async {
+        guard let c = store.client else { return }
+        measuring = true
+        do {
+            storage = try await c.call("GET", "/machines/\(machine.id)/storage", query: refresh ? ["refresh": "1"] : [:], timeout: 180)
+            storageErr = ""
+        } catch { storageErr = error.localizedDescription }
+        measuring = false
+    }
+
+    private func clean(_ kind: String, _ id: String) {
+        guard let c = store.client else { return }
+        cleaning = kind + id
+        Task {
+            do {
+                let r = try await c.call("POST", "/machines/\(machine.id)/storage/clean", body: ["kind": .string(kind), "id": .string(id)], timeout: 660)
+                store.toast(r["done"].string.isEmpty ? "Freed \(Fmt.bytes(r["freed"].int64))" : r["done"].string)
+                err = ""
+            } catch { err = error.localizedDescription }
+            cleaning = ""
+            await loadStorage(refresh: false)
+        }
+    }
+}
