@@ -38,7 +38,7 @@ struct HelpView: View {
             Shortcut(keys: ["⌘N"], what: "New project"),
             Shortcut(keys: ["⌥⌘,"], what: "Project settings"),
             Shortcut(keys: ["⌘,"], what: "Settings: models, connections, usage, server, machines and chat"),
-            Shortcut(keys: ["esc"], what: "Close panel or dialog, or leave the Dashboard"),
+            Shortcut(keys: ["esc"], what: "Close a dialog or Needs you, or leave the Dashboard"),
             Shortcut(keys: ["⌘/"], what: "This help"),
             Shortcut(keys: ["⌘Q"], what: "Quit"),
         ]),

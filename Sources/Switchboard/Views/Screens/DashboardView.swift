@@ -66,7 +66,8 @@ struct DashboardView: View {
                 .keyboardShortcut(.cancelAction)
                 .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         }
-        .task { await model.refresh(store) }
+        // (again once the store connects or the projects change: the page may show before either)
+        .task(id: "\(store.connected)|" + store.projects.map(\.id).joined(separator: ",")) { await model.refresh(store) }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -431,7 +432,9 @@ private struct StatTile: View {
         .padding(.horizontal, 16).padding(.vertical, 14)
         .overlay(alignment: .topTrailing) {
             Group {
-                if state == .idle { Image(systemName: "circle") } else { StateGlyph(state: state) }
+                if state == .idle { Image(systemName: "circle") }
+                else if state == .working && !lit { Circle().fill(Color.secondary.opacity(0.6)).frame(width: 7, height: 7) }
+                else { StateGlyph(state: state) }
             }
             .font(.system(size: 16)).foregroundStyle(lit ? tone : .secondary.opacity(0.6))
             .opacity(lit || state == .idle ? 1 : 0.5)
