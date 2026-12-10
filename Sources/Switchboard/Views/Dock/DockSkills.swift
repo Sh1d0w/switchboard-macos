@@ -437,7 +437,7 @@ struct DockSkillImport: View {
                 .help("Open this folder at this commit on GitHub")
             }
             SkillFindingsView(findings: imp["findings"].array, more: imp["findings_more"].int)
-            if imp["scripts"].int > 0 || imp["files"].array.contains(where: { $0["exec"].bool }) {
+            if imp["scripts"].bool || imp["scripts"].int > 0 || imp["files"].array.contains(where: { $0["exec"].bool }) {
                 Label("It has scripts. Agents can run them in their containers when the skill says to; read them first.", systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.yellow)
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)
