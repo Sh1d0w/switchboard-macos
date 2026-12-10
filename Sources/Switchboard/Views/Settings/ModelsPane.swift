@@ -29,6 +29,7 @@ struct ModelsPane: View {
     @State private var memSearch: JSON = .null
     @State private var embPick = ""
     @State private var busy = ""
+    @State private var removing: Provider? = nil
 
     var body: some View {
         Form {
@@ -53,6 +54,12 @@ struct ModelsPane: View {
         .sheet(item: $renaming) { p in RenameProviderSheet(provider: p) }
         .sheet(item: $rekey) { p in ReplaceKeySheet(provider: p) }
         .sheet(item: $choosing) { p in OpenRouterModelsSheet(provider: p) }
+        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { p in
+            Button("Remove", role: .destructive) { remove(p) }
+        } message: { _ in
+            Text("Its key and its models go. Chats on its models can't run until they switch to another model.")
+        }
     }
 
     private var memFollowing: Bool {
@@ -111,7 +118,7 @@ struct ModelsPane: View {
                 Button("Rename…", systemImage: "pencil") { renaming = p }
                 Button("Replace key…", systemImage: "key") { rekey = p }
                 Divider()
-                Button("Remove", systemImage: "trash", role: .destructive) { remove(p) }
+                Button("Remove", systemImage: "trash", role: .destructive) { removing = p }
             } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("More for \(p.name)").help("Rename, replace key or remove")
@@ -121,7 +128,7 @@ struct ModelsPane: View {
             Button("Replace key…") { rekey = p }
             Button("Refresh models") { Task { await refresh(p) } }
             Divider()
-            Button("Remove", role: .destructive) { remove(p) }
+            Button("Remove", role: .destructive) { removing = p }
         }
     }
 

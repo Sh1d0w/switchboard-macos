@@ -70,18 +70,24 @@ final class LoopbackAuth {
             Task { @MainActor in self?.accept(conn) }
         }
         return await withCheckedContinuation { cont in
-            var resumed = false
+            let once = Once()
             l.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if !resumed { resumed = true; cont.resume(returning: (l, l.port?.rawValue ?? 0)) }
+                    if once.first() { cont.resume(returning: (l, l.port?.rawValue ?? 0)) }
                 case .failed, .cancelled:
-                    if !resumed { resumed = true; l.cancel(); cont.resume(returning: nil) }
+                    if once.first() { l.cancel(); cont.resume(returning: nil) }
                 default: break
                 }
             }
             l.start(queue: .main)
         }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func first() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
     }
 
     private func accept(_ c: NWConnection) {

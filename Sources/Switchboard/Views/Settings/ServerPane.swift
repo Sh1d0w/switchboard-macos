@@ -51,12 +51,9 @@ struct ServerPane: View {
 
             Section {
                 if remote {
-                    LabeledContent {
-                        CopyRow(label: "", value: store.serverURL ?? "").labelsHidden()
-                    } label: {
-                        Text("Add another device")
-                        Text("Enter this server's address in Switchboard on another computer or a phone.")
-                    }
+                    CopyRow(label: "Add another device", value: store.serverURL ?? "")
+                    Text("Enter this server's address in Switchboard on another computer or a phone.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent {
                     Button("Change server") { confirmChange = true }
