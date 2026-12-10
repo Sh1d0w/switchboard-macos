@@ -209,3 +209,21 @@ import Testing
         #expect(h["version"].string == ReleasePin.version)
     }
 }
+
+/// Against a scratch server (SB_SETTINGS_LIVE=http://127.0.0.1:7791): the export streams a zip,
+/// and a refused one is an error, not a file.
+@Suite struct SettingsLiveTests {
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["SB_SETTINGS_LIVE"] != nil))
+    func exportDownloads() async throws {
+        let c = APIClient(base: URL(string: ProcessInfo.processInfo.environment["SB_SETTINGS_LIVE"]!)!)
+        try await c.prepare(confirmedName: true)
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("sb-export-test.zip")
+        let q = ExportPane.query(from: 0, to: 99_999_999_999_999, projects: [], models: [])
+        try await ExportDownload.run(client: c, path: "/export?" + q, to: dest) { _ in }
+        let d = try Data(contentsOf: dest)
+        #expect(d.prefix(2) == Data("PK".utf8))
+        await #expect(throws: AppError.self) {
+            try await ExportDownload.run(client: c, path: "/export?from=5&to=1", to: dest) { _ in }
+        }
+    }
+}
