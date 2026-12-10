@@ -119,6 +119,8 @@ final class AppStore {
     private var retryTask: Task<Void, Never>?
     private var routeWatch: Timer?
     private var whoamiTimer: Timer?
+    @ObservationIgnored private var observing = false
+    @ObservationIgnored private var coalesceAgain: [String: Bool] = [:]
     @ObservationIgnored private var inboxLoading = false
     @ObservationIgnored private var inboxAgain = false
     @ObservationIgnored private var machinesLoading = false
@@ -136,6 +138,9 @@ final class AppStore {
         let c = APIClient(base: url)
         client = c
         connect()
+        Task { await notifier.setup() }
+        guard !observing else { return }
+        observing = true
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -143,7 +148,6 @@ final class AppStore {
                 self.notifier.windowFocused(self)
             }
         }
-        Task { await notifier.setup() }
     }
 
     func connect(confirmed: Bool = Prefs.meshConfirmed) {
@@ -178,6 +182,7 @@ final class AppStore {
     }
 
     private func scheduleRetry() {
+        retryTask?.cancel()
         retryTask = Task {
             try? await Task.sleep(for: .milliseconds(1500))
             if Task.isCancelled { return }
@@ -291,12 +296,24 @@ final class AppStore {
     }
 
     func loadProjects() async {
-        guard let c = client else { return }
-        do {
-            let list = try await c.get("/projects")
-            projects = list.array.map(Project.init)
-            setConnected()
-        } catch { noteError(error) }
+        await coalesced("projects") {
+            guard let c = client else { return }
+            do {
+                let list = try await c.get("/projects")
+                projects = list.array.map(Project.init)
+                setConnected()
+            } catch { noteError(error) }
+        }
+    }
+
+    /// One load of a kind at a time; a call while one runs makes it run once more after.
+    private func coalesced(_ key: String, _ body: () async -> Void) async {
+        if coalesceAgain[key] != nil { coalesceAgain[key] = true; return }
+        repeat {
+            coalesceAgain[key] = false
+            await body()
+        } while coalesceAgain[key] == true
+        coalesceAgain[key] = nil
     }
 
     func loadModels() async {
@@ -366,9 +383,11 @@ final class AppStore {
     }
 
     func loadArtifacts() async {
-        guard let c = client, let pid = currentProjectID else { return }
-        if let j = try? await c.get("/projects/\(pid)/artifacts", query: ["limit": "1000"]), currentProjectID == pid {
-            artifacts = j.array.map(ArtifactSummary.init)
+        await coalesced("artifacts") {
+            guard let c = client, let pid = currentProjectID else { return }
+            if let j = try? await c.get("/projects/\(pid)/artifacts", query: ["limit": "1000"]), currentProjectID == pid {
+                artifacts = j.array.map(ArtifactSummary.init)
+            }
         }
     }
 
@@ -481,7 +500,7 @@ final class AppStore {
                 let t = ChatThread(try await c.call("POST", "/projects/\(pid)/main"))
                 mainError[pid] = nil
                 if threads[t.id] == nil { threads[t.id] = t }
-                if openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id, auto: auto) }
+                if currentProjectID == pid, openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id, auto: auto) }
             } catch {
                 mainError[pid] = error.localizedDescription
             }
@@ -518,6 +537,8 @@ final class AppStore {
         streamTask = Task {
             while !Task.isCancelled {
                 do {
+                    // Rule 9: every reconnect checks the address again.
+                    try await c.prepare(confirmedName: Prefs.meshConfirmed)
                     for try await f in c.stream(since: lastEventID) {
                         if f.event == "ready" {
                             readyCount += 1
@@ -530,10 +551,24 @@ final class AppStore {
                     }
                 } catch {
                     if error is CancellationError || Task.isCancelled { return }
+                    if let e = error as? APIClient.NeedsMeshConfirmation {
+                        meshQuestion = e.errorDescription
+                        setDisconnected(e.errorDescription ?? "")
+                        return
+                    }
                     if let e = error as? AppError, e.status == 426 {
-                        compatMessage = e.localizedDescription
+                        let msg = e.localizedDescription
                         await checkWhoami()
+                        compatMessage = msg
                         if compat.blocked { return }
+                        // The levels fit, yet the stream was refused: wait for /whoami's answer to change.
+                        setDisconnected(msg)
+                        let seen = whoami
+                        while !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(30))
+                            if let w = try? await c.get("/whoami"), w != seen { compatMessage = ""; break }
+                        }
+                        continue
                     }
                     setDisconnected(error.localizedDescription)
                 }
@@ -547,6 +582,14 @@ final class AppStore {
         if !first {
             await loadInbox()
             await loadProjects()
+            // Not stored events: the replay doesn't bring these back.
+            async let m = loadMachines()
+            async let mc = loadMcpServers()
+            async let gc = loadConnections()
+            async let pv = loadProviders()
+            async let md = loadModels()
+            async let pr = loadPulls()
+            _ = await (m, mc, gc, pv, md, pr)
             if let c = client, let list = try? await c.get("/threads") {
                 mergeThreads(list.array.map(ChatThread.init), snapshot: true)
             }
@@ -571,6 +614,7 @@ final class AppStore {
         Prefs.serverURL = url
         Prefs.meshConfirmed = meshConfirmed
         serverURL = url
+        stopConnection()
         resetForNewServer()
         start()
     }
@@ -578,17 +622,25 @@ final class AppStore {
     func changeServer() {
         Prefs.serverURL = nil
         Prefs.meshConfirmed = false
-        streamTask?.cancel(); retryTask?.cancel(); routeWatch?.invalidate(); whoamiTimer?.invalidate()
-        client?.abortAll()
+        stopConnection()
         client = nil
         serverURL = nil
         resetForNewServer()
     }
 
+    private func stopConnection() {
+        streamTask?.cancel(); streamTask = nil
+        retryTask?.cancel(); retryTask = nil
+        routeWatch?.invalidate(); routeWatch = nil
+        whoamiTimer?.invalidate(); whoamiTimer = nil
+        client?.abortAll()
+    }
+
     private func resetForNewServer() {
+        notifier.reset()
         projects = []; threads = [:]; models = []; providers = []; machines = []; inbox = []
         gitConnections = []; mcpServers = []; pendingSpawns = []; pulls = []; artifacts = []
-        lastEventID = 0; readyCount = 0; chat = nil; openThreadID = nil; currentProjectID = nil
+        lastEventID = 0; readyCount = 0; chat?.close(); chat = nil; openThreadID = nil; currentProjectID = nil
         connected = false; connectionError = ""; compat = .unknown; whoami = .null; everLoaded = false
         chatCache = ChatCache()
     }

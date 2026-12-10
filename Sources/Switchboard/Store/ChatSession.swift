@@ -61,6 +61,10 @@ final class ChatSession {
     private var oldestID: Int64 = 0
     private var reachedStart = false
     private var timersLoading = false
+    private var timersAgain = false
+    /// When this chat was first seen starting without a start record; asked once, 1.5 s later.
+    private var startingSince: Date?
+    private var startAsked = false
 
     init(store: AppStore, threadID: String) {
         self.store = store
@@ -115,7 +119,16 @@ final class ChatSession {
                 guard let self else { return }
                 if self.working { self.rebuild() }
                 // a start that began while the stream was away
-                if self.thread?.status == "starting", self.start == nil { await self.loadRecord() }
+                if self.thread?.status == "starting", self.start == nil {
+                    let since = self.startingSince ?? Date()
+                    self.startingSince = since
+                    if !self.startAsked, Date().timeIntervalSince(since) >= 1.5 {
+                        self.startAsked = true
+                        await self.loadRecord()
+                    }
+                } else {
+                    self.startingSince = nil; self.startAsked = false
+                }
                 // answers that didn't go through come back after 6 s
                 for (id, at) in self.askSent where Date().timeIntervalSince(at) > 6 { self.askSent[id] = nil }
             }
@@ -224,12 +237,16 @@ final class ChatSession {
     }
 
     func loadTimers() async {
-        guard let c = store.client, !timersLoading else { return }
+        guard let c = store.client else { return }
+        if timersLoading { timersAgain = true; return }
         timersLoading = true
         defer { timersLoading = false }
-        if let j = try? await c.get("/threads/\(threadID)/timers") {
-            timers = j["timers"].exists ? j["timers"].array : j.array
-        }
+        repeat {
+            timersAgain = false
+            if let j = try? await c.get("/threads/\(threadID)/timers") {
+                timers = j["timers"].exists ? j["timers"].array : j.array
+            }
+        } while timersAgain
     }
 
     func loadHelperTodos() async {

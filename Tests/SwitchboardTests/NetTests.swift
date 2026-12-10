@@ -74,3 +74,23 @@ import Testing
         #expect(code == 421, "URLSession dropped the Host header override")
     }
 }
+
+@Suite struct JSONNumberTests {
+    @Test func hugeNumbersDontTrap() throws {
+        let j = try JSON(data: Data(#"{"a":1e19,"b":-1e300,"c":42,"d":2.5}"#.utf8))
+        #expect(j["a"].string == "1e+19")
+        #expect(j["a"].int == Int.max)
+        #expect(j["b"].int64 == Int64.min)
+        #expect(j["a"].intOrNil == Int.max)
+        #expect(j["c"].string == "42")
+        #expect(j["c"].int == 42)
+        #expect(j["d"].string == "2.5")
+    }
+
+    @Test func unpreparedNameIsRefused() {
+        let c = APIClient(base: URL(string: "http://somebox:7777")!)
+        #expect(throws: (any Error).self) { try c.routeCheck() }
+        let local = APIClient(base: URL(string: "http://127.0.0.1:7777")!)
+        #expect(throws: Never.self) { try local.routeCheck() }
+    }
+}

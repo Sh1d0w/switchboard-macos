@@ -20,21 +20,30 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
     /// For plain http off this computer: the address whose route must be a mesh.
     private(set) var routeAddress: IPAddress?
 
-    private var session: URLSession!
+    private var _session: URLSession!
+    private var session: URLSession { lock.lock(); defer { lock.unlock() }; return _session }
+    /// The long-lived event stream: no overall time cap, only the idle timeout.
+    private var _streamSession: URLSession!
+    private var streamSession: URLSession { lock.lock(); defer { lock.unlock() }; return _streamSession }
+    /// A plain-http name must be resolved and checked by prepare() before anything goes.
+    private let needsPrepare: Bool
+    private var prepared = false
     private let lock = NSLock()
     private var progress: [Int: (Double) -> Void] = [:]
 
     init(base: URL) {
         self.base = base
         self.dial = base
+        if case .resolve = ServerAddress.check(base) { needsPrepare = true } else { needsPrepare = false }
         super.init()
-        session = makeSession()
+        _session = makeSession()
+        _streamSession = makeSession(stream: true)
         if base.scheme == "http", let host = base.host(percentEncoded: false), let ip = ServerAddress.ip(host), !ip.isLoopback {
             routeAddress = ip
         }
     }
 
-    private func makeSession() -> URLSession {
+    private func makeSession(stream: Bool = false) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.connectionProxyDictionary = [:]  // never through a proxy
         cfg.httpCookieStorage = nil
@@ -42,7 +51,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         cfg.timeoutIntervalForRequest = 60
-        cfg.timeoutIntervalForResource = 600
+        cfg.timeoutIntervalForResource = stream ? 60 * 60 * 24 * 365 : 600
         cfg.httpAdditionalHeaders = ["Switchboard-Client-Api": "\(Self.clientApi)", "Accept-Encoding": "gzip"]
         cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
@@ -75,7 +84,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
 
     private func setDial(_ u: URL, host: String, route: IPAddress?) {
         lock.lock(); defer { lock.unlock() }
-        dial = u; hostHeader = host; routeAddress = route
+        dial = u; hostHeader = host; routeAddress = route; prepared = true
     }
 
     struct NeedsMeshConfirmation: LocalizedError {
@@ -85,7 +94,8 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
 
     /// Throws when plain http may not go now.
     func routeCheck() throws {
-        lock.lock(); let addr = routeAddress; lock.unlock()
+        lock.lock(); let addr = routeAddress; let unchecked = needsPrepare && !prepared; lock.unlock()
+        if unchecked { throw AppError.message("Not connected to \(displayHost) yet.") }
         guard let a = addr else { return }
         if let why = MeshRoute.check(a) {
             throw AppError.message("Not sending anything to \(displayHost) over plain http: \(why). Is the mesh up on this computer?")
@@ -96,9 +106,12 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
 
     /// Aborts every open request (the stream, uploads) and drops kept-alive connections.
     func abortAll() {
-        let old = session
-        session = makeSession()
-        old?.invalidateAndCancel()
+        lock.lock()
+        let old = [_session, _streamSession]
+        _session = makeSession()
+        _streamSession = makeSession(stream: true)
+        lock.unlock()
+        old.forEach { $0?.invalidateAndCancel() }
     }
 
     // MARK: - Requests
@@ -167,7 +180,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         try routeCheck()
         var r = makeRequest(method, path, query: query, timeout: timeout)
         r.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        let s = session!
+        let s = session
         let (d, resp): (Data, URLResponse) = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 let task = s.uploadTask(with: r, from: data) { d, resp, err in
@@ -262,7 +275,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
                     try self.routeCheck()
                     var r = self.makeRequest("GET", "/stream", query: ["since": "\(since)"], timeout: 45)
                     r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    let (bytes, resp) = try await self.session.bytes(for: r)
+                    let (bytes, resp) = try await self.streamSession.bytes(for: r)
                     guard let http = resp as? HTTPURLResponse else { throw AppError.message("No answer") }
                     guard http.statusCode == 200 else {
                         var d = Data()

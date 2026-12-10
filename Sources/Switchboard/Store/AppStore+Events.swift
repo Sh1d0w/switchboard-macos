@@ -39,7 +39,7 @@ import Foundation
             let id = s("id")
             threads[id] = nil
             chatCache.drop(id)
-            if openThreadID == id { openThreadID = nil; chat = nil; openMainChat() }
+            if openThreadID == id { openThreadID = nil; chat?.close(); chat = nil; openMainChat() }
             Task { await loadInbox() }
         case "project":
             let pr = Project(p)
@@ -49,7 +49,7 @@ import Foundation
             let id = s("id")
             for t in threads.values where t.projectID == id { threads[t.id] = nil; chatCache.drop(t.id) }
             projects.removeAll { $0.id == id }
-            if currentProjectID == id { currentProjectID = nil; openThreadID = nil; chat = nil }
+            if currentProjectID == id { currentProjectID = nil; openThreadID = nil; chat?.close(); chat = nil }
             Task { await loadAll() }
         case "question", "answer", "approval", "approval_resolved", "mcp_auth", "automation_notice":
             Task { await loadInbox() }
@@ -64,7 +64,7 @@ import Foundation
         case "mcp_servers":
             Task { await loadMcpServers() }
         case "handoff":
-            Task { if let c = client, let list = try? await c.get("/threads") { mergeThreads(list.array.map(ChatThread.init), snapshot: false) } }
+            Task { if let c = client, let list = try? await c.get("/threads") { mergeThreads(list.array.map(ChatThread.init), snapshot: true) } }
         case "todo_update":
             todos[e.threadID] = p["items"].array.enumerated().map { TodoItem($1, index: $0) }
         case "tool_progress":

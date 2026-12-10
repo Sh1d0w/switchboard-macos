@@ -64,7 +64,7 @@ enum JSON: Hashable, Sendable {
     var string: String {
         switch self {
         case .string(let s): return s
-        case .number(let n): return n.rounded() == n ? String(Int64(n)) : String(n)
+        case .number(let n): return Int64(exactly: n).map { String($0) } ?? String(n)
         case .bool(let b): return b ? "true" : "false"
         default: return ""
         }
@@ -72,7 +72,7 @@ enum JSON: Hashable, Sendable {
     var stringOrNil: String? { if case .string(let s) = self { return s } else { return nil } }
     var int: Int {
         switch self {
-        case .number(let n): return n.isFinite ? Int(n) : 0
+        case .number(let n): return JSON.clampInt(n)
         case .string(let s): return Int(s) ?? 0
         case .bool(let b): return b ? 1 : 0
         default: return 0
@@ -80,12 +80,19 @@ enum JSON: Hashable, Sendable {
     }
     var int64: Int64 {
         switch self {
-        case .number(let n): return n.isFinite ? Int64(n) : 0
+        case .number(let n): return Int64(JSON.clampInt(n))
         case .string(let s): return Int64(s) ?? 0
         default: return 0
         }
     }
-    var intOrNil: Int? { if case .number(let n) = self, n.isFinite { return Int(n) } else { return nil } }
+    var intOrNil: Int? { if case .number(let n) = self, n.isFinite { return JSON.clampInt(n) } else { return nil } }
+    /// A number as Int without trapping: NaN is 0, out-of-range values clamp.
+    static func clampInt(_ n: Double) -> Int {
+        guard n.isFinite else { return 0 }
+        if n >= 9.2e18 { return Int.max }
+        if n <= -9.2e18 { return Int.min }
+        return Int(n)
+    }
     var double: Double {
         switch self {
         case .number(let n): return n

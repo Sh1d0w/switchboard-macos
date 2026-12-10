@@ -17,6 +17,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var available: Bool { Bundle.main.bundleIdentifier != nil }
     weak var store: AppStore?
 
+    /// A different server: its ids and event numbers mean nothing here.
+    func reset() {
+        seen = []; left = []; firstLoad = true; queuedNeeds = []; queuedDone = []
+        flushTask?.cancel(); flushTask = nil; lastFinished = 0
+    }
+
     func setup() async {
         guard available else { return }
         let c = UNUserNotificationCenter.current()

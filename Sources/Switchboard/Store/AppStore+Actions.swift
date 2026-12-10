@@ -126,7 +126,7 @@ import Foundation
                 try await api().call("DELETE", "/projects/\(id)")
                 projects.removeAll { $0.id == id }
                 toast("Project deleted")
-                if currentProjectID == id { currentProjectID = nil; openThreadID = nil; chat = nil; ensureProjectOpen() }
+                if currentProjectID == id { currentProjectID = nil; openThreadID = nil; chat?.close(); chat = nil; ensureProjectOpen() }
             } catch { toast(error.localizedDescription, error: true) }
         }
     }
