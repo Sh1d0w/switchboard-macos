@@ -194,3 +194,11 @@ private func narratedTurn() -> TurnBuilder {
         #expect(m == "Feedback on Q3 draft.pdf, page 2 (`sbdoc text '/w/Q3.pdf' --pages 2`):\n\nFix this")
     }
 }
+
+@Suite struct HighlightTests {
+    @Test func nonASCIINumbersDontHang() {
+        let src = "x = ½ + ² - ٣ ① 三 0x1F 3.5"
+        let out = String(Highlighter.highlight(src, language: "python").characters)
+        #expect(out == src)
+    }
+}

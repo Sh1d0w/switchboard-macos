@@ -85,7 +85,7 @@ struct AskCard: View {
                     if pending {
                         HStack {
                             TextField("Your answer", text: $other, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(1...6)
-                                .onSubmit { if !other.isEmpty { send(other) } }
+                                .onSubmit { if enabled, !other.trimmingCharacters(in: .whitespaces).isEmpty { send(other) } }
                                 .onChange(of: other) { AskDrafts.other[inboxID] = other }
                             Button("Answer") { send(other) }.buttonStyle(.borderedProminent).disabled(!enabled || other.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
@@ -372,6 +372,7 @@ struct SkillApprovalCard: View {
     let pending: Bool
     let status: String
     @State private var showBody = false
+    @State private var sent = false
 
     init(body: JSON, inboxID: String, pending: Bool, status: String) {
         self.body_ = body; self.inboxID = inboxID; self.pending = pending; self.status = status
@@ -392,15 +393,26 @@ struct SkillApprovalCard: View {
             }
             if pending {
                 HStack {
-                    Button("Approve") { Task { await store.answerInbox(inboxID, body: ["text": "approve"]) } }.buttonStyle(.borderedProminent)
-                    Button("Deny") { Task { await store.answerInbox(inboxID, body: ["text": "deny"]) } }
+                    Button("Approve") { answer("approve") }.buttonStyle(.borderedProminent)
+                    Button("Deny") { answer("deny") }
                 }
+                .disabled(sent)
             } else {
                 ResolvedWord(status: status, allow: false).font(.callout)
             }
         }
         .padding(14)
         .background(Color.purple.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func answer(_ text: String) {
+        sent = true
+        Task {
+            await store.answerInbox(inboxID, body: ["text": .string(text)])
+            // an answer that didn't go through can be given again
+            try? await Task.sleep(for: .seconds(6))
+            sent = false
+        }
     }
 }
 

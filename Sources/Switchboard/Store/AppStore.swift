@@ -127,6 +127,7 @@ final class AppStore {
     @ObservationIgnored private var machinesAgain = false
     private var readyCount = 0
     var chatCache = ChatCache()
+    @ObservationIgnored var composers: [String: ComposerState] = [:]
 
     private init() {}
 
@@ -643,6 +644,7 @@ final class AppStore {
         lastEventID = 0; readyCount = 0; chat?.close(); chat = nil; openThreadID = nil; currentProjectID = nil
         connected = false; connectionError = ""; compat = .unknown; whoami = .null; everLoaded = false
         chatCache = ChatCache()
+        composers = [:]
     }
 }
 

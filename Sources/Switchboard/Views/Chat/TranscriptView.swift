@@ -5,6 +5,7 @@ struct TranscriptView: View {
     let chat: ChatSession
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atBottom = true
+    @State private var nearTop = false
     @State private var showSkeleton = false
 
     static let column: CGFloat = 760
@@ -14,6 +15,12 @@ struct TranscriptView: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if chat.olderLoading {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+                } else if !chat.olderError.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("Couldn't load earlier messages.").foregroundStyle(.secondary)
+                        Button("Try Again") { Task { await chat.loadOlder() } }
+                    }
+                    .font(.callout).frame(maxWidth: .infinity)
                 }
                 ForEach(chat.rows) { row in
                     RowView(row: row, chat: chat)
@@ -46,8 +53,15 @@ struct TranscriptView: View {
         } action: { _, near in atBottom = near }
         .onScrollGeometryChange(for: Bool.self) { g in
             g.contentOffset.y < g.containerSize.height
-        } action: { _, nearTop in
-            if nearTop && chat.historyOlder && !chat.olderLoading { Task { await chat.loadOlder() } }
+        } action: { _, near in
+            nearTop = near
+            if near && chat.historyOlder && !chat.olderLoading && chat.olderError.isEmpty { Task { await chat.loadOlder() } }
+        }
+        // A page that added little (or a view the pages don't fill) reads the next one at once.
+        .onChange(of: chat.olderLoading) { _, loading in
+            if !loading, nearTop, chat.historyOlder, chat.olderError.isEmpty {
+                Task { try? await Task.sleep(for: .milliseconds(150)); if nearTop, chat.historyOlder, !chat.olderLoading { await chat.loadOlder() } }
+            }
         }
         .overlay {
             if chat.historyLoading && chat.rows.isEmpty && showSkeleton { TranscriptSkeleton() }

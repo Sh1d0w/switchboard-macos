@@ -38,6 +38,7 @@ final class ChatSession {
     var historyLoading = false
     var historyOlder = false
     var olderLoading = false
+    var olderError = ""
     var loadError = ""
     var openWork: Set<String> = []
     var askDrafts: [String: JSON] = [:]
@@ -45,13 +46,17 @@ final class ChatSession {
     var doneBanner: JSON? = nil
     var previews: [String: JSON] = [:]  // attachment_preview by sha
 
-    // Composer
-    var draft = ""
-    var files: [PendingFile] = []
-    var grantPush = false
-    var grantPR = false
-    var sendQueued = false
+    // Composer: kept per chat in the store, so a chat's draft and files survive switching away.
+    let composer: ComposerState
+    var draft: String { get { composer.draft } set { composer.draft = newValue } }
+    var files: [PendingFile] { get { composer.files } set { composer.files = newValue } }
+    var grantPush: Bool { get { composer.grantPush } set { composer.grantPush = newValue } }
+    var grantPR: Bool { get { composer.grantPR } set { composer.grantPR = newValue } }
+    var sendQueued: Bool { get { composer.sendQueued } set { composer.sendQueued = newValue } }
     var sending = false
+    private var closed = false
+    /// Bumped by every fresh read of the history: an older read's answer is dropped.
+    private var generation = 0
 
     private var buffered: [StreamEvent] = []
     private var loading = false
@@ -69,6 +74,9 @@ final class ChatSession {
     init(store: AppStore, threadID: String) {
         self.store = store
         self.threadID = threadID
+        if let c = store.composers[threadID] { composer = c } else {
+            composer = ComposerState(); store.composers[threadID] = composer
+        }
     }
 
     var thread: ChatThread? { store.threads[threadID] }
@@ -77,6 +85,9 @@ final class ChatSession {
     var isMain: Bool { thread.map { store.mainChat(of: $0.projectID)?.id == $0.id } ?? false }
 
     func close() {
+        closed = true
+        // opening another chat cancels a send waiting for its uploads
+        sendQueued = false
         tickTimer?.invalidate()
         if !events.isEmpty { store.chatCache.put(threadID, events, tidy: tidy) }
     }
@@ -101,6 +112,7 @@ final class ChatSession {
     }
 
     func reload(full: Bool) {
+        generation += 1
         events = []; rows = []; overlay = LiveOverlay(); historyLoading = true
         Task { await loadHistory(since: nil) }
     }
@@ -153,7 +165,7 @@ final class ChatSession {
             }
             rebuild()
         } catch {
-            if (error as? AppError)?.status == 404 {
+            if (error as? AppError)?.status == 404, !closed, store.openThreadID == threadID {
                 store.threads[threadID] = nil
                 store.openMainChat()
             }
@@ -167,12 +179,10 @@ final class ChatSession {
 
     func loadHistory(since: Int64?) async {
         guard let c = store.client else { return }
+        let gen = generation
         loading = true
         defer {
-            loading = false
-            historyLoading = false
-            let b = buffered; buffered = []
-            for e in b { receive(e) }
+            if gen == generation { finishLoading() }
         }
         do {
             var q: [String: String] = [:]
@@ -180,37 +190,56 @@ final class ChatSession {
             if let since {
                 q["since"] = "\(since)"
                 let page = try await c.get("/threads/\(threadID)/events", query: q)
+                guard gen == generation else { return }
                 merge(page.array.map(StreamEvent.init))
             } else {
                 q["last"] = "500"
                 let page = try await c.get("/threads/\(threadID)/events", query: q)
+                guard gen == generation else { return }
                 let evs = page.array.map(StreamEvent.init)
                 events = []
                 merge(evs)
                 historyOlder = evs.count >= 500
-                // a server from before last= answers with the first 5000: read on
-                if evs.count >= 5000, evs.first?.id ?? 0 <= 1 {
+                // a server from before last= answers with the first 5000 (more than asked): read on
+                if evs.count > 500 {
                     var more = evs
                     while more.count >= 5000, let last = more.last?.id {
                         q["last"] = nil; q["since"] = "\(last)"
                         more = try await c.get("/threads/\(threadID)/events", query: q).array.map(StreamEvent.init)
+                        guard gen == generation else { return }
                         merge(more)
                     }
                     historyOlder = false
                 }
-                // a coordinator's chat is read back to the user's last message
-                if historyOlder, !events.contains(where: { $0.type == "user_message" }) || rows.count < 8 {
+                rebuild(force: true)
+                // a coordinator's chat is read back, page by page, to the user's last message;
+                // any chat whose first page fills little reads one more
+                if thread?.isCoordinator ?? false {
+                    while historyOlder, gen == generation, !events.contains(where: { $0.type == "user_message" }) {
+                        let n = events.count
+                        await loadOlder()
+                        if events.count == n { break }
+                    }
+                } else if historyOlder, rows.count < 8 {
                     await loadOlder()
                 }
             }
+            guard gen == generation else { return }
             // after loading, nothing streams any more
             overlay.texts = [:]
             if !working { overlay.clear() }
             loadError = ""
         } catch {
-            loadError = error.localizedDescription
+            if gen == generation { loadError = error.localizedDescription }
         }
-        rebuild(force: true)
+        if gen == generation { rebuild(force: true) }
+    }
+
+    private func finishLoading() {
+            loading = false
+            historyLoading = false
+            let b = buffered; buffered = []
+            for e in b { receive(e) }
     }
 
     func loadOlder() async {
@@ -218,13 +247,19 @@ final class ChatSession {
         if events.contains(where: { $0.type == "context_cleared" }) { historyOlder = false; return }
         olderLoading = true
         defer { olderLoading = false }
+        let gen = generation
         var q: [String: String] = ["last": "500", "before": "\(oldest)"]
         if tidy { q["lean"] = "1" }
-        if let page = try? await c.get("/threads/\(threadID)/events", query: q) {
+        do {
+            let page = try await c.get("/threads/\(threadID)/events", query: q)
+            guard gen == generation else { return }
             let evs = page.array.map(StreamEvent.init)
+            olderError = ""
             historyOlder = evs.count >= 500
             merge(evs)
             rebuild(force: true)
+        } catch {
+            if gen == generation, !(error is CancellationError) { olderError = error.localizedDescription }
         }
     }
 
@@ -408,8 +443,13 @@ final class ChatSession {
     func send(now: Bool = false, text override: String? = nil, mentions: [JSON] = []) {
         if anyFailed { store.toast("Remove the files that couldn't be attached first", error: true); return }
         let text = override ?? draft
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty { return }
-        if anyUploading { sendQueued = true; return }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty { sendQueued = false; return }
+        if closed { return }
+        if anyUploading {
+            // the send waits for the uploads, keeping what it was asked to do
+            sendQueued = true; composer.queuedNow = now; composer.queuedMentions = mentions
+            return
+        }
         sendQueued = false
         let sent = files
         let refs: [JSON] = files.map { ["sha": .string($0.sha), "name": .string($0.name), "mime": .string($0.mime), "size": .num($0.size)] }
@@ -503,12 +543,19 @@ final class ChatSession {
                     files[i].error = msg.contains("in time") ? "The upload timed out." : msg
                 }
             }
-            if sendQueued && !anyUploading { if anyFailed { sendQueued = false } else { send() } }
+            sendIfQueued()
         }
+    }
+
+    private func sendIfQueued() {
+        guard sendQueued, !closed, !anyUploading else { return }
+        if anyFailed { sendQueued = false; return }
+        send(now: composer.queuedNow && working, mentions: composer.queuedMentions)
     }
 
     func remove(_ f: PendingFile) {
         files.removeAll { $0.id == f.id }
+        sendIfQueued()
         if !f.sha.isEmpty { Task { try? await store.client?.call("DELETE", "/threads/\(threadID)/attachments/\(f.sha)") } }
     }
 
@@ -577,4 +624,16 @@ final class ChatSession {
 extension Notification.Name {
     static let reviewChanged = Notification.Name("sb.reviewChanged")
     static let turnEnded = Notification.Name("sb.turnEnded")
+}
+
+/// One chat's composer: its draft, files and grants, and a send waiting for uploads.
+@Observable @MainActor
+final class ComposerState {
+    var draft = ""
+    var files: [PendingFile] = []
+    var grantPush = false
+    var grantPR = false
+    var sendQueued = false
+    var queuedNow = false
+    var queuedMentions: [JSON] = []
 }

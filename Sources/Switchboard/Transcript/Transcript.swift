@@ -165,6 +165,8 @@ struct TranscriptBuilder {
         var saidCard: Int64? = nil
         var onlyAskSinceSaid = false
         var pendingRightAfterSaid = false
+        // what apply() will have drawn by then: an update to it makes no row of its own
+        var seen = Seen()
 
         func keepPending() {
             if pending != nil { messageAfterLastFold = true }
@@ -224,10 +226,43 @@ struct TranscriptBuilder {
                 if let last = folded.last, !messageAfterLastFold { d.fold.remove(last) }
                 folded = []; messageAfterLastFold = false; saidCard = nil; onlyAskSinceSaid = false
             default:
-                if Self.makesRow(e, tidy: true) { otherRow() }
+                if makesRow(e, seen: seen) { otherRow() }
             }
+            seen.note(e)
         }
         return d
+    }
+
+    /// What earlier events drew, for deciding whether a later one adds a row or updates one.
+    struct Seen {
+        var cards: Set<String> = []
+        var questions: Set<String> = []
+        var tidied = false
+        mutating func note(_ e: StreamEvent) {
+            switch e.type {
+            case "subagent_started": cards.insert(e.payload["child"].string)
+            case "question": questions.insert(e.payload["id"].string)
+            case "memory_tidied": tidied = true
+            default: break
+            }
+        }
+    }
+
+    /// Whether this event makes a row in the tidy view, exactly as apply() draws it.
+    func makesRow(_ e: StreamEvent, seen: Seen) -> Bool {
+        let p = e.payload
+        switch e.type {
+        case "subagent_finished": return !seen.cards.contains(p["child"].string)
+        case "chat_done":
+            let chat = p["chat"].string
+            return chat == threadID || chat.isEmpty
+        case "answer": return !seen.questions.contains(p["id"].string)
+        case "mcp_call": return p["policy"].string == "automation"
+        case "automation": return ["paused", "deleted"].contains(p["action"].string)
+        case "placed": return !p["warning"].string.isEmpty
+        case "memory_reverted": return !seen.tidied
+        default: return Self.makesRow(e, tidy: true)
+        }
     }
 
     /// Whether a stored event makes a row of its own (and so keeps an undecided text).

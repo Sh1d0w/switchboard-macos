@@ -373,8 +373,8 @@ enum Highlighter {
                 j = min(chars.count, j + 1)
                 add(String(chars[i..<j]), Color(nsColor: .systemRed).opacity(0.85)); i = j; continue
             }
-            if c.isNumber && (i == 0 || !(chars[i - 1].isLetter || chars[i - 1] == "_")) {
-                var j = i; while j < chars.count && (chars[j].isHexDigit || chars[j] == "." || chars[j] == "x" || chars[j] == "_") { j += 1 }
+            if c.isASCII && c.isNumber && (i == 0 || !(chars[i - 1].isLetter || chars[i - 1] == "_")) {
+                var j = i + 1; while j < chars.count && (chars[j].isHexDigit || chars[j] == "." || chars[j] == "x" || chars[j] == "_") { j += 1 }
                 add(String(chars[i..<j]), Color(nsColor: .systemPurple)); i = j; continue
             }
             if c.isLetter || c == "_" {
