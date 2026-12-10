@@ -16,6 +16,7 @@ struct ExportPane: View {
     @State private var bytes: Int64 = 0
     @State private var saving: Task<Void, Never>? = nil
     @State private var saved: URL? = nil
+    @State private var now = Date()      // a preset counts back from here (reset when the range changes)
 
     /// The range in unix ms: a preset counts back from now; a custom one runs from the start of
     /// its first day to the end of its last.
@@ -37,7 +38,7 @@ struct ExportPane: View {
     }
 
     var q: String {
-        let (a, b) = Self.bounds(range, from: from, to: to)
+        let (a, b) = Self.bounds(range, from: from, to: to, now: now)
         return Self.query(from: a, to: b, projects: projects, models: models)
     }
 
@@ -48,6 +49,7 @@ struct ExportPane: View {
                     Text("24 hours").tag("1"); Text("7 days").tag("7"); Text("30 days").tag("30"); Text("Custom").tag("custom")
                 }
                 .pickerStyle(.segmented).labelsHidden()
+                .onChange(of: range) { now = Date() }
                 if range == "custom" {
                     HStack {
                         DatePicker("From", selection: $from, displayedComponents: .date)
@@ -132,14 +134,15 @@ struct ExportPane: View {
 
     private func exportZip() {
         guard let c = store.client else { return }
-        let (a, b) = Self.bounds(range, from: from, to: to)
+        now = Date()
+        let (a, b) = Self.bounds(range, from: from, to: to, now: now)
         let panel = NSSavePanel()
         panel.title = "Export chats"
         panel.allowedContentTypes = [.zip]
         panel.nameFieldStringValue = "switchboard-export-\(a)-\(b).zip"
         guard panel.runModal() == .OK, let dest = panel.url else { return }
         saved = nil; bytes = 0; err = ""
-        let path = "/export?" + q
+        let path = "/export?" + Self.query(from: a, to: b, projects: projects, models: models)
         saving = Task {
             do {
                 try await ExportDownload.run(client: c, path: path, to: dest) { n in bytes = n }

@@ -459,24 +459,31 @@ private struct RestoreSection: View {
         }
     }
 
-    /// Follows the restore until the server comes back from its restart.
+    /// Follows the restore until the server comes back from its restart holding the restored
+    /// data (no longer empty, its backups paused until resumed).
     private func follow(_ c: APIClient) async {
-        var sawRestart = false
+        var restarting = false
         for _ in 0..<1800 {
             try? await Task.sleep(for: .seconds(2))
             do {
-                let r = try await c.call("GET", "/restore", timeout: 5)
-                let j = r["job"]
+                if restarting {
+                    let b = try await c.call("GET", "/backup", timeout: 5)
+                    if !b["empty"].bool || b["settings"]["paused"].bool {
+                        step = "done"
+                        await store.loadAll()
+                        return
+                    }
+                    let j = try await c.call("GET", "/restore", timeout: 5)["job"]
+                    if j["phase"].string == "failed" { err = j["error"].string; step = "pick"; return }
+                    continue
+                }
+                let j = try await c.call("GET", "/restore", timeout: 5)["job"]
                 if j.exists { job = j }
                 if j["phase"].string == "failed" { err = j["error"].string; step = "pick"; return }
-                if sawRestart || (j["kind"].string == "restore" && j["phase"].string == "done") {
-                    step = "done"
-                    await store.loadAll()
-                    return
-                }
+                if j["phase"].string == "restarting" || j["phase"].string == "done" { restarting = true }
             } catch {
-                sawRestart = true  // (the server is restarting into the restored data)
-                job = ["phase": "restarting"]
+                // (the server is restarting into the restored data, or slow: ask again)
+                if job["phase"].string == "restarting" || job["phase"].string == "finishing" { restarting = true }
             }
         }
         err = "The server didn't come back in time. On it: journalctl --user -u switchboard"

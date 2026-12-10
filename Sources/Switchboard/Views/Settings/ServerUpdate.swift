@@ -287,6 +287,33 @@ final class ServerUpdater {
 
     func stop() { if canStop { task?.cancel() } }
 
+    /// Restarts the server into what's installed now (after a package update there).
+    func restart(_ store: AppStore) {
+        guard task == nil, let c = store.client else { return }
+        error = ""; done = ""
+        let was = store.whoami["version"].string
+        task = Task {
+            defer { self.task = nil; self.progress = "" }
+            progress = "Restarting the server…"
+            do {
+                _ = try await c.call("POST", "/server/restart", timeout: 30)
+                try? await Task.sleep(for: .seconds(2))  // (it answers just before it goes)
+                for _ in 0..<90 {
+                    try? await Task.sleep(for: .seconds(1))
+                    if let h = try? await c.call("GET", "/health", timeout: 3) {
+                        let v = h["version"].string
+                        done = v == was ? "The server restarted; it still runs \(v)." : "The server runs Switchboard \(v) now."
+                        await store.checkWhoami()
+                        return
+                    }
+                }
+                error = "The server didn't come back in time. On it: journalctl --user -u switchboard"
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     /// The whole update against one server (also used by the end-to-end test).
     func run(client c: APIClient, arch: String, was: String) async throws {
         let pin = ReleasePin.version

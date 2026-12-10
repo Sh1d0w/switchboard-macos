@@ -105,6 +105,13 @@ struct ServerPane: View {
                         Text(text).fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                if offer == .package && store.whoami["restartable"].bool {
+                    HStack {
+                        Text("After updating the package there, restart the server into it.").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Restart server") { updater.restart(store) }
+                    }
+                }
                 if canUpdate {
                     HStack {
                         Text("Downloads Switchboard \(pin) for the server's CPU from its GitHub release, checks it against the release's signed manifest and the file this app pins, then uploads it.")

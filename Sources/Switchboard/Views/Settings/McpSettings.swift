@@ -4,6 +4,7 @@ import SwiftUI
 /// a list of the projects' own (managed in each project's settings).
 struct McpServersSection: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     @State private var err = ""
     @State private var adding = false
     @State private var signingIn: McpServer? = nil
@@ -47,7 +48,9 @@ struct McpServersSection: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if let p = store.project(pid) { Button("Open its settings") { store.projectSettingsFor = p } }
+                            if let p = store.project(pid) {
+                                Button("Open its settings") { openWindow(id: "main"); store.projectSettingsFor = p }
+                            }
                         }
                     }
                 } header: { Text("Projects' own tools") } footer: {

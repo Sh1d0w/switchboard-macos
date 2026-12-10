@@ -191,6 +191,15 @@ import Testing
         guard case .query(let q, let hasIss)? = got else { Issue.record("no callback"); return }
         #expect(q["code"] == "xyz" && hasIss)
     }
+
+    /// A taken preferred port falls back to a free one instead of hanging.
+    @MainActor @Test func takenPortFallsBack() async throws {
+        let a = LoopbackAuth(), b = LoopbackAuth()
+        #expect(await a.listen(preferred: 0, timeoutSeconds: 20) { _ in })
+        let okB = await b.listen(preferred: a.port, timeoutSeconds: 20) { _ in }
+        #expect(okB && b.port > 0 && b.port != a.port)
+        a.cancel(); b.cancel()
+    }
 }
 
 /// Updates a real server end to end: set SB_UPDATE_E2E to the address of a server that runs an
@@ -207,6 +216,23 @@ import Testing
         try await u.run(client: c, arch: w["arch"].string, was: w["version"].string)
         let h = try await c.get("/health")
         #expect(h["version"].string == ReleasePin.version)
+    }
+}
+
+/// SB_UPDATE_E2E_REFUSE: a server that already runs the pin refuses the upload by its code, and
+/// the app says so in its own words.
+@Suite struct ServerUpdateRefusalE2E {
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["SB_UPDATE_E2E_REFUSE"] != nil))
+    func alreadyRunning() async throws {
+        let c = APIClient(base: URL(string: ProcessInfo.processInfo.environment["SB_UPDATE_E2E_REFUSE"]!)!)
+        try await c.prepare(confirmedName: true)
+        let w = try await c.get("/whoami")
+        do {
+            try await ServerUpdater().run(client: c, arch: w["arch"].string, was: w["version"].string)
+            Issue.record("the update went through")
+        } catch {
+            #expect(error.localizedDescription == "The server already runs Switchboard \(ReleasePin.version): nothing to install.")
+        }
     }
 }
 
