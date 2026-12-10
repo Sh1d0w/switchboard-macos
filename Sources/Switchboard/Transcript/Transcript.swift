@@ -192,6 +192,7 @@ struct TranscriptBuilder {
             case "tool_call":
                 let title = p["title"].string, kind = p["kind"].string
                 let tool = Steps.switchboardTool(title: title, kind: kind) ?? ""
+                if tool == "report" { continue }  // tidy: no row, joins none, decides nothing
                 if tool.hasPrefix("ask_user") { /* keeps "right after said" */ } else { onlyAskSinceSaid = false }
                 if let pe = pending {
                     if Steps.mayMakeRow(title: title, kind: kind) { continue }
