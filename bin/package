@@ -1,0 +1,18 @@
+#!/bin/sh
+# Zips build/Switchboard.app into build/Switchboard-<version>.zip, notarized and stapled when
+# NOTARY_KEY_ID, NOTARY_ISSUER and NOTARY_KEY (path to an App Store Connect API .p8 key) are set.
+set -eu
+cd "$(dirname "$0")/.."
+APP=build/Switchboard.app
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+ZIP="build/Switchboard-$VERSION.zip"
+rm -f "$ZIP"
+if [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ] && [ -n "${NOTARY_KEY:-}" ]; then
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  xcrun notarytool submit "$ZIP" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
+  xcrun stapler staple "$APP"
+  rm -f "$ZIP"
+fi
+ditto -c -k --keepParent "$APP" "$ZIP"
+shasum -a 256 "$ZIP" | tee "$ZIP.sha256"
+echo "$ZIP"
