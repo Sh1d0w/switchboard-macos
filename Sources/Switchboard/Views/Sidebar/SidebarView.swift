@@ -238,10 +238,12 @@ struct ChatRow: View {
         .listRowBackground(armedAt != nil ? Color.red.opacity(0.12) : nil)
         .contextMenu {
             Button("Open") { store.openChat(thread.id) }
-            if thread.parentID.isEmpty == false && !thread.isWorking && thread.doneBy.isEmpty {
+            if thread.parentID.isEmpty == false && !thread.isWorking && thread.doneBy.isEmpty && thread.consult.isEmpty {
                 Button("Mark Done") { store.markDone(thread.id) }
             }
-            Button(thread.archived ? "Restore from Archive" : "Archive") { store.setArchived(thread.id, !thread.archived) }
+            if !(thread.archived && thread.consult == "ended") {
+                Button(thread.archived ? "Restore from Archive" : "Archive") { store.setArchived(thread.id, !thread.archived) }
+            }
             if thread.kind != "orchestrator" {
                 Divider()
                 Button("Delete Chat…", role: .destructive) { armedAt = Date() }

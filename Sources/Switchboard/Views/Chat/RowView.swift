@@ -650,35 +650,103 @@ struct AgentCard: View {
 struct ConsultCard: View {
     @Environment(AppStore.self) private var store
     let row: Row
+    @State private var ending = false
+
     var body: some View {
         let p = row.payload
+        let child = row.linkThread
+        let ended = row.status == "ended"
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "person.2.wave.2").font(.title3).foregroundStyle(.tint)
+            Image(systemName: "bubble.left.and.bubble.right").font(.title3).foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Consulting \(p["label"].string.isEmpty ? store.modelLabel(p["model"].string) : p["label"].string)").fontWeight(.semibold)
-                Text(stateWords(row.status, p)).font(.callout).foregroundStyle(.secondary)
-                if !p["ack"].string.isEmpty {
-                    Text("Acted on its report: \(p["ack"].string)" + (p["ackNote"].string.isEmpty ? "" : " — " + p["ackNote"].string))
-                        .font(.caption).foregroundStyle(.secondary)
+                Text("Consult agent · \(p["label"].string.isEmpty ? store.modelLabel(p["model"].string) : p["label"].string)")
+                    .fontWeight(.semibold)
+                if !row.title.isEmpty { Text(row.title).font(.callout).lineLimit(2) }
+                stateLine(p)
+                if let changed = Self.changed(p) {
+                    Text(changed).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if let ack = Self.ack(p) {
+                    Text(ack).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Spacer()
-            if store.threads[row.linkThread] != nil { Button("Open") { store.openChat(row.linkThread) }.controlSize(.small) }
+            Spacer(minLength: 8)
+            if !ended {
+                HStack(spacing: 6) {
+                    Button("End") {
+                        ending = true
+                        Task {
+                            do { _ = try await store.api().call("POST", "/threads/\(child)/end-consult") }
+                            catch { store.toast(error.localizedDescription, error: true) }
+                            ending = false
+                        }
+                    }
+                    .disabled(ending)
+                    Button("Open") { store.openChat(child) }
+                        .disabled(store.threads[child] == nil)
+                }
+                .controlSize(.small)
+            }
         }
         .padding(12)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture { if store.threads[child] != nil { store.openChat(child) } }
+        .accessibilityElement(children: .contain)
     }
 
-    private func stateWords(_ s: String, _ p: JSON) -> String {
-        switch s {
-        case "handover": return "Writing a summary of this chat for it…"
-        case "working": return "Working on it…"
+    @ViewBuilder private func stateLine(_ p: JSON) -> some View {
+        switch row.status {
+        case "handover":
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Waiting for this chat to hand it over")
+            }
+            .font(.callout).foregroundStyle(.secondary)
+        case "working":
+            VStack(alignment: .leading, spacing: 2) {
+                if p["handover"].string == "record" {
+                    Text("Started on Switchboard's record of this chat: \(p["why"].string)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if let t = store.threads[row.linkThread] {
+                    let st = store.stateOf(t)
+                    HStack(spacing: 6) { StateGlyph(state: st); Text(st.word) }
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        default:
+            Text(Self.stateWords(row.status, p)).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    static func stateWords(_ state: String, _ p: JSON) -> String {
+        switch state {
         case "reported": return "Reported back"
         case "ended":
-            let o = p["outcome"].string
-            return o == "finished" ? "Ended after its report" : o.isEmpty ? "Ended" : "Ended (\(o))"
-        default: return s
+            let freed = p["left"].int < 0 ? "not confirmed it all stopped yet" : "everything of it freed"
+            if p["outcome"].string == "finished" { return "Reported back · ended, " + freed }
+            let why = p["why"].string
+            return (why.isEmpty ? "Ended" : "Ended: " + why) + " · " + freed
+        default: return state
         }
+    }
+
+    /// "Changed: a, b" (at most 6, then "and N more").
+    static func changed(_ p: JSON) -> String? {
+        var files: [String] = []
+        for f in p["edited"].strings + p["ran"].strings where !files.contains(f) { files.append(f) }
+        guard !files.isEmpty else { return nil }
+        var s = "Changed: " + files.prefix(6).joined(separator: ", ")
+        if files.count > 6 { s += " and \(files.count - 6) more" }
+        return s
+    }
+
+    static func ack(_ p: JSON) -> String? {
+        let words = ["adopted": "Adopted", "partly": "Partly adopted", "declined": "Declined"]
+        guard let w = words[p["ack"].string] else { return nil }
+        let note = p["ackNote"].string
+        return note.isEmpty ? w : w + ": " + note
     }
 }
 

@@ -14,7 +14,11 @@ struct ChatView: View {
                     .padding(.top, 10).padding(.trailing, 14)
             }
             if let banner = chat.doneBanner { DoneBanner(chat: chat, banner: banner) }
-            ComposerView(chat: chat)
+            if chat.thread?.consult == "ended" {
+                ConsultEndedNote(chat: chat)
+            } else {
+                ComposerView(chat: chat)
+            }
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
@@ -55,7 +59,31 @@ struct ChatHeader: View {
                     .foregroundStyle(.secondary)
                     .help("Open the project's coordinator")
                 }
+                if t.role == "consult" || !t.consult.isEmpty, let asker = store.threads[t.parentID] {
+                    Button { store.openChat(asker.id) } label: {
+                        HStack(spacing: 2) { Text(store.chatLabel(asker)).lineLimit(1); Image(systemName: "chevron.right").font(.caption2) }
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Open the chat that asked it")
+                }
                 StatusPill(chat: chat)
+                if !t.consult.isEmpty {
+                    Label(t.consult == "ended" ? "Consult agent · ended" : "Consult agent",
+                          systemImage: t.consult == "ended" ? "lock" : "bubble.left.and.bubble.right")
+                        .font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.quaternary, in: .capsule)
+                    if t.consult != "ended" {
+                        Button("End") {
+                            Task {
+                                do { _ = try await store.api().call("POST", "/threads/\(t.id)/end-consult") }
+                                catch { store.toast(error.localizedDescription, error: true) }
+                            }
+                        }
+                        .controlSize(.small)
+                        .help("End this consult agent: it reports back and everything of it is freed")
+                    }
+                }
                 if chat.isMain {
                     Text("plans and delegates · base sb/main").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 } else if !t.branch.isEmpty {
@@ -86,7 +114,7 @@ struct ChatHeader: View {
                 }
                 .buttonStyle(.bordered).controlSize(.small)
                 .help("Switch model (⌘K)")
-                if !t.parentID.isEmpty && !t.isWorking && t.doneBy.isEmpty && !chat.isMain {
+                if !t.parentID.isEmpty && !t.isWorking && t.doneBy.isEmpty && !chat.isMain && t.consult.isEmpty {
                     Button("Mark Done") { chat.markDone() }
                         .controlSize(.small)
                         .help("Archive this agent with its agents and free their containers and files. Its transcript, artifacts and committed branch stay.")
@@ -404,5 +432,25 @@ struct DoneBanner: View {
         .padding(12)
         .background(Color.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 16).padding(.bottom, 8)
+    }
+}
+
+struct ConsultEndedNote: View {
+    @Environment(AppStore.self) private var store
+    let chat: ChatSession
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock").foregroundStyle(.secondary)
+            Text("This consult agent has ended: its chat is a read-only record. Its report and changes are with the chat that asked it.")
+                .font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            if let asker = chat.thread?.parentID, store.threads[asker] != nil {
+                Button("Open that chat") { store.openChat(asker) }
+            }
+        }
+        .padding(12)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16).padding(.bottom, 12)
+        .frame(maxWidth: TranscriptView.column + 32)
     }
 }
