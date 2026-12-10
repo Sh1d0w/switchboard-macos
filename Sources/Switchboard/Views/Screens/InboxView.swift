@@ -34,23 +34,19 @@ struct InboxView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(groups, id: \.id) { g in
-                            Section {
-                                ForEach(g.items) { item in InboxEntry(item: item).id(item.id) }
-                            } header: {
-                                HStack(spacing: 8) {
-                                    if g.id.isEmpty { Image(systemName: "tray").foregroundStyle(.secondary) } else { Monogram(name: g.name, size: 18) }
-                                    Text(g.name).font(.headline)
-                                    CountBadge(count: g.items.count, color: .red)
-                                    Spacer()
-                                }
-                                .padding(.vertical, 6)
-                                .background(.bar)
+                            HStack(spacing: 8) {
+                                if g.id.isEmpty { Image(systemName: "tray").foregroundStyle(.secondary) } else { Monogram(name: g.name, size: 20) }
+                                Text(g.name).font(.headline)
+                                CountBadge(count: g.items.count, color: .red)
+                                Spacer()
                             }
+                            .padding(.top, 6)
+                            ForEach(g.items) { item in InboxEntry(item: item).id(item.id) }
                         }
                     }
-                    .padding(.horizontal, 16).padding(.bottom, 16)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 }
             }
         }

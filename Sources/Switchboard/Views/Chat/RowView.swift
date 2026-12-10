@@ -85,7 +85,9 @@ struct UserBubble: View {
                         }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 16))
+                    .background(LinearGradient(colors: [Color.accentColor.opacity(0.18), Color.accentColor.opacity(0.11)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous))
                 }
             }
             if row.queued {
@@ -584,8 +586,7 @@ struct AgentCard: View {
         let working = st == .working || st == .starting
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "cpu").font(.title3).foregroundStyle(.tint)
-                    .frame(width: 30, height: 30).background(Color.accentColor.opacity(0.12), in: Circle())
+                IconTile(symbol: Self.symbol(p["role"].string), color: Palette.role(p["role"].string == "" ? "agent" : p["role"].string), size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t?.title.isEmpty == false ? t!.title : row.title).fontWeight(.semibold).lineLimit(1)
                     Text(subtitle(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -602,7 +603,13 @@ struct AgentCard: View {
                     }
                     Button("Open") { store.openChat(id) }.controlSize(.small)
                 } else {
-                    HStack(spacing: 4) { StateGlyph(state: st); Text(st.word).font(.caption).foregroundStyle(.secondary) }
+                    switch st {
+                    case .needs: StatusCapsule(text: "Needs you", color: .red, symbol: "exclamationmark", filled: true)
+                    case .working, .starting: StatusCapsule(text: st.word, color: .accentColor, symbol: "circle.dotted")
+                    case .done: StatusCapsule(text: st.word, color: .green, symbol: "checkmark")
+                    case .error: StatusCapsule(text: st.word, color: .red, symbol: "xmark")
+                    default: StatusCapsule(text: st.word, color: .secondary)
+                    }
                 }
             }
             Text(row.text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -622,14 +629,30 @@ struct AgentCard: View {
                     .font(.caption).foregroundStyle(.green)
             }
         }
-        .padding(12)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(st == .needs ? Color.red : working ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: st == .needs || working ? 1.5 : 1))
+        .padding(14)
+        .cardSurface(tint: st == .needs ? .red : working ? .accentColor : nil,
+                     stroke: st == .needs ? Color.red.opacity(0.55) : working ? Color.accentColor.opacity(0.5) : nil)
+        .scaleEffect(hover ? 1.004 : 1)
+        .animation(.easeOut(duration: 0.15), value: hover)
         .contentShape(Rectangle())
         .onTapGesture { store.openChat(id) }
         .onHover { hover = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// A symbol for what an agent does, from its role.
+    static func symbol(_ role: String) -> String {
+        switch role.lowercased() {
+        case "frontend", "ui", "design": return "paintbrush.pointed.fill"
+        case "backend", "api", "server": return "server.rack"
+        case "tests", "qa", "testing": return "checkmark.seal.fill"
+        case "ios", "android", "mobile": return "iphone"
+        case "infra", "devops", "ops": return "cloud.fill"
+        case "docs", "writer": return "doc.text.fill"
+        case "reviewer", "review": return "eye.fill"
+        default: return "cpu"
+        }
     }
 
     private func subtitle(_ p: JSON) -> String {

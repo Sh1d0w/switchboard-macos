@@ -241,10 +241,12 @@ struct StartCard: View {
 
 // MARK: - The plan panel
 
+/// The chat's plan, or its agents' progress: a chip in the chat's header that opens the list
+/// in a popover, so nothing floats over the transcript.
 struct PlanPanel: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
-    @State private var open = Prefs.todoPanelOpen
+    @State private var open = false
 
     var body: some View {
         let plan = chat.plan
@@ -252,51 +254,40 @@ struct PlanPanel: View {
             let done = plan.items.filter(\.isDone).count
             let total = plan.items.count
             let current = plan.items.first { $0.status == "in_progress" }
-            Group {
-                if open {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button { toggle() } label: {
-                            HStack {
-                                ProgressRing(value: Double(done) / Double(total))
-                                Text(plan.team ? "Agents" : "Plan").font(.headline)
-                                Spacer()
-                                Text(done == total ? "All \(total) done" : "\(done) of \(total) done").font(.caption).foregroundStyle(.secondary)
-                                Image(systemName: "chevron.up").font(.caption)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        ProgressView(value: Double(done), total: Double(total)).tint(done == total ? .green : .accentColor)
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(plan.items) { item in TodoRow(item: item, team: plan.team) }
-                            }
-                        }
-                        .frame(maxHeight: 360)
-                    }
-                    .padding(12)
-                    .frame(width: 300)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
-                } else {
-                    Button { toggle() } label: {
-                        HStack(spacing: 6) {
-                            ProgressRing(value: Double(done) / Double(total))
-                            Text("\(done)/\(total)").monospacedDigit()
-                            Text(current?.content ?? (done == total ? "All done" : "")).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
-                        }
-                        .font(.callout)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular, in: .capsule)
+            Button { open.toggle() } label: {
+                HStack(spacing: 6) {
+                    ProgressRing(value: Double(done) / Double(total))
+                    Text(plan.team ? "Agents" : "Plan").fontWeight(.medium)
+                    Text("\(done)/\(total)").monospacedDigit().foregroundStyle(.secondary)
                 }
             }
-            .animation(.spring(duration: 0.3), value: open)
-            .accessibilityElement(children: .contain)
+            .buttonStyle(.bordered).controlSize(.small)
+            .help(current?.content ?? (done == total ? "All done" : "Show the \(plan.team ? "agents" : "plan")"))
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        IconTile(symbol: plan.team ? "person.2.fill" : "checklist", color: done == total ? .green : .accentColor, size: 24)
+                        Text(plan.team ? "Agents" : "Plan").font(.headline)
+                        Spacer()
+                        Text(done == total ? "All \(total) done" : "\(done) of \(total) done").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ProgressView(value: Double(done), total: Double(total)).tint(done == total ? .green : .accentColor)
+                    let rows = VStack(alignment: .leading, spacing: 6) {
+                        ForEach(plan.items) { item in TodoRow(item: item, team: plan.team) }
+                    }
+                    // A ScrollView takes all the height it's offered, so short lists stay a plain stack.
+                    if plan.items.count > 10 {
+                        ScrollView { rows }.frame(height: 340)
+                    } else {
+                        rows
+                    }
+                }
+                .padding(14)
+                .frame(width: 320)
+            }
             .accessibilityLabel(plan.team ? "Agents: \(done) of \(total) done" : "Plan: \(done) of \(total) done")
         }
     }
-
-    private func toggle() { open.toggle(); Prefs.todoPanelOpen = open }
 }
 
 struct ProgressRing: View {

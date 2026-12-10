@@ -10,21 +10,22 @@ struct SettingsView: View {
         let name: String
         let symbol: String
         let blurb: String
+        var color: Color = .gray
     }
 
     static let agents: [Section] = [
-        Section(id: "models", name: "Models", symbol: "cpu", blurb: "Model providers, the models agents use, the advisor and memory search."),
-        Section(id: "connections", name: "Connections", symbol: "powerplug", blurb: "Git hosts, outside tools, and which repositories projects may use."),
-        Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server."),
-        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept."),
-        Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing."),
+        Section(id: "models", name: "Models", symbol: "cpu", blurb: "Model providers, the models agents use, the advisor and memory search.", color: .purple),
+        Section(id: "connections", name: "Connections", symbol: "powerplug", blurb: "Git hosts, outside tools, and which repositories projects may use.", color: .green),
+        Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server.", color: .blue),
+        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept.", color: .teal),
+        Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing.", color: .red),
     ]
     static let server: [Section] = [
-        Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version."),
-        Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on."),
-        Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own."),
-        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model."),
-        Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did."),
+        Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version.", color: .gray),
+        Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on.", color: .indigo),
+        Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own.", color: .orange),
+        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model.", color: .pink),
+        Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did.", color: .cyan),
     ]
     static var all: [Section] { agents + server }
 
@@ -37,10 +38,10 @@ struct SettingsView: View {
         NavigationSplitView {
             List(selection: selection) {
                 SwiftUI.Section("Agents") {
-                    ForEach(Self.agents) { s in Label(s.name, systemImage: s.symbol).tag(s.id) }
+                    ForEach(Self.agents) { s in row(s) }
                 }
                 SwiftUI.Section("Server") {
-                    ForEach(Self.server) { s in Label(s.name, systemImage: s.symbol).tag(s.id) }
+                    ForEach(Self.server) { s in row(s) }
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
@@ -63,6 +64,11 @@ struct SettingsView: View {
             .id(s.id)
         }
         .frame(minWidth: 820, idealWidth: 940, minHeight: 560, idealHeight: 720)
+    }
+
+    private func row(_ s: Section) -> some View {
+        Label { Text(s.name) } icon: { IconTile(symbol: s.symbol, color: s.color, size: 20) }
+            .tag(s.id)
     }
 
     @ViewBuilder private func pane(_ id: String) -> some View {

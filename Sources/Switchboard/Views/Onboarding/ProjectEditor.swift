@@ -120,16 +120,32 @@ struct ProjectEditor: View {
         }
     }
 
+    static func tileColor(_ s: ProjectDraft.Section) -> Color {
+        switch s {
+        case .general: return .blue
+        case .image: return .brown
+        case .environment: return .gray
+        case .models: return .purple
+        case .permissions: return .green
+        case .network: return .cyan
+        case .machines: return .indigo
+        case .automations: return .orange
+        case .danger: return .red
+        }
+    }
+
     var title: String { groups.flatMap(\.1).first { $0.section == section }?.name ?? "" }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: editing ? "folder.fill" : "plus")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
-                    .frame(width: 32, height: 32)
-                    .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                Group {
+                    if editing, let name = live?.name, !name.isEmpty {
+                        Monogram(name: name, size: 32)
+                    } else {
+                        IconTile(symbol: "plus", color: .accentColor, size: 32)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(draft.name.trimmingCharacters(in: .whitespaces).isEmpty ? (editing ? (live?.name ?? "") : "New project") : draft.name)
                         .font(.headline).lineLimit(1)
@@ -144,7 +160,7 @@ struct ProjectEditor: View {
                     Section(g.0) {
                         ForEach(g.1) { it in
                             HStack {
-                                Label(it.name, systemImage: it.symbol)
+                                Label { Text(it.name) } icon: { IconTile(symbol: it.symbol, color: Self.tileColor(it.section), size: 20) }
                                     .foregroundStyle(it.section == .danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
                                 Spacer()
                                 if changed.contains(it.section) {

@@ -36,21 +36,25 @@ struct SidebarView: View {
                 }
                 .buttonStyle(.borderless)
             }
-            HStack(spacing: 10) {
-                Button { store.showNewProject = true } label: { Label("New Project", systemImage: "plus") }
-                    .buttonStyle(.borderless)
-                    .help("New project (⌘N)")
+            HStack(spacing: 8) {
+                Button { store.showNewProject = true } label: {
+                    Label("New Project", systemImage: "plus").font(.callout.weight(.medium))
+                }
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                .help("New project (⌘N)")
                 Spacer()
                 if !store.inbox.isEmpty {
                     Button { store.showInbox = true } label: {
-                        Text(store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(.red, in: .capsule).foregroundStyle(.white)
+                        StatusCapsule(text: store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you",
+                                      color: .red, symbol: "bell.fill", filled: true)
                     }
                     .buttonStyle(.plain)
+                    .help("Open Needs You (⌘I)")
                 }
-                Circle().fill(store.connected ? Color.green : Color.red).frame(width: 8, height: 8)
+                Image(systemName: store.connected ? "dot.radiowaves.left.and.right" : "bolt.horizontal.circle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(store.connected ? Color.green : Color.red)
+                    .symbolEffect(.pulse, options: .nonRepeating, value: store.connected)
                     .help(store.connected ? "Connected to \(store.serverURL ?? "")" : store.connectionError)
                     .accessibilityLabel(store.connected ? "Connected" : "Disconnected: \(store.connectionError)")
             }
@@ -130,7 +134,7 @@ struct ProjectRow: View {
         let current = store.currentProjectID == sp.id
         let unread = sp.main?.unread ?? false
         HStack(spacing: 8) {
-            Monogram(name: sp.project.name)
+            Monogram(name: sp.project.name, size: 22)
             Text(sp.project.name)
                 .fontWeight(current || unread ? .semibold : .regular)
                 .lineLimit(1)
@@ -159,19 +163,18 @@ struct Monogram: View {
     var size: CGFloat = 20
     var body: some View {
         let letter = name.first.map { String($0).uppercased() } ?? "?"
-        let hue = Double(abs(name.hashValue % 360)) / 360
+        let hue = Palette.hue(name)
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
         Text(letter)
-            .font(.system(size: size * 0.55, weight: .bold, design: .rounded))
+            .font(.system(size: size * 0.52, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
             .frame(width: size, height: size)
-            .background(Color(hue: stableHue(name), saturation: 0.55, brightness: 0.75), in: RoundedRectangle(cornerRadius: size * 0.28))
+            .background(LinearGradient(colors: [Color(hue: hue, saturation: 0.50, brightness: 0.90),
+                                                Color(hue: hue, saturation: 0.70, brightness: 0.68)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing), in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
             .accessibilityHidden(true)
-            .id(hue)
-    }
-    private func stableHue(_ s: String) -> Double {
-        var h: UInt32 = 2166136261
-        for b in s.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
-        return Double(h % 360) / 360
     }
 }
 
@@ -183,7 +186,7 @@ struct CountBadge: View {
             .font(.caption2.weight(.bold)).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(color, in: .capsule)
+            .background(color.gradient, in: .capsule)
     }
 }
 
@@ -230,10 +233,17 @@ struct ChatRow: View {
                       (anyUnsaved(agents) ? " It may hold work that isn't saved anywhere else." : ""))
                 .accessibilityLabel("Delete chat")
             } else if !hover {
+                let tone: Color? = switch st {
+                case .needs, .error: .red
+                case .working, .starting: .accentColor
+                case .done: .green
+                case .queued: .orange
+                default: nil
+                }
                 Text(st.word)
-                    .font(.caption)
-                    .fontWeight(st == .needs ? .bold : .regular)
-                    .foregroundStyle(st == .needs ? Color.red : .secondary)
+                    .font(.caption.weight(st == .needs ? .bold : .medium))
+                    .foregroundStyle(tone.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tertiary))
+                    .fixedSize()
             }
         }
         .padding(.leading, CGFloat(max(0, depth - 1)) * 14)
@@ -347,6 +357,7 @@ struct PendingSpawnRow: View {
 struct StateGlyph: View {
     let state: AgentState
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -357,16 +368,15 @@ struct StateGlyph: View {
                         .scaleEffect(pulse ? 1.25 : 0.7).opacity(pulse ? 0.2 : 0.7)
                     Circle().fill(Color.accentColor).frame(width: 7, height: 7)
                 }
-                .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } }
+                .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } } }
             case .needs:
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
-                    .opacity(pulse ? 1 : 0.35)
-                    .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { pulse = true } }
-            case .queued: Image(systemName: "clock").foregroundStyle(.yellow)
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .red)
+                    .symbolEffect(.pulse, options: .repeating)
+            case .queued: Image(systemName: "clock.fill").foregroundStyle(.white, .orange)
             case .idle: Circle().strokeBorder(.secondary, lineWidth: 1.2).frame(width: 8, height: 8)
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .green)
             case .stopped: RoundedRectangle(cornerRadius: 1.5).fill(.secondary).frame(width: 7, height: 7)
-            case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+            case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .red)
             }
         }
         .font(.system(size: 12))

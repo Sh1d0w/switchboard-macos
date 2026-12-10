@@ -675,10 +675,6 @@ enum Prefs {
         get { d.stringArray(forKey: "sidebar/collapsed") ?? [] }
         set { d.set(newValue, forKey: "sidebar/collapsed") }
     }
-    static var todoPanelOpen: Bool {
-        get { d.object(forKey: "ui/todoPanel/open") as? Bool ?? true }
-        set { d.set(newValue, forKey: "ui/todoPanel/open") }
-    }
     static var notifyMode: String {
         get { d.string(forKey: "notifications/mode") ?? "both" }
         set { d.set(newValue, forKey: "notifications/mode") }

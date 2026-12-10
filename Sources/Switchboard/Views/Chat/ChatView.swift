@@ -8,11 +8,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ChatHeader(chat: chat)
             Divider()
-            ZStack(alignment: .topTrailing) {
-                TranscriptView(chat: chat)
-                PlanPanel(chat: chat)
-                    .padding(.top, 10).padding(.trailing, 14)
-            }
+            TranscriptView(chat: chat)
             if let banner = chat.doneBanner { DoneBanner(chat: chat, banner: banner) }
             if chat.thread?.consult == "ended" {
                 ConsultEndedNote(chat: chat)
@@ -96,6 +92,7 @@ struct ChatHeader: View {
                 if let s = chat.stats, s.limit > 0 { ContextGauge(stats: s) }
                 TimersChip(chat: chat)
                 Spacer(minLength: 8)
+                PlanPanel(chat: chat)
                 if let m = store.models.first(where: { $0.id == t.modelID }), m.untested || m.testing {
                     Button { store.testModel(m.id) } label: {
                         Label(m.testing ? "testing model" : "model untested", systemImage: m.testing ? "hourglass" : "exclamationmark.circle")

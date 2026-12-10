@@ -57,10 +57,7 @@ struct DashboardView: View {
             .padding(.horizontal, 28).padding(.vertical, 24)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .background(alignment: .top) {
-            LinearGradient(colors: [Color.accentColor.opacity(0.07), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 260).allowsHitTesting(false)
-        }
+        .accentBackdrop()
         .background {
             Button("Leave the Dashboard") { store.showDashboard = false }
                 .keyboardShortcut(.cancelAction)
@@ -86,7 +83,7 @@ struct DashboardView: View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
-                    .font(.caption.monospaced()).tracking(1.2).foregroundStyle(.tint)
+                    .font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(.tint)
                 Text("Dashboard").font(.largeTitle.bold())
                 Text(ScreensLogic.headline(greeting: ScreensLogic.greeting(hour: Calendar.current.component(.hour, from: model.now)),
                                            needs: b.needs, working: b.working))
@@ -425,8 +422,10 @@ private struct StatTile: View {
         default: .secondary
         }
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(n)").font(.system(size: 30, weight: .bold, design: .monospaced)).foregroundStyle(lit ? .primary : .secondary)
-            Text(label).font(.caption.monospaced()).foregroundStyle(lit ? tone : .secondary)
+            Text("\(n)").font(.system(size: 32, weight: .bold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(lit ? AnyShapeStyle(tone.gradient) : AnyShapeStyle(.tertiary))
+                .contentTransition(.numericText())
+            Text(label).font(.callout.weight(.medium)).foregroundStyle(lit ? .primary : .secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.vertical, 14)
@@ -440,12 +439,12 @@ private struct StatTile: View {
             .opacity(lit || state == .idle ? 1 : 0.5)
             .padding(14)
         }
-        .background(lit ? tone.opacity(state == .needs ? 0.10 : 0.06) : .clear, in: RoundedRectangle(cornerRadius: 12))
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        .cardSurface(tint: lit ? tone : nil, stroke: lit && state == .needs ? tone.opacity(0.5) : nil)
         .overlay(alignment: .top) {
-            UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12).fill(lit ? tone : Color.secondary.opacity(0.3)).frame(height: 3)
+            UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14, style: .continuous)
+                .fill(lit ? AnyShapeStyle(tone.gradient) : AnyShapeStyle(Color.secondary.opacity(0.25))).frame(height: 3)
+                .accessibilityHidden(true)
         }
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(lit && state == .needs ? tone.opacity(0.55) : Color.secondary.opacity(0.15)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(n) \(label)")
     }
@@ -477,9 +476,8 @@ private struct DashCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
-                Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(tint)
-                    .frame(width: 24, height: 24).background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                Text(title).fontWeight(.semibold)
+                IconTile(symbol: symbol, color: tint, size: 24)
+                Text(title).font(.headline)
                 if let c = countText, c != "0" {
                     Text(c).font(.caption.monospaced().weight(.semibold)).foregroundStyle(tint)
                         .padding(.horizontal, 5).padding(.vertical, 1)
@@ -497,8 +495,7 @@ private struct DashCard<Content: View>: View {
             Divider()
             if empty {
                 VStack(spacing: 8) {
-                    Image(systemName: emptySymbol).font(.system(size: 18)).foregroundStyle(tint.opacity(0.75))
-                        .frame(width: 36, height: 36).background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    SoftIcon(symbol: emptySymbol, color: tint, size: 38)
                     Text(emptyText).font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
@@ -506,8 +503,7 @@ private struct DashCard<Content: View>: View {
                 VStack(alignment: .leading, spacing: 2) { content }.padding(8)
             }
         }
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.15)))
+        .cardSurface()
     }
 }
 
@@ -523,7 +519,7 @@ private struct DashRow<Content: View>: View {
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .background(hover ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(hover ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
@@ -548,7 +544,7 @@ private struct Stat: View {
     var tone: Color = .primary
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.system(size: 22, weight: .bold, design: .monospaced)).foregroundStyle(tone)
+            Text(value).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(tone)
             Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

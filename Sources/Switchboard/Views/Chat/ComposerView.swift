@@ -120,6 +120,11 @@ struct ComposerView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(focused ? 0.45 : 0), lineWidth: 1.5)
+                .allowsHitTesting(false).accessibilityHidden(true))
+            .shadow(color: Color.accentColor.opacity(focused ? 0.15 : 0), radius: 10, y: 2)
+            .animation(.easeOut(duration: 0.2), value: focused)
             hint
         }
         .padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 4)
