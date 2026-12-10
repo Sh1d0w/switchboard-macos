@@ -93,7 +93,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 
 ## Known gaps after review
 
-Four independent reviews (network/store, chat, security, settings/dock) found 49 issues. 43 are fixed. These are still open:
+Four independent reviews (network/store, chat, security, settings/dock) found 51 issues. 46 are fixed. These are still open:
 
 - In the composer, ⇧↩ adds the new line at the end of the text, not at the cursor.
 - The sidebar's context-menu "Delete Chat…" arms without the 3-second timeout.
