@@ -63,10 +63,10 @@ struct DockSkills: View {
                     if project.isEmpty {
                         Text("This project has no skills yet.").foregroundStyle(.secondary)
                     }
-                    ForEach(Array(project.enumerated()), id: \.offset) { _, s in row(s) }
+                    ForEach(project, id: \.self) { s in row(s) }
                 }
                 Section("Built-in") {
-                    ForEach(Array(builtIn.enumerated()), id: \.offset) { _, s in row(s) }
+                    ForEach(builtIn, id: \.self) { s in row(s) }
                 }
             }
             .listStyle(.inset)
