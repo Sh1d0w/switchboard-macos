@@ -184,8 +184,9 @@ struct UsagePane: View {
                 } else {
                     Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 8) {
                         GridRow {
-                            Text("").gridColumnAlignment(.leading)
-                            Text("Input"); Text("Cached"); Text("Output"); Text("Cost")
+                            Text("").gridColumnAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                            Text("Input").frame(minWidth: 56, alignment: .trailing); Text("Cached").frame(minWidth: 56, alignment: .trailing)
+                            Text("Output").frame(minWidth: 56, alignment: .trailing); Text("Cost").frame(minWidth: 56, alignment: .trailing)
                         }
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         ForEach(rows) { r in
@@ -194,6 +195,7 @@ struct UsagePane: View {
                                     Text(store.project(r.project)?.name ?? r.project).lineLimit(1)
                                     Text(store.modelLabel(r.model)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 Text(Fmt.tokens(r.input + r.cacheWrite)).monospacedDigit()
                                 Text(Fmt.tokens(r.cached)).monospacedDigit()
                                 Text(Fmt.tokens(r.output)).monospacedDigit()
