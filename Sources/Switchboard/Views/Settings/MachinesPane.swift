@@ -244,20 +244,25 @@ private struct MachineInspectSheet: View {
     @State private var err = ""
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            Text(machine.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
             Form {
                 usageSection
                 storageSection
                 ErrorLine(text: $err)
             }
             .formStyle(.grouped)
-            .navigationTitle(machine.name)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                ToolbarItem { Button("Measure again", systemImage: "arrow.clockwise") { Task { await loadUsage(); await loadStorage(refresh: true) } }.disabled(measuring) }
+            Divider()
+            HStack {
+                Button("Measure again", systemImage: "arrow.clockwise") { Task { await loadUsage(); await loadStorage(refresh: true) } }
+                    .disabled(measuring)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
+            .padding(12)
         }
-        .frame(width: 640, height: 640)
+        // fits inside the Settings window: a sheet can't grow past its window
+        .frame(width: 640, height: 500)
         .task { await loadUsage(); await loadStorage(refresh: false) }
         .task {
             while !Task.isCancelled {

@@ -675,7 +675,7 @@ private struct OpenRouterModelsSheet: View {
             }
             .padding(12)
         }
-        .frame(width: 680, height: 600)
+        .frame(width: 680, height: 540)
         .task { await load(fresh: false) }
     }
 
