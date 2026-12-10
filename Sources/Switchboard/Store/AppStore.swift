@@ -96,7 +96,7 @@ final class AppStore {
     var currentProjectID: String? = Prefs.lastProject
     var openThreadID: String? = nil
     var chat: ChatSession? = nil
-    var showDashboard = false
+    var showDashboard = true  // the desktop opens on the Dashboard
     var showInbox = false
     var showAutomations = false
     var showArtifactsBrowser = false
@@ -455,45 +455,46 @@ final class AppStore {
 
     func ensureProjectOpen() {
         if let pid = currentProjectID, project(pid) != nil {
-            if openThreadID == nil { openProject(pid) }
+            if openThreadID == nil { openProject(pid, auto: true) }
             return
         }
-        if let newest = projects.max(by: { $0.created < $1.created }) { openProject(newest.id) }
+        if let newest = projects.max(by: { $0.created < $1.created }) { openProject(newest.id, auto: true) }
     }
 
-    func openProject(_ id: String) {
+    /// `auto`: the app opened it by itself (at launch, after a delete): what shows stays.
+    func openProject(_ id: String, auto: Bool = false) {
         let changed = currentProjectID != id
         currentProjectID = id
         Prefs.lastProject = id
-        showDashboard = false
+        if !auto { showDashboard = false }
         if changed { pulls = []; artifacts = []; buildLog = "" }
         Task { await loadPulls(); await loadArtifacts() }
-        openMainChat()
+        openMainChat(auto: auto)
     }
 
-    func openMainChat() {
+    func openMainChat(auto: Bool = false) {
         guard let pid = currentProjectID, let c = client else { return }
-        if let main = mainChat(of: pid) { openChat(main.id) }
+        if let main = mainChat(of: pid) { openChat(main.id, auto: auto) }
         Task {
             do {
                 let t = ChatThread(try await c.call("POST", "/projects/\(pid)/main"))
                 mainError[pid] = nil
                 if threads[t.id] == nil { threads[t.id] = t }
-                if openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id) }
+                if openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id, auto: auto) }
             } catch {
                 mainError[pid] = error.localizedDescription
             }
         }
     }
 
-    func openChat(_ id: String) {
+    func openChat(_ id: String, auto: Bool = false) {
         guard let t = threads[id] else { return }
         if currentProjectID != t.projectID {
             currentProjectID = t.projectID; Prefs.lastProject = t.projectID
             pulls = []; artifacts = []
             Task { await loadPulls(); await loadArtifacts() }
         }
-        showDashboard = false
+        if !auto { showDashboard = false }
         threads[id]?.unread = false
         if openThreadID == id, chat != nil { return }
         openThreadID = id

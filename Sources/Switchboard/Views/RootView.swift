@@ -31,10 +31,10 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
         } detail: {
             ZStack {
-                if store.showDashboard {
-                    DashboardView()
-                } else if let gate = firstRunGate {
+                if let gate = firstRunGate {
                     FirstRunCard(gate: gate)
+                } else if store.showDashboard {
+                    DashboardView()
                 } else if let chat = store.chat {
                     ChatView(chat: chat)
                         .id(chat.threadID)
