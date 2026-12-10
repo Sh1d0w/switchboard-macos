@@ -4,7 +4,12 @@ struct TranscriptView: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
     @State private var position = ScrollPosition(edge: .bottom)
-    @State private var atBottom = true
+    /// At the end, by the scroll geometry or because the end marker is on screen. The geometry
+    /// alone isn't enough: a LazyVStack's content height is partly estimated (rows not drawn yet,
+    /// thoughts that open and close), so it can say "not at the bottom" when the end is in view.
+    @State private var nearEnd = true
+    @State private var endVisible = true
+    private var atBottom: Bool { nearEnd || endVisible }
     @State private var nearTop = false
     @State private var showSkeleton = false
 
@@ -39,6 +44,7 @@ struct TranscriptView: View {
                     Label(chat.loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                 }
                 Color.clear.frame(height: 4).id("bottom")
+                    .onScrollVisibilityChange(threshold: 0.01) { endVisible = $0 }
             }
             .frame(maxWidth: Self.column)
             .padding(.horizontal, 24)
@@ -50,7 +56,7 @@ struct TranscriptView: View {
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .onScrollGeometryChange(for: Bool.self) { g in
             g.contentSize.height - (g.contentOffset.y + g.containerSize.height) < 40
-        } action: { _, near in atBottom = near }
+        } action: { _, near in nearEnd = near }
         .onScrollGeometryChange(for: Bool.self) { g in
             g.contentOffset.y < g.containerSize.height
         } action: { _, near in
