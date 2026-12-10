@@ -18,7 +18,7 @@ A native SwiftUI app for macOS 26, with Liquid Glass and the Mac conventions you
 
 </div>
 
-<img src="docs/images/dashboard.png" width="100%" alt="The Switchboard Dashboard on macOS: the sidebar lists the projects Booking site, Infra and Mobile app; counters show 0 working, 0 need you, 0 queued, 3 idle; panels for On it now, Needs you, Tasks in flight, the machine pool with this machine's CPU, memory and disk, upcoming automations, pull requests and today's cost.">
+<img src="docs/images/chat.png" width="100%" alt="The Booking site coordinator chat on macOS. The sidebar lists three projects and their agents: Speed up availability (needs you), Fix the Safari date picker (done) and Booking e2e suite (working) under Booking site; a Terraform 1.9 upgrade chat under Infra; Push notifications (needs you) under Mobile app. The chat shows the coordinator's plan, then a card for each agent it started: the backend agent at step 2 of 4 waiting on a question, the frontend agent done and reported back, and the tests agent working. The Plan popover is open with 2 of 5 tasks done.">
 
 You tell a project's **coordinator** what you want. It plans the work and hands it to
 **agents**, each in its own container on its own branch, on whichever model suits the job:
@@ -35,13 +35,29 @@ contract (API level 2, and level 1 servers too). The Android app is
 
 ### See every agent at once
 
+<img src="docs/images/dashboard.png" width="100%" alt="The Dashboard: counters for 1 working, 3 need you, 0 queued, 2 idle and 1 done today; On it now lists each agent with its state, project and progress; Needs you lists a question about bumping the minimum iOS version, an approval to push sb/safari and a question about when to run an index migration, each with an Answer or Review button; Tasks in flight shows each agent's progress (2 of 5, 2 of 4, 1 of 3); Machines shows this machine's CPU, memory and disk.">
+
 The **Dashboard** (⇧⌘H) shows what is running, who is waiting on you, each agent's task list,
 your machines and today's spend. Questions and approvals land in one inbox (⌘I), and in
 Notification Center when the app is in the background.
 
+<img src="docs/images/dashboard-more.png" width="100%" alt="Further down the Dashboard: upcoming automations (Nightly dependency check, Monday changelog, an Hourly issue triage whose last run failed, Certificate expiry watch); pull requests with their checks (#129 running, #128 passing, #57 failing); and Today: $0.69 spent, 1.49M tokens, 8 chats started, 41 model requests.">
+
+### Set up a server from your Mac
+
+<img src="docs/images/welcome.png" width="100%" alt="The Welcome screen: three choices (Set one up over SSH, recommended; Connect to my server; Set it up by hand). Set one up over SSH is selected, with the SSH address me@homelab, the network picker on Tailscale, and a Set Up Server button.">
+
+Give it a Linux computer you can SSH into and it does the rest. It downloads the pinned
+`swbctl` release, checks its SHA-256 on your Mac and again over there, installs Docker, git and
+the network if they're missing, and starts the server as a service. While it works you see a
+live checklist, and it stops to ask when it needs something: the sudo password, a Tailscale
+sign-in, or a Tailnet Lock signature. When it's done, one click connects. Adding a machine to
+the pool works the same way, from Settings → Machines. If you'd rather do it yourself, **Set it
+up by hand** has each step with the commands to copy.
+
 ### Memory your agents share
 
-<img src="docs/images/memory.png" width="100%" alt="A project chat on the model qwen4-35b with the Memory inspector open beside it, showing the note notes/testing.md rendered as markdown: run npm test before every push, the Safari 17 date picker polyfill, and where the seed data lives.">
+<img src="docs/images/memory.png" width="100%" alt="The coordinator chat with the Memory inspector beside it, showing the note notes/testing.md rendered as markdown: run npm test before every push (the e2e suite needs npm run e2e), Safari 17 date pickers need the polyfill in src/polyfills/date.ts, and seed data lives in fixtures/bookings.json.">
 
 Each project keeps what its agents learned in plain markdown: a `RULES.md` every agent follows,
 and notes and decisions that come up when a message is about them. Read, search and edit them
@@ -49,21 +65,21 @@ in the inspector next to the chat.
 
 ### Skills: ways of working, written down
 
-<img src="docs/images/skills.png" width="100%" alt="The Skills inspector: the project's own skills /booking-tests and /release with their descriptions and arguments, then built-in skills such as /bootstrap, /code-review, /design-canvas, /documents, /graphics and /html-artifact.">
+<img src="docs/images/skills.png" width="100%" alt="The Skills inspector beside the coordinator chat: the project's own skills /booking-tests and /release (which takes an optional version, such as 2.4.0), then built-in skills including /bootstrap, /code-review, /design-canvas, /documents, /graphics and /html-artifact, each with what it does and its arguments.">
 
 `/release`, `/code-review`, `/design-canvas`: instructions any agent loads when a task
 matches, or that you start yourself by typing `/name` in the composer.
 
 ### Automations
 
-<img src="docs/images/automations.png" width="100%" alt="The Automations editor: Nightly dependency check and Monday changelog on the left; on the right the selected automation's instructions, project, model (Project default, qwen4-35b), and a daily schedule at 02:00 Europe/Sofia with the next three run times.">
+<img src="docs/images/automations.png" width="100%" alt="The Automations editor over the Dashboard: Nightly dependency check and Monday changelog for Booking site on the left, each with its schedule and next run; on the right the selected automation, which is on, with Run now: its instructions (update the dependencies, run the tests, and open a draft pull request if they pass), the project, the model (project default, qwen4-35b), and a daily schedule at 02:00 Europe/Sofia with its next three runs.">
 
 "Every night at 2, update the dependencies and open a draft PR if the tests pass": scheduled
 runs with their own model, permissions and run history (⇧⌘T).
 
 ### Any model, and the keys stay on the server
 
-<img src="docs/images/settings.png" width="100%" alt="Settings, Models pane: a self-hosted provider named Home GPU with one model, the Advisor (second opinions) setting, Memory search by meaning, and tabs to add a Self-hosted, Anthropic, OpenAI, Google or OpenRouter provider.">
+<img src="docs/images/settings.png" width="100%" alt="Settings, in the style of System Settings: a sidebar of coloured icons (Models, Connections, Web search, Chat, Notifications; Server, Machines, Backups, Usage, Export). The Models pane shows a self-hosted provider named Home GPU with one model, the Advisor (second opinions) setting, Memory search by meaning, and tabs to add a Self-hosted, Anthropic, OpenAI, Google or OpenRouter provider.">
 
 Anthropic, OpenAI, Google, OpenRouter, or your own server (vLLM, llama.cpp, Ollama). Switch a
 chat's model with ⌘K; an agent on a small local model can ask a bigger one for a second
@@ -104,10 +120,12 @@ allow it, open the app, then go to System Settings → Privacy & Security and cl
 
 ## First run
 
-Switchboard needs a running switchboard-core server: on any Linux box reached over Tailscale or
-another mesh, or on this Mac in Docker or a VM. Open the app, choose
-**I already have one running**, and enter its address. The "No server yet?" card has the setup
-command and links to the guides.
+Switchboard needs a switchboard-core server, on a Linux computer with systemd (a home server,
+a VM or a cloud box) reached over Tailscale, Headscale or another mesh. On the Welcome screen:
+
+- **Set one up over SSH** (recommended) installs it for you on a computer your SSH key can reach.
+- **Connect to my server**, if one is already running: enter its address.
+- **Set it up by hand** shows where to download `swbctl`, how to check it, and the command to run.
 
 ## Build from source
 
@@ -145,9 +163,11 @@ See [PARITY.md](PARITY.md) for each feature. In short:
 - **Mac conventions.** ⌘ replaces Ctrl in every shortcut. Settings is the app's Settings
   window (⌘,), and Project Settings is ⌥⌘,. SF Symbols replace the Lucide icons. Light and dark
   follow the system, and the dock's panels are a trailing inspector.
-- **No local `swbctl`.** No macOS build of `swbctl` exists. So the desktop's "On this computer"
-  server and its SSH setup of servers and pool machines aren't here: connect to a server you
-  already run. PARITY.md says how Update server is handled.
+- **No local `swbctl`.** No macOS build of `swbctl` exists, and the server doesn't run on macOS,
+  so there's no "On this computer" server. Setting up servers and pool machines over SSH is
+  done natively: the app copies the pinned Linux `swbctl` there and runs it. One gap: on a new
+  pool machine it doesn't install Docker or join Tailscale for you; it shows the commands
+  instead.
 
 ## Documentation
 
