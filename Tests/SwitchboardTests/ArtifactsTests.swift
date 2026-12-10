@@ -181,6 +181,9 @@ import WebKit
         try await Task.sleep(for: .seconds(4))
         let ran = await c.evaluate("document.getElementById('ran').textContent") as? String
         #expect(ran == "yes")
+        // the injected blocks ran (a syntax slip in them would leave these in place)
+        let blocked = await c.evaluate("[typeof RTCPeerConnection, typeof navigator.clipboard, typeof WebGLRenderingContext, String(document.createElement('canvas').getContext('webgl')), String(document.execCommand('copy'))].join(',')") as? String
+        #expect(blocked == "undefined,undefined,undefined,null,false")
         #expect(counter.count == baseline, "leaked: \(counter.what.dropFirst(baseline))")
         // links the page tried are only offered (window.open), never followed
         #expect(links.allSatisfy { $0.host == "127.0.0.1" })

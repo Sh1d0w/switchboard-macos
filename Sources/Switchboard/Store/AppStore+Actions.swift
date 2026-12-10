@@ -273,10 +273,11 @@ actor BlobCache {
 
     static func pictureName(_ name: String, mime: String) -> String {
         let ext = ["image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/bmp": "bmp"][mime]
-            ?? UTType(mimeType: mime)?.preferredFilenameExtension ?? "bin"
+            ?? UTType(mimeType: mime)?.preferredFilenameExtension
         var base = ArtifactFiles.clean(name).replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         while base.hasPrefix(".") { base.removeFirst() }
         if base.isEmpty { base = "image" }
+        guard let ext else { return base }
         let cur = (base as NSString).pathExtension.lowercased()
         if cur == ext || (ext == "jpg" && cur == "jpeg") { return base }
         return base + "." + ext

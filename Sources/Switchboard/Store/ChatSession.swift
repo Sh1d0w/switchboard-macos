@@ -543,11 +543,12 @@ final class ChatSession {
                     files[i].error = msg.contains("in time") ? "The upload timed out." : msg
                 }
             }
-            sendIfQueued()
+            // left and came back: the chat's current session sends what waited
+            if closed { if let live = store.chat, live.threadID == threadID { live.sendIfQueued() } } else { sendIfQueued() }
         }
     }
 
-    private func sendIfQueued() {
+    func sendIfQueued() {
         guard sendQueued, !closed, !anyUploading else { return }
         if anyFailed { sendQueued = false; return }
         send(now: composer.queuedNow && working, mentions: composer.queuedMentions)
