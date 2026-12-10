@@ -392,7 +392,12 @@ struct TranscriptBuilder {
                 rows[i].work?.touch(e.ts)
                 return
             }
-            var r = Row(id: "a\(e.id)", kind: .assistant, eventID: e.id, ts: e.ts)
+            // The streamed text's id ("s:" + message id), so the finished message takes the
+            // streaming row's place instead of replacing its view (which made the text jump).
+            let mid = s("message_id")
+            let sid = "s:" + mid
+            let id = !mid.isEmpty && index(.assistant, sid) == nil ? sid : "a\(e.id)"
+            var r = Row(id: id, kind: .assistant, eventID: e.id, ts: e.ts)
             r.text = text; r.payload = p
             append(r)
 

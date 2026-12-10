@@ -46,16 +46,41 @@ struct ChatHeader: View {
 
     var body: some View {
         if let t = chat.thread {
+            // The fullest bar that fits: a narrow column (the panels open beside an agent's chat)
+            // drops the branch and machine first, then the controls' words, keeping their icons.
+            ViewThatFits(in: .horizontal) {
+                bar(t, level: 0)
+                bar(t, level: 1)
+                bar(t, level: 2)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            // never ask the window for more room than there is: with the inspector open the
+            // chat column can be narrower than all the header's controls, and a minimum width
+            // the split view can't meet makes AppKit re-run layout until it gives up (a crash)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .background(.bar)
+        }
+    }
+
+    /// Level 0 is everything; 1 leaves out the branch, machine and coordinator line; 2 also
+    /// shortens the controls to their icons.
+    @ViewBuilder
+    private func bar(_ t: ChatThread, level: Int) -> some View {
             HStack(spacing: 10) {
                 if !chat.isMain, let p = store.project(t.projectID) {
                     Button { store.openMainChat() } label: {
-                        HStack(spacing: 2) { Text(p.name); Image(systemName: "chevron.right").font(.caption2) }
+                        HStack(spacing: 2) {
+                            if level < 2 { Text(p.name).lineLimit(1) } else { Image(systemName: "chevron.left").font(.caption) }
+                            if level < 2 { Image(systemName: "chevron.right").font(.caption2) }
+                        }
+                        .fixedSize()
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
-                    .help("Open the project's coordinator")
+                    .help("Open \(p.name)'s coordinator")
                 }
-                if t.role == "consult" || !t.consult.isEmpty, let asker = store.threads[t.parentID] {
+                if level < 2, t.role == "consult" || !t.consult.isEmpty, let asker = store.threads[t.parentID] {
                     Button { store.openChat(asker.id) } label: {
                         HStack(spacing: 2) { Text(store.chatLabel(asker)).lineLimit(1); Image(systemName: "chevron.right").font(.caption2) }
                     }
@@ -63,7 +88,7 @@ struct ChatHeader: View {
                     .foregroundStyle(.secondary)
                     .help("Open the chat that asked it")
                 }
-                StatusPill(chat: chat)
+                StatusPill(chat: chat, compact: level == 2)
                 if !t.consult.isEmpty {
                     Label(t.consult == "ended" ? "Consult agent · ended" : "Consult agent",
                           systemImage: t.consult == "ended" ? "lock" : "bubble.left.and.bubble.right")
@@ -80,7 +105,9 @@ struct ChatHeader: View {
                         .help("End this consult agent: it reports back and everything of it is freed")
                     }
                 }
-                if chat.isMain {
+                if level > 0 {
+                    EmptyView()
+                } else if chat.isMain {
                     Text("plans and delegates · base sb/main").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                 } else if !t.branch.isEmpty {
@@ -88,14 +115,14 @@ struct ChatHeader: View {
                         .textSelection(.enabled)
                         .layoutPriority(-1)
                 }
-                if let m = store.machines.first(where: { $0.id == t.machineID }), !t.machineID.isEmpty, m.name != "" {
+                if level == 0, let m = store.machines.first(where: { $0.id == t.machineID }), !t.machineID.isEmpty, m.name != "" {
                     Text("on \(m.name)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         .layoutPriority(-1)
                 }
-                if let s = chat.stats, s.limit > 0 { ContextGauge(stats: s) }
+                if level < 2, let s = chat.stats, s.limit > 0 { ContextGauge(stats: s) }
                 TimersChip(chat: chat)
                 Spacer(minLength: 8)
-                PlanPanel(chat: chat)
+                PlanPanel(chat: chat, compact: level == 2)
                 if let m = store.models.first(where: { $0.id == t.modelID }), m.untested || m.testing {
                     Button { store.testModel(m.id) } label: {
                         Label(m.testing ? "testing model" : "model untested", systemImage: m.testing ? "hourglass" : "exclamationmark.circle")
@@ -105,40 +132,38 @@ struct ChatHeader: View {
                     .disabled(m.testing)
                     .help("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
                 }
-                EffortChip(chat: chat)
+                EffortChip(chat: chat, compact: level == 2)
                 Button { store.showModelPicker = true } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "cpu")
-                        Text(store.modelLabel(t.modelID)).lineLimit(1)
+                        if level < 2 { Text(store.modelLabel(t.modelID)).lineLimit(1) }
                     }
+                    .fixedSize()
                 }
                 .buttonStyle(.bordered).controlSize(.small)
-                .help("Switch model (⌘K)")
+                .help("\(store.modelLabel(t.modelID)): switch model (⌘K)")
                 if !t.parentID.isEmpty && !t.isWorking && t.doneBy.isEmpty && !chat.isMain && t.consult.isEmpty {
-                    Button("Mark Done") { chat.markDone() }
+                    Button { chat.markDone() } label: {
+                        if level < 2 { Text("Mark Done") } else { Image(systemName: "checkmark.circle") }
+                    }
                         .controlSize(.small)
                         .help("Archive this agent with its agents and free their containers and files. Its transcript, artifacts and committed branch stay.")
                 }
                 if t.isWorking {
-                    Button { chat.stop(tree: chat.isMain) } label: { Label("Stop", systemImage: "stop.fill") }
+                    Button { chat.stop(tree: chat.isMain) } label: {
+                        if level < 2 { Label("Stop", systemImage: "stop.fill") } else { Image(systemName: "stop.fill") }
+                    }
                         .controlSize(.small)
                         .help(chat.isMain ? "Stop this chat and its agents (⇧⌘.)" : "Stop this chat (⌘.)")
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            // never ask the window for more room than there is: with the inspector open the
-            // chat column can be narrower than all the header's controls, and a minimum width
-            // the split view can't meet makes AppKit re-run layout until it gives up (a crash)
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .background(.bar)
-        }
     }
 }
 
 struct StatusPill: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
+    var compact = false
 
     var body: some View {
         if let t = chat.thread {
@@ -146,14 +171,14 @@ struct StatusPill: View {
             let words = text(st, t)
             HStack(spacing: 6) {
                 StateGlyph(state: st)
-                Text(words)
+                Text(compact ? String(words.prefix(while: { $0 != " " || words.hasPrefix("Needs") })) : words)
                     .font(.callout.weight(st == .needs ? .semibold : .regular))
                     .monospacedDigit()
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .frame(maxWidth: 280, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: compact ? 140 : 280, alignment: .leading).fixedSize(horizontal: true, vertical: false)
             .background(tint(st).opacity(0.12), in: .capsule)
             .foregroundStyle(tint(st) == .secondary ? Color.primary : tint(st))
             .help(words)
@@ -341,6 +366,7 @@ struct ContextPanel: View {
 struct EffortChip: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
+    var compact = false
 
     var body: some View {
         if let t = chat.thread, let m = store.models.first(where: { $0.id == t.modelID }), let levels = m.caps.efforts, !levels.isEmpty {
@@ -357,7 +383,11 @@ struct EffortChip: View {
                 }
                 Text("Changing it re-reads the conversation once.")
             } label: {
-                Label(inEffect.isEmpty ? "Default" : Steps.effortName(inEffect), systemImage: "gauge.with.dots.needle.50percent")
+                if compact {
+                    Image(systemName: "gauge.with.dots.needle.50percent")
+                } else {
+                    Label(inEffect.isEmpty ? "Default" : Steps.effortName(inEffect), systemImage: "gauge.with.dots.needle.50percent")
+                }
             }
             .menuStyle(.button).buttonStyle(.bordered).controlSize(.small).fixedSize()
             .help("Reasoning effort")

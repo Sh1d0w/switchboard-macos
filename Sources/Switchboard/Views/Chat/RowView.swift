@@ -113,19 +113,25 @@ struct UserBubble: View {
 struct AssistantRow: View {
     let row: Row
     @State private var hover = false
-    @State private var caret = false
+    @State private var typer: Typer
+
+    init(row: Row) {
+        self.row = row
+        _typer = State(initialValue: Typer(live: row.streaming))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if row.streaming {
-                // While streaming, plain text: markdown is rendered once the text settles.
-                (Text(row.text) + Text(caret ? " ▍" : "  ").foregroundStyle(.tint))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onAppear { withAnimation(.easeInOut(duration: 0.5).repeatForever()) { caret.toggle() } }
+            if typer.live {
+                // The reply as it streams: rendered as markdown all along (so nothing changes
+                // when it ends), and revealed at an even pace instead of in the chunks it comes in.
+                TimelineView(.animation(minimumInterval: 1.0 / 60)) { ctx in
+                    MarkdownView(text: typer.text(row.text, streaming: row.streaming, at: ctx.date), cached: false)
+                }
             } else {
                 MarkdownView(text: row.text)
             }
-            HStack { CopyButton(text: row.text) }.opacity(hover && !row.streaming ? 1 : 0)
+            HStack { CopyButton(text: row.text) }.opacity(hover && !typer.live ? 1 : 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onHover { hover = $0 }
@@ -146,7 +152,9 @@ struct WorkRowView: View {
             let live = !w.done && chat.rows.last?.id == row.id && chat.working
             VStack(alignment: .leading, spacing: 6) {
                 Button {
-                    if open { chat.openWork.remove(key) } else { chat.openWork.insert(key) }
+                    withAnimation(.smooth(duration: 0.28)) {
+                        if open { chat.openWork.remove(key) } else { chat.openWork.insert(key) }
+                    }
                 } label: {
                     if live { liveLine(w) } else { doneLine(w, open: open) }
                 }
@@ -164,9 +172,11 @@ struct WorkRowView: View {
                         }
                     }
                     .padding(.leading, 18)
+                    .transition(.opacity.combined(with: .offset(y: -4)))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .clipped()
         }
     }
 
@@ -205,7 +215,8 @@ struct WorkRowView: View {
             }
             Spacer(minLength: 4)
             if w.steps > 0 || !w.notes.isEmpty {
-                Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
             }
         }
         .contentShape(Rectangle())
@@ -306,7 +317,7 @@ struct ReasoningRowView: View {
     @State private var open = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { open.toggle() } label: {
+            Button { withAnimation(.smooth(duration: 0.28)) { open.toggle() } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "brain").foregroundStyle(.secondary)
                     Text(row.streaming ? "Thinking…" : "Thought").font(.callout.weight(.medium))
@@ -315,8 +326,12 @@ struct ReasoningRowView: View {
                 }
             }
             .buttonStyle(.plain)
-            if open { Text(row.text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+            if open {
+                Text(row.text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    .transition(.opacity.combined(with: .offset(y: -4)))
+            }
         }
+        .clipped()
     }
 }
 
@@ -883,5 +898,35 @@ struct ReviewReplyCard: View {
             }
             MarkdownView(text: row.text)
         }
+    }
+}
+
+/// Reveals a streaming reply at an even pace: the text arrives in uneven chunks, so each frame
+/// shows a little more of it, faster when far behind, and stops once it has caught up with the
+/// finished message.
+@Observable @MainActor
+final class Typer {
+    /// Still revealing. A row that was already finished when first drawn never is.
+    var live: Bool
+    @ObservationIgnored private var shown: Double = 0
+    @ObservationIgnored private var last: Date? = nil
+    @ObservationIgnored private var ending = false
+
+    init(live: Bool) { self.live = live }
+
+    /// Characters a second: a steady floor, and enough to close a backlog in about a third of
+    /// a second, so the text never trails far behind what has arrived.
+    nonisolated static func speed(backlog: Double) -> Double { max(90, backlog * 3) }
+
+    func text(_ target: String, streaming: Bool, at now: Date) -> String {
+        let total = Double(target.count)
+        let dt = min(0.1, last.map { now.timeIntervalSince($0) } ?? 0)
+        last = now
+        shown = min(total, shown + Self.speed(backlog: total - shown) * dt)
+        if !streaming && shown >= total && !ending {
+            ending = true
+            Task { @MainActor in self.live = false }
+        }
+        return shown >= total ? target : String(target.prefix(Int(shown)))
     }
 }

@@ -10,6 +10,11 @@ struct TranscriptView: View {
     @State private var nearEnd = true
     @State private var endVisible = true
     private var atBottom: Bool { nearEnd || endVisible }
+    /// Keeps the end in view as the chat grows (new messages, a reply as it streams). Scrolling
+    /// away turns it off, coming back to the end or sending turns it on again.
+    @State private var follow = true
+
+    struct Scroll: Equatable { var y: CGFloat; var height: CGFloat; var nearEnd: Bool }
     @State private var nearTop = false
     @State private var showSkeleton = false
 
@@ -30,12 +35,13 @@ struct TranscriptView: View {
                 ForEach(chat.rows) { row in
                     RowView(row: row, chat: chat)
                         .id(row.id)
-                        .transition(.opacity.combined(with: .offset(y: 6)))
+                        .transition(.opacity.combined(with: .offset(y: 8)))
                 }
                 if let s = chat.start, chat.thread?.status == "starting", StartCard.shows(s, now: chat.serverNow) {
                     StartCard(chat: chat).frame(maxWidth: .infinity)
                 } else if chat.working && chat.rows.last?.work.map({ !$0.done }) != true {
                     WorkingIndicator(chat: chat)
+                        .transition(.opacity)
                 }
                 if chat.rows.isEmpty && !chat.historyLoading && chat.isMain && chat.thread?.isWorking == false {
                     Suggestions(chat: chat)
@@ -50,13 +56,26 @@ struct TranscriptView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity)
+            // a row coming or going at the end (a message, a step folding into its run) moves the
+            // others smoothly; older pages loading at the top don't animate
+            .animation(.smooth(duration: 0.3), value: chat.rows.suffix(12).map(\.id))
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
-        .onScrollGeometryChange(for: Bool.self) { g in
-            g.contentSize.height - (g.contentOffset.y + g.containerSize.height) < 40
-        } action: { _, near in nearEnd = near }
+        .onScrollGeometryChange(for: Scroll.self) { g in
+            Scroll(y: g.contentOffset.y, height: g.contentSize.height,
+                   nearEnd: g.contentSize.height - (g.contentOffset.y + g.containerSize.height) < 40)
+        } action: { old, new in
+            nearEnd = new.nearEnd
+            // Moving up while the chat didn't shrink is the user scrolling away (wheel, scroller
+            // or keys): stop following. Coming back down to the end follows again.
+            if new.y < old.y - 2 && new.height >= old.height - 1 && !new.nearEnd { follow = false }
+            else if new.nearEnd && new.y > old.y { follow = true }
+            // The chat grew: if it's following, the end stays in view.
+            if follow && new.height > old.height { position.scrollTo(edge: .bottom) }
+        }
+        .onChange(of: chat.sends) { _, _ in toEnd() }
         .onScrollGeometryChange(for: Bool.self) { g in
             g.contentOffset.y < g.containerSize.height
         } action: { _, near in
@@ -73,8 +92,8 @@ struct TranscriptView: View {
             if chat.historyLoading && chat.rows.isEmpty && showSkeleton { TranscriptSkeleton() }
         }
         .overlay(alignment: .bottom) {
-            if !atBottom {
-                Button { withAnimation { position.scrollTo(edge: .bottom) } } label: {
+            if !atBottom && !follow {
+                Button { toEnd() } label: {
                     Label("Latest", systemImage: "arrow.down")
                 }
                 .buttonStyle(.glass)
@@ -85,6 +104,19 @@ struct TranscriptView: View {
         .task {
             try? await Task.sleep(for: .milliseconds(150))
             showSkeleton = true
+        }
+    }
+}
+
+extension TranscriptView {
+    /// Goes to the end and follows from there. The rows not drawn yet only have estimated
+    /// heights, so an animated scroll can stop short of the end: a second, plain one finishes it.
+    func toEnd() {
+        follow = true
+        withAnimation(.smooth(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(380))
+            if follow && !atBottom { position.scrollTo(edge: .bottom) }
         }
     }
 }
@@ -252,6 +284,7 @@ struct StartCard: View {
 struct PlanPanel: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
+    var compact = false
     @State private var open = false
 
     var body: some View {
@@ -263,9 +296,10 @@ struct PlanPanel: View {
             Button { open.toggle() } label: {
                 HStack(spacing: 6) {
                     ProgressRing(value: Double(done) / Double(total))
-                    Text(plan.team ? "Agents" : "Plan").fontWeight(.medium)
+                    if !compact { Text(plan.team ? "Agents" : "Plan").fontWeight(.medium) }
                     Text("\(done)/\(total)").monospacedDigit().foregroundStyle(.secondary)
                 }
+                .fixedSize()
             }
             .buttonStyle(.bordered).controlSize(.small)
             .help(current?.content ?? (done == total ? "All done" : "Show the \(plan.team ? "agents" : "plan")"))

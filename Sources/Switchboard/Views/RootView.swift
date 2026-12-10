@@ -4,6 +4,18 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var windowWidth: CGFloat = 1280
+
+    /// The narrowest the chat may get beside the panels. Narrower, the composer and the split
+    /// view disagree on the layout and AppKit re-runs it until it throws (the app quits), so the
+    /// panels can't be dragged wider than leaves this much.
+    static let chatMinWidth: CGFloat = 500
+    static let inspectorMin: CGFloat = 340
+
+    private var inspectorMax: CGFloat {
+        let sidebar: CGFloat = columns == .detailOnly ? 0 : 300
+        return max(Self.inspectorMin, min(900, windowWidth - sidebar - Self.chatMinWidth))
+    }
 
     var body: some View {
         @Bindable var store = store
@@ -56,9 +68,12 @@ struct RootView: View {
             .inspector(isPresented: Binding(get: { store.dock != nil && !store.showDashboard && store.chat != nil },
                                             set: { if !$0 { store.dock = nil } })) {
                 DockInspector()
-                    .inspectorColumnWidth(min: 340, ideal: 460, max: 900)
+                    .inspectorColumnWidth(min: Self.inspectorMin, ideal: 460, max: inspectorMax)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        // with the panels open, the window keeps room for the sidebar, the chat and the panels
+        .frame(minWidth: store.dock != nil && store.chat != nil && !store.showDashboard ? 300 + Self.chatMinWidth + Self.inspectorMin : nil)
         .toolbar { MainToolbar() }
         .sheet(isPresented: $store.showNewProject) { ProjectEditor(project: nil) }
         .sheet(item: $store.projectSettingsFor) { p in ProjectEditor(project: p) }

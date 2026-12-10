@@ -202,3 +202,53 @@ private func narratedTurn() -> TurnBuilder {
         #expect(out == src)
     }
 }
+
+@Suite struct StreamingRowTests {
+    /// A reply as it streams, then as stored: the same row id, so the view carries on in place.
+    @Test func finishedMessageKeepsTheStreamingRowsID() {
+        var t = TurnBuilder()
+        t.add("user_message", ["text": "hi"])
+        t.add("run_started")
+        var o = LiveOverlay()
+        o.texts["m1"] = (text: "Hello th", order: 1)
+        var b = TranscriptBuilder(tidy: true, threadID: t.thread, mcpNames: [:], queued: [])
+        let live = b.build(t.events, overlay: o, working: true)
+        let streaming = live.last { $0.kind == .assistant }
+        #expect(streaming?.streaming == true)
+        #expect(streaming?.id == "s:m1")
+
+        t.say("m1", "Hello there.")
+        var b2 = TranscriptBuilder(tidy: true, threadID: t.thread, mcpNames: [:], queued: [])
+        let done = b2.build(t.events, overlay: LiveOverlay(), working: false)
+        let final = done.last { $0.kind == .assistant }
+        #expect(final?.streaming == false)
+        #expect(final?.id == "s:m1")
+        #expect(final?.text == "Hello there.")
+    }
+
+    /// Two stored messages that share a message id still get distinct row ids.
+    @Test func repeatedMessageIDsStayDistinct() {
+        var t = TurnBuilder()
+        t.add("user_message", ["text": "hi"])
+        t.say("m1", "First part, said once and long enough to stand as its own message for the user.")
+        t.add("user_message", ["text": "and?"])
+        t.say("m1", "Second part, also long enough to stand as its own message for the user to read.")
+        let ids = rows(t).filter { $0.kind == .assistant }.map(\.id)
+        #expect(ids.count == 2)
+        #expect(Set(ids).count == 2)
+    }
+
+    @Test func typerCatchesUpAndEnds() async {
+        await MainActor.run {
+            let typer = Typer(live: true)
+            let start = Date()
+            var shown = typer.text("Hello world, this is a reply.", streaming: true, at: start)
+            #expect(shown.isEmpty)
+            shown = typer.text("Hello world, this is a reply.", streaming: true, at: start.addingTimeInterval(0.05))
+            #expect(!shown.isEmpty && shown.count < 29)
+            var at = start
+            for _ in 0..<40 { at = at.addingTimeInterval(0.05); shown = typer.text("Hello world, this is a reply.", streaming: false, at: at) }
+            #expect(shown == "Hello world, this is a reply.")
+        }
+    }
+}

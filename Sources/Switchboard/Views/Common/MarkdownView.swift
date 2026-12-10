@@ -7,9 +7,12 @@ struct MarkdownView: View {
     let text: String
     var size: CGFloat = NSFont.systemFontSize + 1
     var selectable = true
+    /// Off for text that changes many times a second (a reply as it streams): each version would
+    /// take a place in the cache.
+    var cached = true
 
     var body: some View {
-        let blocks = MarkdownCache.shared.blocks(text)
+        let blocks = cached ? MarkdownCache.shared.blocks(text) : MarkdownCache.parse(text)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
                 BlockView(block: b, size: size)
@@ -50,13 +53,16 @@ final class MarkdownCache: @unchecked Sendable {
         lock.lock()
         if let b = cache[text] { lock.unlock(); return b }
         lock.unlock()
-        let doc = Document(parsing: text, options: [.disableSmartOpts])
-        let b = MDConvert.blocks(doc.children)
+        let b = Self.parse(text)
         lock.lock()
         cache[text] = b; order.append(text)
         if order.count > 600 { cache[order.removeFirst()] = nil }
         lock.unlock()
         return b
+    }
+
+    static func parse(_ text: String) -> [MDBlock] {
+        MDConvert.blocks(Document(parsing: text, options: [.disableSmartOpts]).children)
     }
 }
 

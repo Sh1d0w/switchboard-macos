@@ -41,6 +41,8 @@ final class ChatSession {
     var olderError = ""
     var loadError = ""
     var openWork: Set<String> = []
+    /// Counts the user's sends: the transcript goes to the end on each.
+    var sends = 0
     var askDrafts: [String: JSON] = [:]
     var askSent: [String: Date] = [:]
     var doneBanner: JSON? = nil
@@ -469,6 +471,7 @@ final class ChatSession {
         if override == nil { draft = "" }
         files = []; grantPush = false; grantPR = false
         sending = true
+        sends += 1
         Task {
             defer { sending = false }
             do {
