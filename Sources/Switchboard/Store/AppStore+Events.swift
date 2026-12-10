@@ -84,7 +84,7 @@ import Foundation
             if isOpenProject { Task { await loadArtifacts() } }
             if e.type == "artifacts_deleted", let open = openArtifactID, p["ids"].strings.contains(open) { openArtifactID = nil }
         case "build":
-            if isOpenProject { Task { await loadProjects() } }
+            Task { await loadProjects() }
         case "build_log":
             if isOpenProject {
                 buildLog += s("text") + "\n"

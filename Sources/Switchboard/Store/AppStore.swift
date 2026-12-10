@@ -268,7 +268,8 @@ final class AppStore {
         async let ib: Void = loadInbox()
         async let co: Void = loadConnections()
         async let mc: Void = loadMcpServers()
-        _ = await (p, m, pr, ma, ib, co, mc)
+        async let au: Void = loadAutomations()
+        _ = await (p, m, pr, ma, ib, co, mc, au)
         // the chat list, from the newest stored event on
         do {
             if lastEventID == 0 {
@@ -566,9 +567,9 @@ final class AppStore {
 
     // MARK: - Server choice
 
-    func chooseServer(_ url: String) {
+    func chooseServer(_ url: String, meshConfirmed: Bool = false) {
         Prefs.serverURL = url
-        Prefs.meshConfirmed = false
+        Prefs.meshConfirmed = meshConfirmed
         serverURL = url
         resetForNewServer()
         start()

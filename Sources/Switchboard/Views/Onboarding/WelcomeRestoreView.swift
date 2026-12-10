@@ -105,6 +105,8 @@ struct WelcomeRestoreView: View {
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    @State private var targetConfirmed = false
+
     private func choose() {
         err = ""
         guard let s = ServerAddress.normalize(address), let url = URL(string: s) else {
@@ -125,6 +127,7 @@ struct WelcomeRestoreView: View {
             }
             target = c
             targetURL = s
+            targetConfirmed = again
             reset()
         }
     }
@@ -365,7 +368,7 @@ struct WelcomeRestoreView: View {
                     Spacer()
                     Button("Connect") {
                         target?.abortAll()
-                        store.chooseServer(targetURL)
+                        store.chooseServer(targetURL, meshConfirmed: targetConfirmed)
                     }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)

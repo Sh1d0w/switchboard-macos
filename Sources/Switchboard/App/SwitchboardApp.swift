@@ -79,7 +79,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Needs You") { store.showInbox.toggle() }
                 .keyboardShortcut("i")
-            Button("Automations") { store.showAutomations.toggle() }
+            Button("Automations") { store.showAutomations = true }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Search Artifacts…") { store.showArtifactsBrowser.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
