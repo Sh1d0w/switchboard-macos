@@ -104,7 +104,12 @@ final class AppStore {
     var showArtifactsBrowser = false
     var showNewProject = false
     var projectSettingsFor: Project? = nil
+    /// The dock's view showing over the window (not .overview).
     var dock: DockPanel? = nil
+    /// The Overview column beside an orchestrator chat.
+    var showOverview = true
+    /// The section the project settings open at (the Tools list's "Choose in project settings").
+    var projectSettingsSection: ProjectDraft.Section? = nil
     var showHelp = false
     var showModelPicker = false
     var openArtifactID: String? = nil

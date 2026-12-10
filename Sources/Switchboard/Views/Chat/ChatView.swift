@@ -7,6 +7,7 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             ChatHeader(chat: chat)
+            ChatDock(chat: chat)
             Divider()
             TranscriptView(chat: chat)
             if let banner = chat.doneBanner { DoneBanner(chat: chat, banner: banner) }
@@ -16,6 +17,7 @@ struct ChatView: View {
                 ComposerView(chat: chat)
             }
         }
+        .modifier(DockFeed(chat: chat))
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .dropDestination(for: URL.self) { urls, _ in

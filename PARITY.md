@@ -41,12 +41,13 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 | Consult agents | **Done.** |
 | Link rules (artifact:, thread:, http(s), mailto; no userinfo) | **Done.** Every link click goes through the app's checks, including in selectable text. |
 
-## The dock (beside the chat)
+## The dock
 
 | Feature | Status |
 |---|---|
-| Panels (CHAT-012) | **Adapted.** A trailing inspector with a segmented picker. ⇧⌘O/D/A/M/K/P toggle the panels. |
-| Overview (CHAT-017) | **Done.** No arrow-key navigation. |
+| Dock row (CHAT-012) | **Done.** Pills under the header in every chat (the coordinator's lean set), each with its live state; a pill or ⇧⌘D/P/A/M/K opens its view over the window as a sheet. Narrow forms drop words, then scroll. **Not done:** the accent flash when Changes' numbers move after a turn. |
+| Tools pill (MCP-017) | **Done.** Count, red or yellow alert, unplugged without network; its list under the pill leads to the project's Network & tools. |
+| Overview (CHAT-017) | **Done.** A column beside orchestrator chats only (⇧⌘O or the toolbar button hides it). No arrow-key navigation. |
 | Changes and review (CHG-001/002) | **Done.** Line comments, threads, drafts, send review, allow push or PR. **Not done:** drag-select, and the C/N/P keys. |
 | Memory (MEM-001) | **Done.** |
 | Skills, import (SKILL-002/006) | **Done.** A skill's individual files can't be opened yet. |

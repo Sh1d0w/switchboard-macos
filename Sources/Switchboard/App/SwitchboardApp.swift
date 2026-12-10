@@ -96,14 +96,19 @@ struct AppCommands: Commands {
             Divider()
             ForEach(Array(zip(DockPanel.allCases, ["o", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
                 Button(panel.title) {
+                    if store.showDashboard { return }
+                    if panel == .overview { store.showOverview.toggle(); return }
                     if panel == .changes, store.dock != .changes, store.chat?.thread?.isCoordinator == true {
                         store.toast("The coordinator doesn't change code itself. Open one of its agents to see what it changed.")
                         return
                     }
+                    if let held = DockStore.shared.editHolds, held != panel, store.dock == held {
+                        store.toast("Save or cancel the edit first."); return
+                    }
                     store.dock = store.dock == panel ? nil : panel
                 }
                     .keyboardShortcut(KeyEquivalent(Character(key)), modifiers: [.command, .shift])
-                    .disabled(store.chat == nil)
+                    .disabled(store.chat == nil || (panel == .overview && store.chat?.thread?.kind != "orchestrator"))
             }
             Divider()
         }

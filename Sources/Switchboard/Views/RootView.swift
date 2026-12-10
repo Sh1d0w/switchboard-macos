@@ -4,7 +4,8 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @State private var columns: NavigationSplitViewVisibility = .all
-    @State private var windowWidth: CGFloat = 1280
+    @State private var windowSize = CGSize(width: 1280, height: 800)
+    private var windowWidth: CGFloat { windowSize.width }
 
     /// The narrowest the chat may get beside the panels. Narrower, the composer and the split
     /// view disagree on the layout and AppKit re-runs it until it throws (the app quits), so the
@@ -15,6 +16,11 @@ struct RootView: View {
     private var inspectorMax: CGFloat {
         let sidebar: CGFloat = columns == .detailOnly ? 0 : 300
         return max(Self.inspectorMin, min(900, windowWidth - sidebar - Self.chatMinWidth))
+    }
+
+    /// The Overview column shows beside an orchestrator chat only.
+    private var overviewShown: Bool {
+        store.showOverview && !store.showDashboard && store.chat?.thread?.kind == "orchestrator"
     }
 
     var body: some View {
@@ -65,18 +71,25 @@ struct RootView: View {
                                            description: Text(store.projects.isEmpty ? "Create a project to start." : "Pick a project in the sidebar."))
                 }
             }
-            .inspector(isPresented: Binding(get: { store.dock != nil && !store.showDashboard && store.chat != nil },
-                                            set: { if !$0 { store.dock = nil } })) {
-                DockInspector()
-                    .inspectorColumnWidth(min: Self.inspectorMin, ideal: 460, max: inspectorMax)
+            // the Overview column: only beside an orchestrator chat
+            .inspector(isPresented: Binding(get: { overviewShown }, set: { if !$0 { store.showOverview = false } })) {
+                DockOverview()
+                    .inspectorColumnWidth(min: Self.inspectorMin, ideal: 420, max: inspectorMax)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         // with the panels open, the window keeps room for the sidebar, the chat and the panels
-        .frame(minWidth: store.dock != nil && store.chat != nil && !store.showDashboard ? 300 + Self.chatMinWidth + Self.inspectorMin : nil)
+        .frame(minWidth: overviewShown ? 300 + Self.chatMinWidth + Self.inspectorMin : nil)
+        // a dock view over the window
+        .sheet(item: Binding(get: { store.chat != nil && !store.showDashboard ? store.dock.flatMap { $0 == .overview ? nil : $0 } : nil },
+                             set: { if $0 == nil, let d = store.dock, DockStore.shared.editHolds != d { store.dock = nil } })) { p in
+            DockSheet(panel: p, size: DockSheet.size(p, window: windowSize))
+        }
         .toolbar { MainToolbar() }
         .sheet(isPresented: $store.showNewProject) { ProjectEditor(project: nil) }
-        .sheet(item: $store.projectSettingsFor) { p in ProjectEditor(project: p) }
+        .sheet(item: $store.projectSettingsFor, onDismiss: { store.projectSettingsSection = nil }) { p in
+            ProjectEditor(project: p, section: store.projectSettingsSection ?? .general)
+        }
         .sheet(isPresented: $store.showAutomations) { AutomationsView() }
         .sheet(isPresented: $store.showArtifactsBrowser) { ArtifactsBrowser() }
         .sheet(isPresented: Binding(get: { store.openArtifactID != nil }, set: { if !$0 { store.openArtifactID = nil } })) {
@@ -128,20 +141,10 @@ struct MainToolbar: ToolbarContent {
             Button { store.showAutomations = true } label: { Label("Automations", systemImage: "calendar.badge.clock") }
                 .help("Automations (⇧⌘T)")
         }
-        if store.chat != nil && !store.showDashboard {
+        if store.chat?.thread?.kind == "orchestrator" && !store.showDashboard {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    ForEach(DockPanel.allCases) { p in
-                        if p != .overview || store.chat?.isMain == true {
-                            Button { store.dock = p } label: { Label(p.title, systemImage: p.symbol) }
-                        }
-                    }
-                } label: {
-                    Label("Panels", systemImage: store.dock?.symbol ?? "sidebar.right")
-                } primaryAction: {
-                    store.dock = store.dock == nil ? (store.chat?.isMain == true ? .overview : .changes) : nil
-                }
-                .help("Overview, Changes, Artifacts, Memory, Skills and Pull Requests")
+                Button { store.showOverview.toggle() } label: { Label("Overview", systemImage: "sidebar.right") }
+                    .help(store.showOverview ? "Hide the Overview (⇧⌘O)" : "Show the Overview (⇧⌘O)")
             }
         }
     }

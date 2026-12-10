@@ -45,6 +45,7 @@ import Foundation
             let pr = Project(p)
             if let i = projects.firstIndex(where: { $0.id == pr.id }) { projects[i] = pr } else { projects.append(pr) }
             if pr.id == currentProjectID, mainError[pr.id] != nil { openMainChat() }
+            if pr.id == currentProjectID { NotificationCenter.default.post(name: .dockData, object: "tools") }
         case "project_deleted":
             let id = s("id")
             for t in threads.values where t.projectID == id { threads[t.id] = nil; chatCache.drop(t.id) }
@@ -53,6 +54,9 @@ import Foundation
             Task { await loadAll() }
         case "question", "answer", "approval", "approval_resolved", "mcp_auth", "automation_notice":
             Task { await loadInbox() }
+            if e.type == "mcp_auth" { NotificationCenter.default.post(name: .dockData, object: "tools") }
+        case "project_mcp":
+            if p["project_id"].stringOrNil.map({ $0 == currentProjectID }) ?? true { NotificationCenter.default.post(name: .dockData, object: "tools") }
         case "inbox_resolved":
             Task { await loadInbox(); await loadMcpServers() }
         case "machines":
@@ -63,6 +67,7 @@ import Foundation
             Task { await loadConnections() }
         case "mcp_servers":
             Task { await loadMcpServers() }
+            NotificationCenter.default.post(name: .dockData, object: "tools")
         case "handoff":
             Task { if let c = client, let list = try? await c.get("/threads") { mergeThreads(list.array.map(ChatThread.init), snapshot: true) } }
         case "todo_update":
@@ -81,7 +86,7 @@ import Foundation
         case "pr_status":
             if isOpenProject { Task { await loadPulls() } }
         case "artifact", "artifacts_deleted":
-            if isOpenProject { Task { await loadArtifacts() } }
+            if isOpenProject { Task { await loadArtifacts() }; NotificationCenter.default.post(name: .dockData, object: "artifacts") }
             if e.type == "artifacts_deleted", let open = openArtifactID, p["ids"].strings.contains(open) { openArtifactID = nil }
         case "build":
             Task { await loadProjects() }
