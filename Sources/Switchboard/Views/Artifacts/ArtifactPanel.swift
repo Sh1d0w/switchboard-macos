@@ -21,12 +21,12 @@ struct ArtifactPanel: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.tint)
-                        .background(Color.accentColor.opacity(0.12))
+                        .background(Color.sbAccent.opacity(0.12))
                         .help("Show the newest version")
                     }
                     if !model.notice.isEmpty {
                         HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.sbYellow)
                             Text(model.notice).font(.callout).textSelection(.enabled)
                             Spacer()
                             Button { model.notice = "" } label: { Image(systemName: "xmark") }
@@ -117,7 +117,7 @@ private struct ArtifactHeader: View {
                 Button(role: .destructive) { model.delete() } label: {
                     if model.deleting { ProgressView().controlSize(.small) } else { Text("Delete for good") }
                 }
-                .buttonStyle(.borderedProminent).tint(.red)
+                .buttonStyle(.borderedProminent).tint(.sbRed)
                 Button("Cancel") { model.deleteArmed = false }
             } else {
                 controls
@@ -201,7 +201,7 @@ private struct ArtifactContent: View {
                             kind: doc.kind == "mermaid" ? "mermaid" : "html", canvas: doc.kind == "html" && doc.canvas == 2)
                 if model.sandbox.stopped {
                     VStack(spacing: 10) {
-                        Label("The page stopped working.", systemImage: "exclamationmark.circle").foregroundStyle(.yellow)
+                        Label("The page stopped working.", systemImage: "exclamationmark.circle").foregroundStyle(.sbYellow)
                         Button("Reload") { model.sandbox.reload() }
                     }
                     .padding(16)

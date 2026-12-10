@@ -122,7 +122,7 @@ struct OnbAutomationEditor: View {
                         .font(.caption).foregroundStyle(.secondary)
                     if project?.permission == "ask" {
                         Label("This project asks before commands and edits: a run waits for your approval at each one.", systemImage: "checkmark.shield")
-                            .font(.caption).foregroundStyle(.yellow)
+                            .font(.caption).foregroundStyle(.sbYellow)
                     }
                 }
                 Picker("Project", selection: Binding(get: { d.projectID }, set: { pid in
@@ -213,7 +213,7 @@ struct OnbAutomationEditor: View {
                         Button {
                             if model.draft?.toggleRepo(n, all: all) == true { model.touched() }
                         } label: {
-                            OnbChip(text: n, symbol: on ? "checkmark" : "plus", tint: on ? .accentColor : .secondary, filled: on)
+                            OnbChip(text: n, symbol: on ? "checkmark" : "plus", tint: on ? .sbAccent : .secondary, filled: on)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(on ? .isSelected : [])
@@ -231,7 +231,7 @@ struct OnbAutomationEditor: View {
     private var saveBar: some View {
         HStack(spacing: 10) {
             Image(systemName: model.conflict || !model.canSave || !model.saveError.isEmpty ? "exclamationmark.triangle.fill" : "circle.fill")
-                .foregroundStyle(model.conflict || !model.saveError.isEmpty ? Color.red : !model.canSave || model.escArmed ? .yellow : .accentColor)
+                .foregroundStyle(model.conflict || !model.saveError.isEmpty ? Color.sbRed : !model.canSave || model.escArmed ? .sbYellow : .sbAccent)
                 .imageScale(model.conflict || !model.canSave || !model.saveError.isEmpty ? .medium : .small)
             Text(model.problemText).lineLimit(2)
             Spacer()
@@ -246,7 +246,7 @@ struct OnbAutomationEditor: View {
             .disabled(model.saving || (!model.conflict && !model.canSave))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(model.escArmed || model.conflict ? AnyShapeStyle(Color.yellow.opacity(0.12)) : AnyShapeStyle(.bar))
+        .background(model.escArmed || model.conflict ? AnyShapeStyle(Color.sbYellow.opacity(0.12)) : AnyShapeStyle(.bar))
         .overlay(alignment: .top) { Divider() }
         .modifier(OnbShake(amount: CGFloat(shake)))
         .onChange(of: model.nudged) {
@@ -348,7 +348,7 @@ struct OnbSchedulePicker: View {
                             Text(Timetable.shortDays[day])
                                 .frame(width: 36)
                                 .padding(.vertical, 3)
-                                .background(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary), in: Capsule())
+                                .background(on ? AnyShapeStyle(Color.sbAccent) : AnyShapeStyle(.quaternary), in: Capsule())
                                 .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                         }
                         .buttonStyle(.plain)
@@ -393,12 +393,12 @@ struct OnbSchedulePicker: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: p["error"].string.isEmpty ? "calendar" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(p["error"].string.isEmpty ? Color.secondary : .red)
+                    .foregroundStyle(p["error"].string.isEmpty ? Color.secondary : .sbRed)
                 Text(words).fontWeight(.medium)
                 if model.previewing { ProgressView().controlSize(.mini) }
             }
             if !p["error"].string.isEmpty {
-                Text(p["error"].string).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(p["error"].string).font(.callout).foregroundStyle(.sbRed).fixedSize(horizontal: false, vertical: true)
             } else if spent {
                 Text("It already ran. Pick a new time to run it again.").font(.callout).foregroundStyle(.secondary)
             } else if !next.isEmpty {
@@ -481,9 +481,9 @@ struct OnbAutomationRuns: View {
 
     private func tint(_ st: String) -> Color {
         switch st {
-        case "done": return .green
-        case "needs_you", "start_failed": return .yellow
-        case "error", "stopped": return .red
+        case "done": return .sbGreen
+        case "needs_you", "start_failed": return .sbYellow
+        case "error", "stopped": return .sbRed
         default: return .secondary
         }
     }

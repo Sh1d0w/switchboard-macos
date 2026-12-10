@@ -56,7 +56,7 @@ struct OnbChoiceCard: View {
     let title: String
     let text: String
     let on: Bool
-    var tint: Color = .accentColor
+    var tint: Color = .sbAccent
     let pick: () -> Void
     @State private var hover = false
 
@@ -103,9 +103,9 @@ struct OnbConfirmButton: View {
         } label: {
             Label(armedAt == nil ? title : armedTitle, systemImage: symbol)
         }
-        .tint(armedAt == nil ? nil : .red)
+        .tint(armedAt == nil ? nil : .sbRed)
         .buttonStyle(.bordered)
-        .foregroundStyle(armedAt == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.red))
+        .foregroundStyle(armedAt == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.sbRed))
         .animation(.easeOut(duration: 0.15), value: armedAt)
     }
 

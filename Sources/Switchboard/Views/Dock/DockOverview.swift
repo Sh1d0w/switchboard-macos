@@ -27,7 +27,7 @@ struct DockOverview: View {
                 header(inbox: inbox.count, agents: agents)
                 thisChat
                 if lean {
-                    section("Needs you", symbol: "exclamationmark.bubble", tint: .red, count: inbox.count,
+                    section("Needs you", symbol: "exclamationmark.bubble", tint: .sbRed, count: inbox.count,
                             link: "Inbox", linkHelp: "Every project's questions and approvals (⌘I)", action: { store.showInbox = true }) {
                         if inbox.isEmpty { quiet("Nothing waiting on you.") }
                         ForEach(inbox.prefix(3)) { item in inboxRow(item) }
@@ -35,14 +35,14 @@ struct DockOverview: View {
                 } else {
                     planSection
                 }
-                section("Agents", symbol: "cpu", tint: .accentColor, count: agents.count,
+                section("Agents", symbol: "cpu", tint: .sbAccent, count: agents.count,
                         link: agents.count > 5 ? (allAgents ? "Show fewer" : "Show all") : nil, action: { allAgents.toggle() }) {
                     if agents.isEmpty {
                         quiet(lean ? "No agents yet. The coordinator starts them when work can run side by side." : "No agents under this chat.")
                     }
                     ForEach(agents.prefix(allAgents ? agents.count : 5)) { a in agentRow(a) }
                 }
-                section("Pull requests", symbol: "arrow.triangle.pull", tint: .green, count: prs.count,
+                section("Pull requests", symbol: "arrow.triangle.pull", tint: .sbGreen, count: prs.count,
                         link: "All", linkHelp: elsewhere == 0 ? "Pull requests (⇧⌘P)" : (elsewhere == 1 ? "1 open elsewhere in the project" : "\(elsewhere) open elsewhere in the project"),
                         action: { store.dock = .pulls }) {
                     if prs.isEmpty { quiet("No open pull requests. Agents open a draft when their work is ready.") }
@@ -50,7 +50,7 @@ struct DockOverview: View {
                 }
                 if lean {
                     let arts = store.artifacts.sorted { $0.updated > $1.updated }
-                    section("Artifacts", symbol: "square.stack.3d.up", tint: .purple, count: arts.count,
+                    section("Artifacts", symbol: "square.stack.3d.up", tint: .sbPurple, count: arts.count,
                             link: arts.isEmpty ? nil : "All \(arts.count)", linkHelp: "Every artifact of the project (⇧⌘F)",
                             action: { store.showArtifactsBrowser = true }) {
                         if arts.isEmpty { quiet("No artifacts yet. Plans, documents and designs the agents write show here, newest first.") }
@@ -85,10 +85,10 @@ struct DockOverview: View {
             Text("Overview").font(.headline)
             if lean && inbox > 0 {
                 Label(inbox == 1 ? "1 needs you" : "\(inbox) need you", systemImage: "exclamationmark.circle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.sbRed)
             }
             if working > 0 { HStack(spacing: 4) { StateGlyph(state: .working); Text("\(working) working") } }
-            if queued > 0 { Label("\(queued) queued", systemImage: "clock").foregroundStyle(.yellow) }
+            if queued > 0 { Label("\(queued) queued", systemImage: "clock").foregroundStyle(.sbYellow) }
             if working == 0 && queued == 0 && (!lean || inbox == 0) { Text("All quiet").foregroundStyle(.secondary) }
             Spacer()
         }
@@ -160,12 +160,12 @@ struct DockOverview: View {
         let items = store.todos[tid] ?? []
         if !items.isEmpty {
             let done = items.filter(\.isDone).count
-            section("Plan", symbol: "checklist", tint: .accentColor, count: items.count, link: nil, action: {}) {
+            section("Plan", symbol: "checklist", tint: .sbAccent, count: items.count, link: nil, action: {}) {
                 ProgressView(value: Double(done), total: Double(max(1, items.count))).padding(.horizontal, 14)
                 ForEach(items) { i in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: Self.todoSymbol(i.status))
-                            .foregroundStyle(i.status == "in_progress" ? Color.accentColor : (i.isDone ? Color.green : Color.secondary))
+                            .foregroundStyle(i.status == "in_progress" ? Color.sbAccent : (i.isDone ? Color.sbGreen : Color.secondary))
                         Text(i.content).strikethrough(i.status == "cancelled").foregroundStyle(i.isDone ? .secondary : .primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -211,14 +211,14 @@ struct DockOverview: View {
         let (symbol, text, pill) = Self.inboxWords(item)
         return Button { store.showInbox = true } label: {
             HStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(.red).frame(width: 18)
+                Image(systemName: symbol).foregroundStyle(.sbRed).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(text).lineLimit(1)
                     Text(whose(item) + " · " + Self.age(item.created)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text(pill).font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.15), in: .capsule).foregroundStyle(Color.accentColor)
+                    .background(Color.sbAccent.opacity(0.15), in: .capsule).foregroundStyle(Color.sbAccent)
             }
             .modifier(RowStyle())
         }

@@ -64,8 +64,8 @@ struct ErrorLine: View {
     var body: some View {
         if !text.isEmpty {
             HStack(alignment: .firstTextBaseline) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                Text(text).foregroundStyle(.red).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.sbRed)
+                Text(text).foregroundStyle(.sbRed).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 Button { text = "" } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless).accessibilityLabel("Dismiss").help("Dismiss")
             }
@@ -96,7 +96,7 @@ struct ArmedButton: View {
             }
         } label: {
             if armedAt != nil {
-                Text(armed.isEmpty ? "\(title)?" : armed).foregroundStyle(.red)
+                Text(armed.isEmpty ? "\(title)?" : armed).foregroundStyle(.sbRed)
             } else if let systemImage {
                 Label(title, systemImage: systemImage)
             } else {

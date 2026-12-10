@@ -111,7 +111,7 @@ struct DashboardView: View {
                   systemImage: model.scope.isEmpty ? "square.stack.3d.up" : "folder")
         }
         .fixedSize()
-        .tint(model.scope.isEmpty ? nil : .accentColor)
+        .tint(model.scope.isEmpty ? nil : .sbAccent)
         .help("Show work from every project, or one")
     }
 
@@ -189,8 +189,8 @@ struct DashboardView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !t.role.isEmpty { DashTag(text: t.role, tone: .purple) }
-            DashTag(text: projectName(t.projectID), tone: .teal)
+            if !t.role.isEmpty { DashTag(text: t.role, tone: .sbPurple) }
+            DashTag(text: projectName(t.projectID), tone: .sbTeal)
             Text(Steps.ago(t.updated, now: nowMS)).font(.caption.monospaced()).foregroundStyle(.secondary)
                 .frame(minWidth: 34, alignment: .trailing)
         }
@@ -199,10 +199,10 @@ struct DashboardView: View {
 
     private func tone(_ s: AgentState) -> Color {
         switch s {
-        case .working, .starting: return .accentColor
-        case .needs, .error: return .red
-        case .queued: return .yellow
-        case .done: return .green
+        case .working, .starting: return .sbAccent
+        case .needs, .error: return .sbRed
+        case .queued: return .sbYellow
+        case .done: return .sbGreen
         default: return .secondary
         }
     }
@@ -218,12 +218,12 @@ struct DashboardView: View {
     }
 
     private var needsYouCard: some View {
-        DashCard(title: "Needs you", symbol: "tray.full", tint: .red, count: inbox.count,
+        DashCard(title: "Needs you", symbol: "tray.full", tint: .sbRed, count: inbox.count,
                  more: "Inbox (⌘I)", onMore: { store.showInbox = true },
                  empty: inbox.isEmpty, emptyText: "Nothing waiting on you", emptySymbol: "checkmark.circle") {
             ForEach(inbox.prefix(4)) { item in
                 let look = ScreensLogic.inboxLook(kind: item.kind)
-                let tint: Color = item.kind == "question" ? .red : .orange
+                let tint: Color = item.kind == "question" ? .sbRed : .sbOrange
                 DashRow(action: { store.showInbox = true }) {
                     HStack(spacing: 10) {
                         Image(systemName: look.symbol).foregroundStyle(tint)
@@ -237,7 +237,7 @@ struct DashboardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Text(look.action).font(.caption.weight(.semibold))
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                            .background(Color.sbAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
                             .foregroundStyle(.tint)
                     }
                     .padding(.vertical, 3)
@@ -278,7 +278,7 @@ struct DashboardView: View {
 
     private var machinesCard: some View {
         let ms = store.machines
-        return DashCard(title: "Machines", symbol: "server.rack", tint: .teal,
+        return DashCard(title: "Machines", symbol: "server.rack", tint: .sbTeal,
                         countText: ms.isEmpty ? nil : "\(ms.filter(\.online).count)/\(ms.count)",
                         empty: ms.isEmpty, emptyText: "No machines yet", emptySymbol: "externaldrive") {
             ForEach(ms) { m in MachineRow(machine: m, usage: model.machUsage[m.id],
@@ -289,7 +289,7 @@ struct DashboardView: View {
     // MARK: Bottom row
 
     private var automationsCard: some View {
-        DashCard(title: "Automations", symbol: "calendar.badge.clock", tint: .purple, count: autos.count,
+        DashCard(title: "Automations", symbol: "calendar.badge.clock", tint: .sbPurple, count: autos.count,
                  more: "Open (⇧⌘T)", onMore: { store.showAutomations = true },
                  empty: autos.isEmpty, emptyText: "No automations", emptySymbol: "calendar.badge.clock") {
             ForEach(autos.prefix(4)) { a in
@@ -300,13 +300,13 @@ struct DashboardView: View {
                     HStack(spacing: 10) {
                         Group {
                             if running { StateGlyph(state: .working) }
-                            else { Image(systemName: failing ? "xmark.circle" : "clock").foregroundStyle(failing ? .red : .secondary) }
+                            else { Image(systemName: failing ? "xmark.circle" : "clock").foregroundStyle(failing ? .sbRed : .secondary) }
                         }
                         .frame(width: 16)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(a.name).font(.callout.weight(.medium)).lineLimit(1)
                             Text(running ? "running now" : failing ? "last run failed" : a.raw["describe"].string)
-                                .font(.caption.monospaced()).foregroundStyle(failing && !running ? .red : .secondary).lineLimit(1)
+                                .font(.caption.monospaced()).foregroundStyle(failing && !running ? .sbRed : .secondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if next > 0 {
@@ -322,7 +322,7 @@ struct DashboardView: View {
 
     private var pullsCard: some View {
         let sorted = ScreensLogic.sortPulls(model.pulls, state: { $0.pr.state }, number: { $0.pr.number })
-        return DashCard(title: "Pull requests", symbol: "arrow.triangle.pull", tint: .green,
+        return DashCard(title: "Pull requests", symbol: "arrow.triangle.pull", tint: .sbGreen,
                         count: model.pulls.filter { $0.pr.state == "open" }.count,
                         empty: model.pulls.isEmpty, emptyText: "No pull requests", emptySymbol: "arrow.triangle.pull") {
             ForEach(sorted.prefix(6)) { p in
@@ -337,7 +337,7 @@ struct DashboardView: View {
                                 Text("\(projectName(p.projectID))#\(p.pr.number)").font(.caption.monospaced()).foregroundStyle(.secondary)
                                 if !checks.isEmpty {
                                     Text("· " + checks).font(.caption)
-                                        .foregroundStyle(p.pr.checks == "passing" ? .green : p.pr.checks == "failing" ? .red : .secondary)
+                                        .foregroundStyle(p.pr.checks == "passing" ? .sbGreen : p.pr.checks == "failing" ? .sbRed : .secondary)
                                 }
                             }
                         }
@@ -353,9 +353,9 @@ struct DashboardView: View {
 
     private func color(_ t: ScreensLogic.Tone) -> Color {
         switch t {
-        case .ok: return .green
-        case .bad: return .red
-        case .merged: return .purple
+        case .ok: return .sbGreen
+        case .bad: return .sbRed
+        case .merged: return .sbPurple
         case .plain: return .secondary
         }
     }
@@ -364,11 +364,11 @@ struct DashboardView: View {
     private var todayCard: some View {
         let every = Array(store.threads.values)
         let tin = model.todayIn, tout = model.todayOut
-        return DashCard(title: "Today", symbol: "bolt", tint: .yellow) {
+        return DashCard(title: "Today", symbol: "bolt", tint: .sbYellow) {
             VStack(alignment: .leading, spacing: 12) {
                 Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
                     GridRow {
-                        Stat(value: ScreensLogic.fmtCost(model.todayCost), label: "cost today", tone: .accentColor)
+                        Stat(value: ScreensLogic.fmtCost(model.todayCost), label: "cost today", tone: .sbAccent)
                         Stat(value: ScreensLogic.fmtTokens(tin + tout), label: "tokens")
                     }
                 }
@@ -376,16 +376,16 @@ struct DashboardView: View {
                     GeometryReader { g in
                         let share = tin + tout > 0 ? Double(tin) / Double(tin + tout) : 0
                         HStack(spacing: 0) {
-                            Rectangle().fill(Color.teal).frame(width: g.size.width * share)
-                            Rectangle().fill(Color.purple.opacity(tin + tout > 0 ? 0.7 : 0.15))
+                            Rectangle().fill(Color.sbTeal).frame(width: g.size.width * share)
+                            Rectangle().fill(Color.sbPurple.opacity(tin + tout > 0 ? 0.7 : 0.15))
                         }
                         .clipShape(Capsule())
                     }
                     .frame(height: 4)
                     HStack {
-                        Text("in " + ScreensLogic.fmtTokens(tin)).foregroundStyle(.teal)
+                        Text("in " + ScreensLogic.fmtTokens(tin)).foregroundStyle(.sbTeal)
                         Spacer()
-                        Text("out " + ScreensLogic.fmtTokens(tout)).foregroundStyle(.purple)
+                        Text("out " + ScreensLogic.fmtTokens(tout)).foregroundStyle(.sbPurple)
                     }
                     .font(.caption.monospaced())
                 }
@@ -415,10 +415,10 @@ private struct StatTile: View {
     var body: some View {
         let lit = n > 0
         let tone: Color = switch state {
-        case .working: .accentColor
-        case .needs: .red
-        case .queued: .yellow
-        case .done: .green
+        case .working: .sbAccent
+        case .needs: .sbRed
+        case .queued: .sbYellow
+        case .done: .sbGreen
         default: .secondary
         }
         VStack(alignment: .leading, spacing: 2) {
@@ -460,7 +460,7 @@ private struct StatTile: View {
 private struct DashCard<Content: View>: View {
     let title: String
     let symbol: String
-    var tint: Color = .accentColor
+    var tint: Color = .sbAccent
     var countText: String? = nil
     var more: String? = nil
     var onMore: () -> Void = {}
@@ -469,7 +469,7 @@ private struct DashCard<Content: View>: View {
     var emptySymbol = "circle.dashed"
     @ViewBuilder var content: Content
 
-    init(title: String, symbol: String, tint: Color = .accentColor, count: Int? = nil, countText: String? = nil,
+    init(title: String, symbol: String, tint: Color = .sbAccent, count: Int? = nil, countText: String? = nil,
          more: String? = nil, onMore: @escaping () -> Void = {}, empty: Bool = false,
          emptyText: String = "Nothing here yet", emptySymbol: String = "circle.dashed", @ViewBuilder content: () -> Content) {
         self.title = title; self.symbol = symbol; self.tint = tint
@@ -524,7 +524,7 @@ private struct DashRow<Content: View>: View {
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .background(hover ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(hover ? Color.sbAccent.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
@@ -567,21 +567,21 @@ private struct MachineRow: View {
         let r = ScreensLogic.reading(usage ?? .null)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Circle().fill(outdated.exists ? Color.yellow : m.online ? .green : .red).frame(width: 7, height: 7)
+                Circle().fill(outdated.exists ? Color.sbYellow : m.online ? .sbGreen : .sbRed).frame(width: 7, height: 7)
                 Text(m.name.isEmpty ? (m.raw["hostname"].string.isEmpty ? m.id : m.raw["hostname"].string) : m.name)
                     .font(.callout.monospaced().weight(.semibold)).lineLimit(1)
                 Spacer()
                 Text(chats == 1 ? "1 chat" : "\(chats) chats").font(.caption).foregroundStyle(.secondary)
                 if !m.online || outdated.exists {
                     Text(outdated.exists ? (outdated["self_update"].bool ? "updating itself" : "outdated: update it by hand") : "offline")
-                        .font(.caption.monospaced()).foregroundStyle(outdated.exists ? .yellow : .red)
+                        .font(.caption.monospaced()).foregroundStyle(outdated.exists ? .sbYellow : .sbRed)
                 }
             }
             if m.online {
                 HStack(spacing: 8) {
-                    meter("cpu", r.cpu, .accentColor, text: "\(Int((r.cpu * 100).rounded()))%")
-                    meter("mem", r.mem, .teal, text: "\(Int((r.mem * 100).rounded()))%")
-                    meter("disk", r.disk, r.diskLow ? .red : .purple, text: r.hasDisk ? "\(Int((r.disk * 100).rounded()))%" : "–", bad: r.diskLow)
+                    meter("cpu", r.cpu, .sbAccent, text: "\(Int((r.cpu * 100).rounded()))%")
+                    meter("mem", r.mem, .sbTeal, text: "\(Int((r.mem * 100).rounded()))%")
+                    meter("disk", r.disk, r.diskLow ? .sbRed : .sbPurple, text: r.hasDisk ? "\(Int((r.disk * 100).rounded()))%" : "–", bad: r.diskLow)
                 }
                 .padding(.leading, 15)
             }
@@ -594,7 +594,7 @@ private struct MachineRow: View {
         HStack(spacing: 4) {
             Text(name).font(.caption2.monospaced()).foregroundStyle(.secondary)
             ProgressView(value: max(0, min(1, v))).tint(c)
-            Text(text).font(.caption2.monospaced()).foregroundStyle(bad ? .red : .primary).frame(width: 30, alignment: .trailing)
+            Text(text).font(.caption2.monospaced()).foregroundStyle(bad ? .sbRed : .primary).frame(width: 30, alignment: .trailing)
         }
     }
 

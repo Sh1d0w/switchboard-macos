@@ -39,7 +39,7 @@ struct InboxView: View {
                             HStack(spacing: 8) {
                                 if g.id.isEmpty { Image(systemName: "tray").foregroundStyle(.secondary) } else { Monogram(name: g.name, size: 20) }
                                 Text(g.name).font(.headline)
-                                CountBadge(count: g.items.count, color: .red)
+                                CountBadge(count: g.items.count, color: .sbRed)
                                 Spacer()
                             }
                             .padding(.top, 6)
@@ -64,7 +64,7 @@ private struct InboxEntry: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(ScreensLogic.kindWord(kind: item.kind, action: item.action))
-                    .font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                    .font(.callout.weight(.semibold)).foregroundStyle(.sbOrange)
                 if let t = store.threads[item.threadID] {
                     Button {
                         open(t.id)
@@ -95,8 +95,8 @@ private struct InboxEntry: View {
                         pending: true, answer: "", answered: false)
             }
             .padding(14)
-            .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.5)))
+            .background(Color.sbAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.sbAccent.opacity(0.5)))
         case .git:
             GitApprovalCard(body: b, inboxID: item.id, pending: true, status: "pending")
         case .mcp:
@@ -108,14 +108,14 @@ private struct InboxEntry: View {
         case .skill:
             SkillApprovalCard(body: b, inboxID: item.id, pending: true, status: "pending")
         case .automationSave:
-            Notice(tint: .purple, symbol: "calendar.badge.clock",
+            Notice(tint: .sbPurple, symbol: "calendar.badge.clock",
                    title: (b["op"].string == "edit" ? "Approve changes to the automation: " : "Approve automation: ") + b["name"].string,
                    detail: b["reason"].string.isEmpty ? "" : "Why: " + b["reason"].string) {
                 Button("Open in Chat") { open(item.threadID) }.buttonStyle(.borderedProminent).disabled(store.threads[item.threadID] == nil)
                 Button("Decline") { answer("deny") }
             }
         case .bootstrap:
-            Notice(tint: .orange, symbol: "shippingbox",
+            Notice(tint: .sbOrange, symbol: "shippingbox",
                    title: "Approve a new bootstrap script for \(b["project"].string.isEmpty ? (store.project(item.projectID)?.name ?? "") : b["project"].string)",
                    detail: b["reason"].string.isEmpty ? "" : "Why: " + b["reason"].string) {
                 Button("Open in Chat") { open(item.threadID) }.buttonStyle(.borderedProminent).disabled(store.threads[item.threadID] == nil)
@@ -123,7 +123,7 @@ private struct InboxEntry: View {
             }
         case .automationNotice:
             let paused = b["action"].string == "automations_paused"
-            Notice(tint: .orange, symbol: paused ? "pause.circle" : "exclamationmark.triangle",
+            Notice(tint: .sbOrange, symbol: paused ? "pause.circle" : "exclamationmark.triangle",
                    title: paused ? "Automations paused after a restore" : "Automation couldn't start: \(b["name"].string)",
                    detail: !b["error"].string.isEmpty ? b["error"].string : b["reason"].string.isEmpty ? "" : "Why: " + b["reason"].string,
                    detailIsError: !b["error"].string.isEmpty) {
@@ -135,7 +135,7 @@ private struct InboxEntry: View {
                 Button("Dismiss") { answer("dismiss") }
             }
         case .signIn:
-            Notice(tint: .yellow, symbol: "person.badge.key",
+            Notice(tint: .sbYellow, symbol: "person.badge.key",
                    title: "\(b["server_name"].string.isEmpty ? "A connected tool" : b["server_name"].string) needs you to sign in again",
                    detail: b["reason"].string.isEmpty ? "" : b["reason"].string + ". Its tools fail until then; chats carry on without them.") {
                 Button {
@@ -187,7 +187,7 @@ private struct Notice<Buttons: View>: View {
                 Text(title).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
             }
             if !detail.isEmpty {
-                Text(detail).font(.callout).foregroundStyle(detailIsError ? .red : .secondary)
+                Text(detail).font(.callout).foregroundStyle(detailIsError ? .sbRed : .secondary)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             HStack { buttons }

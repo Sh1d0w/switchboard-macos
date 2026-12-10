@@ -47,7 +47,7 @@ struct CanvasCommentOverlay: View {
             HStack(spacing: 6) {
                 Text(p.id).font(.caption.monospaced().weight(.semibold))
                     .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+                    .background(Color.sbAccent.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
                 Text(subject(p)).font(.callout.weight(.semibold)).lineLimit(1)
                 Spacer()
                 Button { model.closeComposer(byUser: true) } label: { Image(systemName: "xmark") }
@@ -70,7 +70,7 @@ struct CanvasCommentOverlay: View {
                 ? (model.doc.map { $0.version != p.version ? "On v\(p.version), where it was picked." : "" } ?? "")
                 : model.pickMissing
             if !note.isEmpty {
-                Text(note).font(.caption).foregroundStyle(.yellow)
+                Text(note).font(.caption).foregroundStyle(.sbYellow)
             }
             TextField(history.isEmpty ? "Add a comment…" : "Add a follow-up…", text: draft, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -83,7 +83,7 @@ struct CanvasCommentOverlay: View {
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
             if !model.commentError.isEmpty {
-                Text(model.commentError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                Text(model.commentError).font(.caption).foregroundStyle(.sbRed).textSelection(.enabled)
             }
             HStack {
                 Text(target.map { "to \($0.title)" } ?? "No chat to send to")

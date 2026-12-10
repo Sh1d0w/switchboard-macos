@@ -46,14 +46,14 @@ struct SidebarView: View {
                 if !store.inbox.isEmpty {
                     Button { store.showInbox = true } label: {
                         StatusCapsule(text: store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you",
-                                      color: .red, symbol: "bell.fill", filled: true)
+                                      color: .sbRed, symbol: "bell.fill", filled: true)
                     }
                     .buttonStyle(.plain)
                     .help("Open Needs You (⌘I)")
                 }
                 Image(systemName: store.connected ? "dot.radiowaves.left.and.right" : "bolt.horizontal.circle")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(store.connected ? Color.green : Color.red)
+                    .foregroundStyle(store.connected ? Color.sbGreen : Color.sbRed)
                     .symbolEffect(.pulse, options: .nonRepeating, value: store.connected)
                     .help(store.connected ? "Connected to \(store.serverURL ?? "")" : store.connectionError)
                     .accessibilityLabel(store.connected ? "Connected" : "Disconnected: \(store.connectionError)")
@@ -158,9 +158,9 @@ struct ProjectRow: View {
                 .lineLimit(1)
             Spacer(minLength: 4)
             if sp.needs > 0 {
-                CountBadge(count: sp.needs, color: .red).help("\(sp.needs) need you")
+                CountBadge(count: sp.needs, color: .sbRed).help("\(sp.needs) need you")
             } else if sp.working > 0 {
-                CountBadge(count: sp.working, color: .accentColor).help("\(sp.working) working")
+                CountBadge(count: sp.working, color: .sbAccent).help("\(sp.working) working")
             } else if let m = sp.main {
                 StateGlyph(state: store.stateOf(m))
             }
@@ -277,7 +277,7 @@ struct ChatRow: View {
                     if armedAt != nil {
                         Text(deleteWords(agents)).font(.caption.weight(.semibold))
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.red, in: .capsule).foregroundStyle(.white)
+                            .background(.sbRed, in: .capsule).foregroundStyle(.white)
                     } else {
                         Image(systemName: "trash")
                     }
@@ -288,10 +288,10 @@ struct ChatRow: View {
                 .accessibilityLabel("Delete chat")
             } else if !hover {
                 let tone: Color? = switch st {
-                case .needs, .error: .red
-                case .working, .starting: .accentColor
-                case .done: .green
-                case .queued: .orange
+                case .needs, .error: .sbRed
+                case .working, .starting: .sbAccent
+                case .done: .sbGreen
+                case .queued: .sbOrange
                 default: nil
                 }
                 Text(st.word)
@@ -303,7 +303,7 @@ struct ChatRow: View {
         .padding(.leading, SidebarIndent.child + CGFloat(max(0, depth - 1)) * SidebarIndent.level)
         .contentShape(Rectangle())
         .onHover { hover = $0 }
-        .listRowBackground(armedAt != nil ? Color.red.opacity(0.12) : nil)
+        .listRowBackground(armedAt != nil ? Color.sbRed.opacity(0.12) : nil)
         .contextMenu {
             Button("Open") { store.openChat(thread.id) }
             if thread.parentID.isEmpty == false && !thread.isWorking && thread.doneBy.isEmpty && thread.consult.isEmpty {
@@ -373,7 +373,7 @@ struct PendingSpawnRow: View {
                             Button { tapped() } label: {
                                 if armedAt != nil {
                                     Text("Drop?").font(.caption.weight(.semibold)).padding(.horizontal, 6)
-                                        .background(.red, in: .capsule).foregroundStyle(.white)
+                                        .background(.sbRed, in: .capsule).foregroundStyle(.white)
                                 } else { Image(systemName: "xmark") }
                             }
                             .buttonStyle(.borderless)
@@ -418,19 +418,19 @@ struct StateGlyph: View {
             switch state {
             case .working, .starting:
                 ZStack {
-                    Circle().fill(Color.accentColor.opacity(0.3)).frame(width: 12, height: 12)
+                    Circle().fill(Color.sbAccent.opacity(0.3)).frame(width: 12, height: 12)
                         .scaleEffect(pulse ? 1.25 : 0.7).opacity(pulse ? 0.2 : 0.7)
-                    Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                    Circle().fill(Color.sbAccent).frame(width: 7, height: 7)
                 }
                 .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } } }
             case .needs:
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .red)
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .sbRed)
                     .symbolEffect(.pulse, options: .repeating)
-            case .queued: Image(systemName: "clock.fill").foregroundStyle(.white, .orange)
+            case .queued: Image(systemName: "clock.fill").foregroundStyle(.white, .sbOrange)
             case .idle: Circle().strokeBorder(.secondary, lineWidth: 1.2).frame(width: 8, height: 8)
-            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .green)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .sbGreen)
             case .stopped: RoundedRectangle(cornerRadius: 1.5).fill(.secondary).frame(width: 7, height: 7)
-            case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .red)
+            case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .sbRed)
             }
         }
         .font(.system(size: 12))
@@ -466,7 +466,7 @@ struct DeleteArchivedSheet: View {
                 Button(armed ? "Delete for Good?" : "Delete", role: .destructive) {
                     if armed { store.deleteArchived(projectID: projectID, olderThanDays: days); dismiss() } else { armed = true }
                 }
-                .buttonStyle(.borderedProminent).tint(.red)
+                .buttonStyle(.borderedProminent).tint(.sbRed)
             }
         }
         .padding(24).frame(width: 440)

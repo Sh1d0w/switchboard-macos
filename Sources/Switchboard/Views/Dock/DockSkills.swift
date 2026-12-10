@@ -57,7 +57,7 @@ struct DockSkills: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14).padding(.bottom, 6)
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 14) }
+            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.sbRed).padding(.horizontal, 14) }
             List {
                 Section("Project") {
                     if project.isEmpty {
@@ -77,7 +77,7 @@ struct DockSkills: View {
         Button { page = .skill(name: s["name"].string, source: s["source"].string) } label: {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: s["source"].string == "project" ? "wand.and.stars" : "shippingbox")
-                    .foregroundStyle(s["source"].string == "project" ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(s["source"].string == "project" ? Color.sbAccent : Color.secondary)
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -167,7 +167,7 @@ struct DockSkillDetail: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                    if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.sbRed).textSelection(.enabled) }
                     Text(skill["description"].string).textSelection(.enabled)
                     FlowChips {
                         SkillChip(text: isProject ? (skill["overrides"].bool ? "replaces the built-in" : "project")
@@ -255,9 +255,9 @@ struct SkillFileList: View {
                 HStack(spacing: 6) {
                     Image(systemName: Self.icon(f)).foregroundStyle(.secondary).frame(width: 16)
                     Text(f["path"].string).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
-                    if f["exec"].bool { SkillChip(text: "script", color: .yellow) }
+                    if f["exec"].bool { SkillChip(text: "script", color: .sbYellow) }
                     else if !f["text"].bool { SkillChip(text: "data") }
-                    if f["removed"].bool { SkillChip(text: "removed", color: .red) }
+                    if f["removed"].bool { SkillChip(text: "removed", color: .sbRed) }
                     Spacer(minLength: 4)
                     Text(DockRules.byteSize(f["size"].int)).font(.caption2).foregroundStyle(.secondary)
                 }
@@ -329,14 +329,14 @@ struct DockSkillEditor: View {
                     if isNew {
                         TextField("Name", text: $newName)
                             .font(.body.monospaced())
-                        if let p = nameProblem, !newName.isEmpty { Text(p).font(.caption).foregroundStyle(.red) }
+                        if let p = nameProblem, !newName.isEmpty { Text(p).font(.caption).foregroundStyle(.sbRed) }
                     } else {
                         LabeledContent("Name", value: "/" + name)
                     }
                     TextField("Description", text: $description, prompt: Text("What it does and when to use it: agents choose skills by this line"), axis: .vertical)
                         .lineLimit(2...5)
                     Text("\(description.count)/1024").font(.caption2)
-                        .foregroundStyle(description.count > 1024 ? Color.red : Color.secondary)
+                        .foregroundStyle(description.count > 1024 ? Color.sbRed : Color.secondary)
                     TextField("Arguments (optional)", text: $arguments, prompt: Text("What may follow /name, e.g. a version number"))
                 }
                 Section {
@@ -350,7 +350,7 @@ struct DockSkillEditor: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if !error.isEmpty {
-                    Text(error).foregroundStyle(.red).font(.callout).textSelection(.enabled)
+                    Text(error).foregroundStyle(.sbRed).font(.callout).textSelection(.enabled)
                 }
             }
             .formStyle(.grouped)
@@ -419,7 +419,7 @@ struct DockSkillImport: View {
                         Button(fetching ? "Fetching…" : "Fetch") { Task { await fetch() } }
                             .disabled(fetching || url.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+                    if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.sbRed).textSelection(.enabled) }
                     if imp.exists { preview }
                 }
                 .padding(14)
@@ -430,9 +430,9 @@ struct DockSkillImport: View {
     private var preview: some View {
         VStack(alignment: .leading, spacing: 8) {
             FlowChips {
-                SkillChip(text: "/" + imp["name"].string, color: .accentColor)
-                if imp["exists"].bool { SkillChip(text: "replaces the project's", color: .yellow) }
-                else if imp["overrides"].bool { SkillChip(text: "replaces the built-in", color: .yellow) }
+                SkillChip(text: "/" + imp["name"].string, color: .sbAccent)
+                if imp["exists"].bool { SkillChip(text: "replaces the project's", color: .sbYellow) }
+                else if imp["overrides"].bool { SkillChip(text: "replaces the built-in", color: .sbYellow) }
             }
             Text(imp["description"].string).textSelection(.enabled)
             if let o = DockRules.skillOrigin(imp["origin"].string) {
@@ -445,9 +445,9 @@ struct DockSkillImport: View {
             SkillFindingsView(findings: imp["findings"].array, more: imp["findings_more"].int)
             if imp["scripts"].bool || imp["scripts"].int > 0 || imp["files"].array.contains(where: { $0["exec"].bool }) {
                 Label("It has scripts. Agents can run them in their containers when the skill says to; read them first.", systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.yellow)
+                    .font(.callout).foregroundStyle(.sbYellow)
                     .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.yellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.sbYellow.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
             let skillMd: JSON = ["path": "SKILL.md", "size": .num((imp["raw"].stringOrNil ?? imp["body"].string).utf8.count), "text": true]
             let files = [skillMd] + imp["files"].array
@@ -533,7 +533,7 @@ struct SkillFindingsView: View {
                 ForEach(Array(findings.enumerated()), id: \.offset) { _, f in
                     VStack(alignment: .leading, spacing: 1) {
                         Text(f["file"].string + (f["line"].int > 0 ? ":\(f["line"].int)" : "")).font(.caption.monospaced())
-                        Text(f["why"].string).font(.caption).foregroundStyle(.yellow)
+                        Text(f["why"].string).font(.caption).foregroundStyle(.sbYellow)
                         if !f["text"].string.isEmpty {
                             Text(f["text"].string).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(3)
                         }

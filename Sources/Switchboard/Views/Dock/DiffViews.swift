@@ -21,7 +21,7 @@ struct ChangedFileLabel: View {
             if comments > 0 {
                 Label("\(comments)", systemImage: "text.bubble")
                     .font(.caption2).labelStyle(.titleAndIcon)
-                    .foregroundStyle(openComments > 0 ? Color.yellow : Color.secondary)
+                    .foregroundStyle(openComments > 0 ? Color.sbYellow : Color.secondary)
                     .help(openComments > 0 ? "\(openComments) open of \(comments) comments" : "\(comments) comments, all resolved")
             }
             DiffCounts(added: file["added"].int, removed: file["removed"].int)
@@ -39,8 +39,8 @@ struct DiffCounts: View {
             Text("binary").font(.caption).foregroundStyle(.secondary)
         } else {
             HStack(spacing: 4) {
-                Text("+\(added)").foregroundStyle(.green)
-                Text("\u{2212}\(removed)").foregroundStyle(.red)
+                Text("+\(added)").foregroundStyle(.sbGreen)
+                Text("\u{2212}\(removed)").foregroundStyle(.sbRed)
             }
             .font(.caption.monospaced())
         }
@@ -60,7 +60,7 @@ struct DiffLineView: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             if row.kind == .hunk {
                 Text(row.text)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.sbAccent)
                     .padding(.leading, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if row.kind == .meta {
@@ -80,7 +80,7 @@ struct DiffLineView: View {
         .padding(.vertical, 1)
         .background(background)
         .overlay(alignment: .leading) {
-            if commented { Rectangle().fill(Color.yellow).frame(width: 2) }
+            if commented { Rectangle().fill(Color.sbYellow).frame(width: 2) }
         }
         .onHover { hover = $0 }
     }
@@ -99,7 +99,7 @@ struct DiffLineView: View {
                     Image(systemName: "plus.bubble.fill").font(.system(size: 11))
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color.sbAccent)
                 .help("Comment on this line (shift-click another to extend)")
                 .accessibilityLabel("Comment on line \(row.line(on: row.side))")
                 .padding(.leading, 2)
@@ -123,18 +123,18 @@ struct DiffLineView: View {
 
     private var markerColor: Color {
         switch row.kind {
-        case .add: return .green
-        case .del: return .red
+        case .add: return .sbGreen
+        case .del: return .sbRed
         default: return .secondary
         }
     }
 
     private var background: Color {
-        if selected { return Color.accentColor.opacity(0.22) }
+        if selected { return Color.sbAccent.opacity(0.22) }
         switch row.kind {
-        case .add: return Color.green.opacity(0.12)
-        case .del: return Color.red.opacity(0.12)
-        case .hunk: return Color.accentColor.opacity(0.08)
+        case .add: return Color.sbGreen.opacity(0.12)
+        case .del: return Color.sbRed.opacity(0.12)
+        case .hunk: return Color.sbAccent.opacity(0.08)
         default: return hover && onComment != nil ? Color.primary.opacity(0.04) : .clear
         }
     }
@@ -158,7 +158,7 @@ struct DiffBody: View {
             }
             if truncated {
                 Text("The diff is long; it was cut short here.")
-                    .font(.caption).foregroundStyle(.yellow).padding(8)
+                    .font(.caption).foregroundStyle(.sbYellow).padding(8)
             }
         }
     }

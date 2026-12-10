@@ -9,11 +9,11 @@ struct ModelsPane: View {
         let id: String, name: String, symbol: String, hint: String, keyURL: String
         var color: Color {
             switch id {
-            case "anthropic": return .orange
-            case "openai": return .green
-            case "google": return .blue
-            case "openrouter": return .purple
-            default: return .indigo
+            case "anthropic": return .sbOrange
+            case "openai": return .sbGreen
+            case "google": return .sbBlue
+            case "openrouter": return .sbPurple
+            default: return .sbIndigo
             }
         }
     }
@@ -113,7 +113,7 @@ struct ModelsPane: View {
             }
             Spacer()
             Tag(text: count == 1 ? "1 model" : "\(count) models")
-            Tag(text: p.hasKey ? "key set" : "no key", color: p.hasKey ? .green : .secondary, symbol: p.hasKey ? "key.fill" : nil)
+            Tag(text: p.hasKey ? "key set" : "no key", color: p.hasKey ? .sbGreen : .secondary, symbol: p.hasKey ? "key.fill" : nil)
             if p.kind == "openrouter" {
                 Button("Choose models", systemImage: "checklist") { choosing = p }.controlSize(.small)
             }
@@ -145,7 +145,7 @@ struct ModelsPane: View {
         let title = p.kind == "openrouter" && !m.caps.label.isEmpty ? (m.caps.label.components(separatedBy: ": ").last ?? m.caps.label) : m.name
         let priced = m.caps.priceIn + m.caps.priceOut > 0
         return HStack(spacing: 8) {
-            Circle().fill(m.tested > 0 ? Color.green : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
+            Circle().fill(m.tested > 0 ? Color.sbGreen : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
                 .help(m.tested > 0 ? "Tested" : "Not tested")
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
@@ -156,7 +156,7 @@ struct ModelsPane: View {
             }
             Spacer()
             ModelChips(model: m)
-            if m.caps.effectiveContext == 0 { Tag(text: "ctx ?", color: .yellow) }
+            if m.caps.effectiveContext == 0 { Tag(text: "ctx ?", color: .sbYellow) }
             Button { prices = m } label: { Image(systemName: priced ? "tag.fill" : "tag") }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Prices and context size")
@@ -269,7 +269,7 @@ struct ModelsPane: View {
                 let chunks = memSearch["chunks"].int, embedded = memSearch["embedded"].int
                 HStack {
                     ProgressView(value: chunks > 0 ? Double(embedded) / Double(chunks) : 1).frame(maxWidth: 220)
-                        .tint(embedded >= chunks ? .green : .accentColor)
+                        .tint(embedded >= chunks ? .sbGreen : .sbAccent)
                     Text("\(embedded) of \(chunks) memory passages embedded").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -416,7 +416,7 @@ private struct RenameProviderSheet: View {
         Form {
             Section("Rename \(provider.name)") {
                 TextField("Name", text: $name, prompt: Text("Name, e.g. Work")).onSubmit(save)
-                if !problem.isEmpty && !name.isEmpty { Text(problem).font(.caption).foregroundStyle(.yellow) }
+                if !problem.isEmpty && !name.isEmpty { Text(problem).font(.caption).foregroundStyle(.sbYellow) }
             }
             ErrorLine(text: $err)
         }

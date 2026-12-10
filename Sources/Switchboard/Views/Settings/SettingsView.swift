@@ -14,18 +14,18 @@ struct SettingsView: View {
     }
 
     static let agents: [Section] = [
-        Section(id: "models", name: "Models", symbol: "cpu", blurb: "Model providers, the models agents use, the advisor and memory search.", color: .purple),
-        Section(id: "connections", name: "Connections", symbol: "powerplug", blurb: "Git hosts, outside tools, and which repositories projects may use.", color: .green),
-        Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server.", color: .blue),
-        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept.", color: .teal),
-        Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing.", color: .red),
+        Section(id: "models", name: "Models", symbol: "cpu", blurb: "Model providers, the models agents use, the advisor and memory search.", color: .sbPurple),
+        Section(id: "connections", name: "Connections", symbol: "powerplug", blurb: "Git hosts, outside tools, and which repositories projects may use.", color: .sbGreen),
+        Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server.", color: .sbBlue),
+        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept.", color: .sbTeal),
+        Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing.", color: .sbRed),
     ]
     static let server: [Section] = [
         Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version.", color: .gray),
-        Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on.", color: .indigo),
-        Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own.", color: .orange),
-        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model.", color: .pink),
-        Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did.", color: .cyan),
+        Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on.", color: .sbIndigo),
+        Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own.", color: .sbOrange),
+        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model.", color: .sbPink),
+        Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did.", color: .sbCyan),
     ]
     static var all: [Section] { agents + server }
 

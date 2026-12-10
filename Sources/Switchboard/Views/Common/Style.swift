@@ -87,11 +87,11 @@ extension View {
     }
 
     /// A soft wash of colour from the top, behind a big screen.
-    func accentBackdrop(_ color: Color = .accentColor, height: CGFloat = 320) -> some View {
+    func accentBackdrop(_ color: Color = .sbAccent, height: CGFloat = 320) -> some View {
         background(alignment: .top) {
             ZStack(alignment: .topLeading) {
                 LinearGradient(colors: [color.opacity(0.10), color.opacity(0.03), .clear], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Color.purple.opacity(0.08), .clear], center: .topTrailing, startRadius: 0, endRadius: 420)
+                RadialGradient(colors: [Color.sbPurple.opacity(0.08), .clear], center: .topTrailing, startRadius: 0, endRadius: 420)
             }
             .frame(height: height)
             .allowsHitTesting(false)
@@ -129,19 +129,64 @@ enum Palette {
         return Double(h % 360) / 360
     }
 
-    static func color(for name: String) -> Color { Color(hue: hue(name), saturation: 0.58, brightness: 0.80) }
+    static func color(for name: String) -> Color { Color(hue: hue(name), saturation: 0.40, brightness: 0.82) }
 
     /// An agent's role keeps one colour everywhere it shows.
     static func role(_ role: String) -> Color {
         switch role.lowercased() {
-        case "frontend", "ui", "design": return .pink
-        case "backend", "api", "server": return .indigo
-        case "tests", "qa", "testing": return .green
-        case "ios", "android", "mobile": return .orange
-        case "infra", "devops", "ops": return .teal
-        case "docs", "writer": return .brown
+        case "frontend", "ui", "design": return .sbPink
+        case "backend", "api", "server": return .sbIndigo
+        case "tests", "qa", "testing": return .sbGreen
+        case "ios", "android", "mobile": return .sbOrange
+        case "infra", "devops", "ops": return .sbTeal
+        case "docs", "writer": return .sbBrown
         case "": return .secondary
         default: return color(for: role)
         }
     }
+}
+
+// MARK: - The app's colours
+
+/// Warm, soft colours used everywhere in place of the system's saturated ones: coral for
+/// "needs you" and errors, sage for done, a dusty periwinkle for the accent and working, and
+/// the rest to match. Each has a light and a dark variant (the dark ones lighter, so they read
+/// on a dark surface).
+extension Color {
+    private static func sb(_ light: UInt32, _ dark: UInt32) -> Color {
+        func ns(_ v: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
+                    blue: CGFloat(v & 0xff) / 255, alpha: 1)
+        }
+        return Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? ns(dark) : ns(light)
+        })
+    }
+    static let sbAccent = sb(0x6F86CC, 0x9DB0E6)
+    static let sbRed = sb(0xD9705F, 0xEC9585)
+    static let sbGreen = sb(0x6AA37A, 0x93C79F)
+    static let sbBlue = sb(0x6D93C8, 0x95B5E0)
+    static let sbOrange = sb(0xDE9150, 0xEFB07A)
+    static let sbYellow = sb(0xD2A646, 0xE8C572)
+    static let sbPurple = sb(0x9D82CB, 0xBAA5E2)
+    static let sbPink = sb(0xD67E99, 0xE9A2B7)
+    static let sbTeal = sb(0x5BA39C, 0x85C3BC)
+    static let sbIndigo = sb(0x7C86CE, 0xA1A9E5)
+    static let sbCyan = sb(0x5FA4C1, 0x89C1D9)
+    static let sbBrown = sb(0xAD8566, 0xC9A487)
+}
+
+extension ShapeStyle where Self == Color {
+    static var sbAccent: Color { Color.sbAccent }
+    static var sbRed: Color { Color.sbRed }
+    static var sbGreen: Color { Color.sbGreen }
+    static var sbBlue: Color { Color.sbBlue }
+    static var sbOrange: Color { Color.sbOrange }
+    static var sbYellow: Color { Color.sbYellow }
+    static var sbPurple: Color { Color.sbPurple }
+    static var sbPink: Color { Color.sbPink }
+    static var sbTeal: Color { Color.sbTeal }
+    static var sbIndigo: Color { Color.sbIndigo }
+    static var sbCyan: Color { Color.sbCyan }
+    static var sbBrown: Color { Color.sbBrown }
 }

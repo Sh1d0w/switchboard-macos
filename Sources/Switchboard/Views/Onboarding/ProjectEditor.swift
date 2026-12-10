@@ -50,7 +50,7 @@ struct ProjectEditor: View {
                     .id(section)
                 if !err.isEmpty {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.sbRed)
                         Text(err).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         Button { err = "" } label: { Image(systemName: "xmark") }
                             .buttonStyle(.borderless)
@@ -58,7 +58,7 @@ struct ProjectEditor: View {
                             .help("Dismiss")
                     }
                     .padding(10)
-                    .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .background(.sbRed.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                     .padding(.horizontal, 16).padding(.bottom, 8)
                 }
                 Divider()
@@ -122,15 +122,15 @@ struct ProjectEditor: View {
 
     static func tileColor(_ s: ProjectDraft.Section) -> Color {
         switch s {
-        case .general: return .blue
-        case .image: return .brown
+        case .general: return .sbBlue
+        case .image: return .sbBrown
         case .environment: return .gray
-        case .models: return .purple
-        case .permissions: return .green
-        case .network: return .cyan
-        case .machines: return .indigo
-        case .automations: return .orange
-        case .danger: return .red
+        case .models: return .sbPurple
+        case .permissions: return .sbGreen
+        case .network: return .sbCyan
+        case .machines: return .sbIndigo
+        case .automations: return .sbOrange
+        case .danger: return .sbRed
         }
     }
 
@@ -143,7 +143,7 @@ struct ProjectEditor: View {
                     if editing, let name = live?.name, !name.isEmpty {
                         Monogram(name: name, size: 32)
                     } else {
-                        IconTile(symbol: "plus", color: .accentColor, size: 32)
+                        IconTile(symbol: "plus", color: .sbAccent, size: 32)
                     }
                 }
                 VStack(alignment: .leading, spacing: 1) {
@@ -161,7 +161,7 @@ struct ProjectEditor: View {
                         ForEach(g.1) { it in
                             HStack {
                                 Label { Text(it.name) } icon: { IconTile(symbol: it.symbol, color: Self.tileColor(it.section), size: 20) }
-                                    .foregroundStyle(it.section == .danger ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                                    .foregroundStyle(it.section == .danger ? AnyShapeStyle(.sbRed) : AnyShapeStyle(.primary))
                                 Spacer()
                                 if changed.contains(it.section) {
                                     Circle().fill(.tint).frame(width: 7, height: 7)

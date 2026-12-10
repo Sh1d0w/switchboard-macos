@@ -40,7 +40,7 @@ struct DockArtifacts: View {
             TextField("Filter by title", text: $query)
                 .textFieldStyle(.roundedBorder).padding(.horizontal, 14).padding(.bottom, 6)
             if !error.isEmpty {
-                Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 14)
+                Text(error).font(.caption).foregroundStyle(.sbRed).padding(.horizontal, 14)
             }
             if list.isEmpty {
                 if !query.isEmpty {

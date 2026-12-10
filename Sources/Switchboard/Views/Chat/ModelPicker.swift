@@ -103,9 +103,9 @@ struct ModelChips: View {
     var body: some View {
         HStack(spacing: 4) {
             if model.testing { chip("testing", "hourglass", .secondary) }
-            else if model.untested { chip("untested", "exclamationmark.circle", .yellow) }
+            else if model.untested { chip("untested", "exclamationmark.circle", .sbYellow) }
             if model.caps.tools == true { chip("tools", nil, .secondary) }
-            if model.caps.tools == false { chip("chat only", nil, .yellow) }
+            if model.caps.tools == false { chip("chat only", nil, .sbYellow) }
             if model.caps.vision == true { chip("vision", nil, .secondary) }
             if model.caps.reasoning == true { chip("reasoning", nil, .secondary) }
             if model.caps.effectiveContext > 0 { chip(Self.context(model.caps.effectiveContext), nil, .secondary) }

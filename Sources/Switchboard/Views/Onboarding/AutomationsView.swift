@@ -183,7 +183,7 @@ struct AutomationsView: View {
                         Image(systemName: "plus.circle").foregroundStyle(.tint)
                         Text(m.draft?.name.isEmpty == false ? m.draft!.name : "New automation")
                         Spacer()
-                        Text("draft").font(.caption).foregroundStyle(.yellow)
+                        Text("draft").font(.caption).foregroundStyle(.sbYellow)
                     }
                     .tag("__new")
                 }
@@ -248,8 +248,8 @@ struct OnbAutomationRow: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     HStack(spacing: 6) {
                         if running {
-                            Circle().fill(.green).frame(width: 6, height: 6)
-                            Text("Running now").font(.caption).foregroundStyle(.green)
+                            Circle().fill(.sbGreen).frame(width: 6, height: 6)
+                            Text("Running now").font(.caption).foregroundStyle(.sbGreen)
                         } else {
                             let next = a.raw["next"].array.first?.int64 ?? 0
                             Text(!a.enabled ? "Paused" : next > 0 ? Timetable.nextText(next, now: now) : "Not scheduled")
@@ -276,9 +276,9 @@ struct OnbAutomationRow: View {
 
     private func color(_ t: Timetable.Tone) -> Color {
         switch t {
-        case .ok: return .green
-        case .warn: return .yellow
-        case .bad: return .red
+        case .ok: return .sbGreen
+        case .warn: return .sbYellow
+        case .bad: return .sbRed
         case .muted: return .secondary
         }
     }

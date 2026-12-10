@@ -57,7 +57,7 @@ struct ProjectRepoPicker: View {
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: on ? "checkmark.circle.fill" : "folder")
-                                    .foregroundStyle(on ? Color.green : .secondary)
+                                    .foregroundStyle(on ? Color.sbGreen : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 4) {
                                         Text(r["full_name"].string)
@@ -80,7 +80,7 @@ struct ProjectRepoPicker: View {
                         ProgressView()
                     } else if repos.isEmpty {
                         Text(err.isEmpty ? "No repositories found." : err)
-                            .foregroundStyle(err.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                            .foregroundStyle(err.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.sbRed))
                     }
                 }
                 .frame(minHeight: 280)

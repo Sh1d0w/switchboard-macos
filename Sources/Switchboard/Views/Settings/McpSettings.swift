@@ -79,7 +79,7 @@ struct McpServersSection: View {
 
     private func row(_ s: McpServer) -> some View {
         let auth = s.raw["auth"].string
-        let color: Color = s.status == "connected" ? .green : s.status == "error" ? .red : .yellow
+        let color: Color = s.status == "connected" ? .sbGreen : s.status == "error" ? .sbRed : .sbYellow
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Image(systemName: "circle.fill").font(.caption2).foregroundStyle(color)
@@ -163,7 +163,7 @@ private struct McpEditSheet: View {
                 TextField("Address", text: $url)
                 if url != server.url {
                     Text("A new address drops the sign-in, the client registration, the tool list and every project's tool choices for it.")
-                        .font(.caption).foregroundStyle(.yellow)
+                        .font(.caption).foregroundStyle(.sbYellow)
                 }
                 Stepper("Tool call timeout: \(timeout) s", value: $timeout, in: 10...300, step: 10)
                 if server.raw["auth"].string == "oauth" {

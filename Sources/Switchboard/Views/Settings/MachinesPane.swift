@@ -54,11 +54,11 @@ struct MachinesPane: View {
     private func stateTag(_ m: Machine) -> (String, Color)? {
         let o = m.raw["outdated"]
         if o.exists {
-            return (o["self_update"].bool ? "updating itself" : "outdated", .yellow)
+            return (o["self_update"].bool ? "updating itself" : "outdated", .sbYellow)
         }
-        if !m.online { return ("offline", .red) }
-        if m.raw["removing"].bool { return ("removing when idle", .yellow) }
-        if m.state == "draining" { return ("no new chats", .yellow) }
+        if !m.online { return ("offline", .sbRed) }
+        if m.raw["removing"].bool { return ("removing when idle", .sbYellow) }
+        if m.state == "draining" { return ("no new chats", .sbYellow) }
         return nil
     }
 
@@ -67,7 +67,7 @@ struct MachinesPane: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 IconTile(symbol: m.id == "local" ? "server.rack" : "desktopcomputer",
-                         color: o.exists ? .yellow : !m.online ? .red : m.state == "draining" ? .orange : .green, size: 28)
+                         color: o.exists ? .sbYellow : !m.online ? .sbRed : m.state == "draining" ? .sbOrange : .sbGreen, size: 28)
                     .accessibilityLabel(o.exists ? "Outdated" : !m.online ? "Offline" : m.state == "draining" ? "Draining" : "Online")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(m.name).fontWeight(.medium)
@@ -75,7 +75,7 @@ struct MachinesPane: View {
                     if o.exists {
                         Text(o["self_update"].bool ? "runs \(o["build"].string): updating itself to the server's"
                              : "runs \(o["build"].string) on \(o["arch"].string): update it by hand (swbctl setup machine)")
-                            .font(.caption).foregroundStyle(.yellow)
+                            .font(.caption).foregroundStyle(.sbYellow)
                     }
                 }
                 Spacer()
@@ -120,7 +120,7 @@ struct MachinesPane: View {
                 CopyRow(label: "Token", value: added["token"].string)
                 if local {
                     Text("This server only knows its local address, which other machines can't reach: forward its port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 on the machine), or set the server up on a network and add the machine again.")
-                        .font(.caption).foregroundStyle(.yellow)
+                        .font(.caption).foregroundStyle(.sbYellow)
                 }
                 HStack {
                     Text("The token is shown only now. The machine appears above as soon as it connects.").font(.caption).foregroundStyle(.secondary)
@@ -132,7 +132,7 @@ struct MachinesPane: View {
                 TextField("Labels", text: $labels, prompt: Text("Labels (optional), separated by commas"))
                 TextField("SSH address", text: $ssh.target, prompt: Text("me@box (to set it up from here)"))
                 if let p = RemoteShell.targetProblem(ssh.target), !ssh.target.isEmpty {
-                    Label(p, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                    Label(p, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.sbOrange)
                 }
                 HStack {
                     Text("Over SSH, with your key: it needs Docker and systemd there, on the server's network.")
@@ -168,7 +168,7 @@ struct MachinesPane: View {
     @ViewBuilder private var sshProgress: some View {
         HStack(spacing: 10) {
             IconTile(symbol: ssh.succeeded ? "checkmark" : ssh.failed ? "exclamationmark" : "terminal.fill",
-                     color: ssh.succeeded ? .green : ssh.failed ? .red : .indigo, size: 26)
+                     color: ssh.succeeded ? .sbGreen : ssh.failed ? .sbRed : .sbIndigo, size: 26)
             Text(ssh.succeeded ? "“\(added["machine"]["name"].string)” joined the pool"
                  : ssh.failed ? "Setting up \(ssh.target) stopped" : "Setting up \(ssh.target)…").font(.headline)
             Spacer()
@@ -242,7 +242,7 @@ private struct MachineEditSheet: View {
                 TextField("Price an hour", text: $price, prompt: Text("Free"))
                     .help("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
                 if let why = Fmt.priceProblem(price) {
-                    Text(why).font(.caption).foregroundStyle(.red)
+                    Text(why).font(.caption).foregroundStyle(.sbRed)
                 }
             }
             if machine.id != "local" {
@@ -348,7 +348,7 @@ private struct MachineInspectSheet: View {
                     LabeledContent("\(d["mount"].string) (\(d["roles"].strings.joined(separator: ", ")))") {
                         Text("\(Fmt.bytes(d["free"].int64)) free of \(Fmt.bytes(d["total"].int64))").monospacedDigit()
                     }
-                    ProgressView(value: min(1, d["percent"].double / 100)).tint(d["percent"].double > 90 ? .red : .accentColor)
+                    ProgressView(value: min(1, d["percent"].double / 100)).tint(d["percent"].double > 90 ? .sbRed : .sbAccent)
                 }
                 let dk = usage["docker"]
                 if dk.exists {
@@ -387,7 +387,7 @@ private struct MachineInspectSheet: View {
                     cleanButton("Tidy up now", kind: "tidy", id: "", ok: true)
                     cleanButton("Clear build cache", kind: "build_cache", id: "", ok: storage["build_cache"]["clean"]["ok"].bool)
                 }
-                if storage["partial"].bool { Text("Part of it couldn't be measured in time: sizes are at least these.").font(.caption).foregroundStyle(.yellow) }
+                if storage["partial"].bool { Text("Part of it couldn't be measured in time: sizes are at least these.").font(.caption).foregroundStyle(.sbYellow) }
                 ForEach(storage["images"].array, id: \.self) { im in
                     item(title: im["project_name"].string.isEmpty ? (im["names"].strings.first ?? "untagged image") : "\(im["project_name"].string) image",
                          sub: "\(im["kind"].string)\(im["current"].bool ? " · current" : "")\(im["in_use"].bool ? " · in use" : "") · frees \(Fmt.bytes(im["unique"].int64)) of \(Fmt.bytes(im["size"].int64))",
@@ -436,7 +436,7 @@ private struct MachineInspectSheet: View {
             }
         } label: {
             if cleaning == kind + id { ProgressView().controlSize(.small) }
-            else if armed { Text(Self.confirmFor(kind, about)).foregroundStyle(.red) }
+            else if armed { Text(Self.confirmFor(kind, about)).foregroundStyle(.sbRed) }
             else { Text(title) }
         }
         .controlSize(.small)

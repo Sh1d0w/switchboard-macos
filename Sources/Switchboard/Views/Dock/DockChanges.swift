@@ -51,7 +51,7 @@ struct DockChanges: View {
             }
             if !st.error.isEmpty && !st.repos.isEmpty {
                 Text("Couldn't read them again: \(Self.period(st.error)) Shown as read at \(st.readAt?.formatted(date: .omitted, time: .shortened) ?? "–").")
-                    .font(.caption).foregroundStyle(.yellow)
+                    .font(.caption).foregroundStyle(.sbYellow)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 4)
             }
             if files.isEmpty {
@@ -115,8 +115,8 @@ struct DockChanges: View {
                         Text(r["repo"].string + (n > 0 ? "  \(n)" : ""))
                             .font(.caption.weight(on ? .semibold : .regular))
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background((on ? Color.accentColor : Color.secondary).opacity(on ? 0.2 : 0.1), in: .capsule)
-                            .foregroundStyle(on ? Color.accentColor : Color.primary)
+                            .background((on ? Color.sbAccent : Color.secondary).opacity(on ? 0.2 : 0.1), in: .capsule)
+                            .foregroundStyle(on ? Color.sbAccent : Color.primary)
                     }
                     .buttonStyle(.plain)
                     .opacity(n > 0 || on ? 1 : 0.6)
@@ -193,7 +193,7 @@ struct DockDiffReview: View {
                     }
                     if truncated {
                         Text("The diff is long; it was cut short here.")
-                            .font(.caption).foregroundStyle(.yellow).padding(10)
+                            .font(.caption).foregroundStyle(.sbYellow).padding(10)
                     }
                     if !placed.outdated.isEmpty {
                         let n = placed.outdated.count
@@ -282,7 +282,7 @@ struct DockReviewComposerView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if moved {
                     Text("The code moved; this comment will attach to the old lines. Cancel it, or press + on a line to move it there (your text stays).")
-                        .font(.caption).foregroundStyle(.yellow).fixedSize(horizontal: false, vertical: true)
+                        .font(.caption).foregroundStyle(.sbYellow).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Text((box.anchor.lineEnd > box.anchor.lineStart ? "Comment on lines \(box.anchor.lineStart)–\(box.anchor.lineEnd)" : "Comment on line \(box.anchor.lineStart)")
@@ -314,7 +314,7 @@ struct DockReviewComposerView: View {
                         if empty || armedCancel { dock.composers[key] = nil; armedCancel = false; onDone() } else { armedCancel = true }
                     }
                     .keyboardShortcut(.cancelAction)
-                    .foregroundStyle(armedCancel ? Color.red : Color.primary)
+                    .foregroundStyle(armedCancel ? Color.sbRed : Color.primary)
                     .help(armedCancel ? "Esc again to discard" : "Cancel (Esc)")
                     Button("Send now") { run { await dock.sendNow(store, tid, key) } }
                         .keyboardShortcut(.return, modifiers: [.command, .shift])
@@ -329,7 +329,7 @@ struct DockReviewComposerView: View {
             }
             .padding(10)
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.5)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.sbAccent.opacity(0.5)))
         }
     }
 
@@ -450,14 +450,14 @@ struct DockReviewThread: View {
         }
         .padding(10)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(state == "draft" ? Color.yellow.opacity(0.6) : Color.secondary.opacity(0.2)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(state == "draft" ? Color.sbYellow.opacity(0.6) : Color.secondary.opacity(0.2)))
     }
 
     private var stateColor: Color {
         switch state {
-        case "draft": return .yellow
-        case "resolved": return .green
-        case "replied": return .accentColor
+        case "draft": return .sbYellow
+        case "resolved": return .sbGreen
+        case "replied": return .sbAccent
         default: return .secondary
         }
     }

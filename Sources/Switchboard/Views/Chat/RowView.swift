@@ -85,7 +85,7 @@ struct UserBubble: View {
                         }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(LinearGradient(colors: [Color.accentColor.opacity(0.18), Color.accentColor.opacity(0.11)],
+                    .background(LinearGradient(colors: [Color.sbAccent.opacity(0.18), Color.sbAccent.opacity(0.11)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18, style: .continuous))
                 }
@@ -216,7 +216,7 @@ struct IndeterminateBar: View {
     @State private var x: CGFloat = -0.3
     var body: some View {
         GeometryReader { g in
-            Capsule().fill(LinearGradient(colors: [.clear, .accentColor, .clear], startPoint: .leading, endPoint: .trailing))
+            Capsule().fill(LinearGradient(colors: [.clear, .sbAccent, .clear], startPoint: .leading, endPoint: .trailing))
                 .frame(width: g.size.width * 0.3, height: 2)
                 .offset(x: g.size.width * x)
         }
@@ -278,8 +278,8 @@ struct ToolRowView: View {
                 HStack(spacing: 6) {
                     switch row.status {
                     case "running", "pending", "in_progress": ProgressView().controlSize(.mini)
-                    case "failed": Image(systemName: "xmark").foregroundStyle(.red)
-                    default: Image(systemName: "checkmark").foregroundStyle(.green)
+                    case "failed": Image(systemName: "xmark").foregroundStyle(.sbRed)
+                    default: Image(systemName: "checkmark").foregroundStyle(.sbGreen)
                     }
                     Image(systemName: StepLine.icon(Steps.category(kind: row.payload["kind"].string, title: row.title))).foregroundStyle(.secondary)
                     Text(row.title.replacingOccurrences(of: "switchboard_", with: "switchboard · ").replacingOccurrences(of: "\n", with: " ⏎ "))
@@ -356,8 +356,8 @@ struct AgentMessageCard: View {
             if !row.saidAfter.isEmpty { SaidAfterLine(text: row.saidAfter) }
         }
         .padding(12)
-        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.2)))
+        .background(Color.sbAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.sbAccent.opacity(0.2)))
     }
 }
 
@@ -418,8 +418,8 @@ struct SystemLine: View {
 
     private var iconColor: Color {
         switch row.icon {
-        case "done": return .green
-        case "warning": return .yellow
+        case "done": return .sbGreen
+        case "warning": return .sbYellow
         default: return .secondary
         }
     }
@@ -429,12 +429,12 @@ struct ErrorRow: View {
     let text: String
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+            Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.sbRed)
             Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(10)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.sbRed.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -472,7 +472,7 @@ struct GitCard: View {
         let isPR = p["number"].exists
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: isPR ? PRStatusChips.icon(status["state"].string) : "arrow.up.circle")
-                .font(.title3).foregroundStyle(isPR ? PRStatusChips.color(status["state"].string) : Color.accentColor)
+                .font(.title3).foregroundStyle(isPR ? PRStatusChips.color(status["state"].string) : Color.sbAccent)
             VStack(alignment: .leading, spacing: 4) {
                 Text(row.title).fontWeight(.semibold)
                 Text(isPR ? "\(p["repo"].string) · \(p["title"].string)" : (p["url"].string.isEmpty ? p["repo"].string : p["url"].string))
@@ -500,13 +500,13 @@ struct PRStatusChips: View {
         HStack(spacing: 6) {
             chip(pr["draft"].bool ? "draft" : pr["state"].string, Self.color(pr["state"].string))
             switch pr["checks"].string {
-            case "passing": chip("checks pass", .green)
-            case "failing": chip("checks fail", .red)
-            case "pending": chip("checks running", .yellow)
+            case "passing": chip("checks pass", .sbGreen)
+            case "failing": chip("checks fail", .sbRed)
+            case "pending": chip("checks running", .sbYellow)
             default: EmptyView()
             }
-            if pr["conflict"].bool { chip("conflict", .red) }
-            if pr["changes_requested"].bool { chip("changes requested", .orange) }
+            if pr["conflict"].bool { chip("conflict", .sbRed) }
+            if pr["changes_requested"].bool { chip("changes requested", .sbOrange) }
             else if pr["reviews"].int > 0 { chip(pr["reviews"].int == 1 ? "1 review" : "\(pr["reviews"].int) reviews", .secondary) }
         }
     }
@@ -525,9 +525,9 @@ struct PRStatusChips: View {
     }
     static func color(_ state: String) -> Color {
         switch state {
-        case "merged": return .purple
-        case "closed": return .red
-        default: return .green
+        case "merged": return .sbPurple
+        case "closed": return .sbRed
+        default: return .sbGreen
         }
     }
 }
@@ -593,7 +593,7 @@ struct AgentCard: View {
                 }
                 if !grantWords(p).isEmpty {
                     Text(grantWords(p) + " allowed").font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.yellow.opacity(0.2), in: .capsule)
+                        .background(Color.sbYellow.opacity(0.2), in: .capsule)
                         .help("Your message allowed this, so it happens without asking (on this agent's own branch only)")
                 }
                 Spacer()
@@ -604,17 +604,17 @@ struct AgentCard: View {
                     Button("Open") { store.openChat(id) }.controlSize(.small)
                 } else {
                     switch st {
-                    case .needs: StatusCapsule(text: "Needs you", color: .red, symbol: "exclamationmark", filled: true)
-                    case .working, .starting: StatusCapsule(text: st.word, color: .accentColor, symbol: "circle.dotted")
-                    case .done: StatusCapsule(text: st.word, color: .green, symbol: "checkmark")
-                    case .error: StatusCapsule(text: st.word, color: .red, symbol: "xmark")
+                    case .needs: StatusCapsule(text: "Needs you", color: .sbRed, symbol: "exclamationmark", filled: true)
+                    case .working, .starting: StatusCapsule(text: st.word, color: .sbAccent, symbol: "circle.dotted")
+                    case .done: StatusCapsule(text: st.word, color: .sbGreen, symbol: "checkmark")
+                    case .error: StatusCapsule(text: st.word, color: .sbRed, symbol: "xmark")
                     default: StatusCapsule(text: st.word, color: .secondary)
                     }
                 }
             }
             Text(row.text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             if !todos.isEmpty {
-                ProgressView(value: Double(done), total: Double(todos.count)).tint(done == todos.count ? .green : .accentColor)
+                ProgressView(value: Double(done), total: Double(todos.count)).tint(done == todos.count ? .sbGreen : .sbAccent)
                 Text(done == todos.count ? "All steps done" : "\(done) / \(todos.count) › " + (todos.first { $0.status == "in_progress" }?.content ?? ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -626,12 +626,12 @@ struct AgentCard: View {
                 }
             } else if !working && (row.status == "reported" || row.status == "done") {
                 Label(row.status == "done" ? "Done · container and files freed" : "Reported back", systemImage: "checkmark.circle.fill")
-                    .font(.caption).foregroundStyle(.green)
+                    .font(.caption).foregroundStyle(.sbGreen)
             }
         }
         .padding(14)
-        .cardSurface(tint: st == .needs ? .red : working ? .accentColor : nil,
-                     stroke: st == .needs ? Color.red.opacity(0.55) : working ? Color.accentColor.opacity(0.5) : nil)
+        .cardSurface(tint: st == .needs ? .sbRed : working ? .sbAccent : nil,
+                     stroke: st == .needs ? Color.sbRed.opacity(0.55) : working ? Color.sbAccent.opacity(0.5) : nil)
         .scaleEffect(hover ? 1.004 : 1)
         .animation(.easeOut(duration: 0.15), value: hover)
         .contentShape(Rectangle())
@@ -781,7 +781,7 @@ struct AdviceCard: View {
         let p = row.payload
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(.purple)
+                Image(systemName: "sparkles").foregroundStyle(.sbPurple)
                 Text(p["situation"].string == "stuck" ? "Consulted the advisor: stuck" : p["situation"].string == "asked" ? "Consulted the advisor, as asked" : "Consulted the advisor on its plan")
                     .fontWeight(.semibold)
                 Spacer()
@@ -792,7 +792,7 @@ struct AdviceCard: View {
             if row.text.count > 300 { Button(all ? "Show less" : "Show all advice") { all.toggle() }.buttonStyle(.link).font(.caption) }
         }
         .padding(12)
-        .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.sbPurple.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -862,7 +862,7 @@ struct ReviewMessageCard: View {
             }
         }
         .padding(12)
-        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.sbAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: TranscriptView.column * 0.82, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -876,7 +876,7 @@ struct ReviewReplyCard: View {
             HStack {
                 Text("Replied on").foregroundStyle(.secondary)
                 Text("\(p["path"].string):\(p["line_end"].int)").font(.callout.monospaced()).foregroundStyle(.tint)
-                if p["resolved"].bool { Text("Resolved").font(.caption).foregroundStyle(.green) }
+                if p["resolved"].bool { Text("Resolved").font(.caption).foregroundStyle(.sbGreen) }
             }
             if !p["about"].string.isEmpty {
                 Text(p["about"].string.split(separator: "\n").first.map(String.init) ?? "").italic().foregroundStyle(.secondary).lineLimit(1)

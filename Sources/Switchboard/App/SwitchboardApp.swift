@@ -10,6 +10,7 @@ struct SwitchboardApp: App {
         Window("Switchboard", id: "main") {
             RootView()
                 .environment(store)
+                .tint(.sbAccent)
                 .frame(minWidth: 860, minHeight: 560)
         }
         .defaultSize(width: 1280, height: 820)
@@ -18,6 +19,7 @@ struct SwitchboardApp: App {
         Settings {
             SettingsView()
                 .environment(store)
+                .tint(.sbAccent)
         }
     }
 }

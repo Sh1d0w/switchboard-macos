@@ -121,9 +121,9 @@ struct ComposerView: View {
             .padding(.horizontal, 12).padding(.vertical, 6)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(focused ? 0.45 : 0), lineWidth: 1.5)
+                .strokeBorder(Color.sbAccent.opacity(focused ? 0.45 : 0), lineWidth: 1.5)
                 .allowsHitTesting(false).accessibilityHidden(true))
-            .shadow(color: Color.accentColor.opacity(focused ? 0.15 : 0), radius: 10, y: 2)
+            .shadow(color: Color.sbAccent.opacity(focused ? 0.15 : 0), radius: 10, y: 2)
             .animation(.easeOut(duration: 0.2), value: focused)
             hint
         }
@@ -153,14 +153,14 @@ struct ComposerView: View {
         Group {
             if chat.working && chat.draft.isEmpty && chat.files.isEmpty {
                 Button { chat.stop(tree: true) } label: {
-                    Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.red)
+                    Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.sbRed)
                 }
                 .help("Stop this chat and its agents")
                 .accessibilityLabel("Stop")
             } else {
                 Button { submit(now: false) } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
-                        .foregroundStyle(canSend ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(canSend ? Color.sbAccent : Color.secondary)
                 }
                 .disabled(!canSend)
                 .help(chat.working ? "Queue (Return) · Send now (⌘Return)" : "Send (Return)")
@@ -177,11 +177,11 @@ struct ComposerView: View {
     private var hint: some View {
         Group {
             if chat.anyFailed {
-                Text("Remove the files that couldn't be attached to send").foregroundStyle(.red)
+                Text("Remove the files that couldn't be attached to send").foregroundStyle(.sbRed)
             } else if chat.sendQueued {
                 Text("Sending once the files are uploaded…").foregroundStyle(.secondary)
             } else if goneMention {
-                Text("A mentioned model is gone: replace it to send").foregroundStyle(.red)
+                Text("A mentioned model is gone: replace it to send").foregroundStyle(.sbRed)
             } else if chat.working {
                 Text("Return queue · ⌘Return send now · ⇧Return new line").foregroundStyle(.tertiary)
             }
@@ -504,10 +504,10 @@ struct ComposerView: View {
             switch item {
             case .action(let a):
                 let armed = a.name == "clear" && model.clearArmed
-                Image(systemName: a.symbol).foregroundStyle(armed ? .orange : .secondary).frame(width: 18)
+                Image(systemName: a.symbol).foregroundStyle(armed ? .sbOrange : .secondary).frame(width: 18)
                 Text("/" + a.name).font(.body.monospaced())
                 Text(armed ? "Press Return again (or click) to clear the agent's context" : a.description)
-                    .font(.callout).foregroundStyle(armed ? .orange : .secondary).lineLimit(1)
+                    .font(.callout).foregroundStyle(armed ? .sbOrange : .secondary).lineLimit(1)
             case .skill(let s, _):
                 Image(systemName: s.source == "project" ? "wand.and.stars" : "wand.and.rays").foregroundStyle(.secondary).frame(width: 18)
                 Text("/" + s.name).font(.body.monospaced())
@@ -521,7 +521,7 @@ struct ComposerView: View {
                 Image(systemName: "cpu").foregroundStyle(.secondary).frame(width: 18)
                 Text(m.label)
                 Text(store.providerName(m.providerID)).font(.callout).foregroundStyle(.secondary)
-                if let d = disabled { Text(d).font(.caption).foregroundStyle(.orange) }
+                if let d = disabled { Text(d).font(.caption).foregroundStyle(.sbOrange) }
             case .color:
                 Image(systemName: "paintpalette").foregroundStyle(.secondary).frame(width: 18)
                 Text("Color")
@@ -536,7 +536,7 @@ struct ComposerView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(lit ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(lit ? Color.sbAccent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 7))
         .opacity({ if case .model(_, let d) = item, d != nil { return 0.5 } else { return 1 } }())
         .contentShape(Rectangle())
     }
@@ -544,7 +544,7 @@ struct ComposerView: View {
     @ViewBuilder private var pill: some View {
         let t = chat.draft
         if model.clearArmed && t.trimmingCharacters(in: .whitespaces) == "/clear" && slashWord == nil {
-            Text("Press Return again to clear the agent's context · Esc cancels").font(.caption).foregroundStyle(.orange)
+            Text("Press Return again to clear the agent's context · Esc cancels").font(.caption).foregroundStyle(.sbOrange)
         } else if slashWord == nil, t.hasPrefix("/") {
             let name = String(t.dropFirst().prefix { $0 != " " })
             if let a = ComposerAction.all.first(where: { $0.name == name }), t.trimmingCharacters(in: .whitespaces) == "/" + name {
@@ -586,16 +586,16 @@ struct AttachmentStrip: View {
                                             }.clipShape(RoundedRectangle(cornerRadius: 8))
                                         }
                                     }
-                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(f.error.isEmpty ? .clear : .red, lineWidth: 2))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(f.error.isEmpty ? .clear : .sbRed, lineWidth: 2))
                             } else {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(f.name).font(.caption).lineLimit(1).truncationMode(.middle)
-                                    if !f.error.isEmpty { Text(f.error).font(.caption2).foregroundStyle(.red).lineLimit(2) }
+                                    if !f.error.isEmpty { Text(f.error).font(.caption2).foregroundStyle(.sbRed).lineLimit(2) }
                                     else if f.uploading { ProgressView(value: f.progress).controlSize(.mini); Text("Uploading… \(Int(f.progress * 100))%").font(.caption2).foregroundStyle(.secondary) }
                                     else { Text(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file)).font(.caption2).foregroundStyle(.secondary) }
                                 }
                                 .padding(8).frame(width: 170, height: 64, alignment: .leading)
-                                .background(f.error.isEmpty ? Color.secondary.opacity(0.08) : Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                                .background(f.error.isEmpty ? Color.secondary.opacity(0.08) : Color.sbRed.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                             }
                         }
                         Button { chat.remove(f) } label: {

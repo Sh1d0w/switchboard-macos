@@ -136,7 +136,7 @@ struct FileChip: View {
         Button { if APIClient.validSha(sha) { store.openBlob(sha: sha, name: name) } } label: {
             HStack(spacing: 8) {
                 Text(ext).font(.caption2.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 34, height: 34).background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7))
+                    .frame(width: 34, height: 34).background(Color.sbAccent.gradient, in: RoundedRectangle(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name).lineLimit(1).truncationMode(.middle)
                     Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
@@ -333,7 +333,7 @@ struct DocumentViewer: View {
                     ZStack(alignment: .topLeading) {
                         Image(nsImage: img).resizable().frame(width: fit.width, height: fit.height)
                         if let b = box {
-                            Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).background(Color.accentColor.opacity(0.12))
+                            Rectangle().strokeBorder(Color.sbAccent, lineWidth: 2).background(Color.sbAccent.opacity(0.12))
                                 .frame(width: b.width * fit.width, height: b.height * fit.height)
                                 .offset(x: b.minX * fit.width, y: b.minY * fit.height)
                         }

@@ -221,7 +221,7 @@ struct ArtifactsBrowser: View {
                     if m.deleting { ProgressView().controlSize(.small) } else { Text(deleteArmed ? "Delete for good? Click again" : "Delete") }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(deleteArmed ? .red : nil)
+                .tint(deleteArmed ? .sbRed : nil)
                 .disabled(m.deleting)
             } else {
                 Text(m.rows.count >= ArtifactsBrowserModel.pageSize
@@ -288,7 +288,7 @@ struct ArtifactsBrowser: View {
         var a = AttributedString(s)
         for r in ArtifactText.highlights(s, query: m.query) {
             guard let lo = AttributedString.Index(r.lowerBound, within: a), let hi = AttributedString.Index(r.upperBound, within: a) else { continue }
-            a[lo..<hi].foregroundColor = .accentColor
+            a[lo..<hi].foregroundColor = .sbAccent
             a[lo..<hi].inlinePresentationIntent = .stronglyEmphasized
         }
         return a

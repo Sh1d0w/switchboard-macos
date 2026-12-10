@@ -69,7 +69,7 @@ struct WelcomeRestoreView: View {
             }
             if !err.isEmpty {
                 Label(err, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).textSelection(.enabled)
+                    .foregroundStyle(.sbRed).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -90,7 +90,7 @@ struct WelcomeRestoreView: View {
                 .onChange(of: address) { err = "" }
             if !warn.isEmpty {
                 Label(warn, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(.sbYellow)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -259,7 +259,7 @@ struct WelcomeRestoreView: View {
                                 Text(Timetable.date(b["created"].timeMs).formatted(date: .complete, time: .shortened))
                                 Text(newer ? "Made by a newer Switchboard (\(b["build"].string)): update this server to restore it"
                                            : "\(Self.size(b["size"].int64)) · Switchboard \(b["build"].string)")
-                                    .font(.caption).foregroundStyle(newer ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
+                                    .font(.caption).foregroundStyle(newer ? AnyShapeStyle(.sbYellow) : AnyShapeStyle(.secondary))
                             }
                             Spacer()
                             if i == 0 && !newer {
@@ -352,7 +352,7 @@ struct WelcomeRestoreView: View {
                 let done = step == .done || i < cur
                 HStack(spacing: 10) {
                     if done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.sbGreen)
                     } else if i == cur {
                         ProgressView().controlSize(.small)
                     } else {

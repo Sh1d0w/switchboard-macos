@@ -166,7 +166,7 @@ struct DockArmedButton: View {
         } label: {
             if let symbol { Label(armedAt != nil ? armedTitle : title, systemImage: symbol) } else { Text(armedAt != nil ? armedTitle : title) }
         }
-        .foregroundStyle(armedAt != nil ? Color.red : Color.primary)
-        .tint(armedAt != nil ? .red : nil)
+        .foregroundStyle(armedAt != nil ? Color.sbRed : Color.primary)
+        .tint(armedAt != nil ? .sbRed : nil)
     }
 }

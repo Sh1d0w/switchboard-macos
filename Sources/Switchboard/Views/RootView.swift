@@ -139,7 +139,7 @@ struct ToastStack: View {
             ForEach(store.toasts) { t in
                 HStack(spacing: 10) {
                     Image(systemName: t.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(t.isError ? .red : .green)
+                        .foregroundStyle(t.isError ? .sbRed : .sbGreen)
                     Text(t.text).lineLimit(3).textSelection(.enabled)
                     if let a = t.action {
                         Button(a) { t.onAction?() }.buttonStyle(.borderless)
@@ -199,7 +199,7 @@ struct TooOldView: View {
     @Environment(AppStore.self) private var store
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90").font(.system(size: 48)).foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90").font(.system(size: 48)).foregroundStyle(.sbOrange)
             if store.compat == .appTooOld {
                 Text("This app is too old for this server").font(.title2)
                 Text(store.compatMessage.isEmpty ? "Update the app to keep using this server." : store.compatMessage)
@@ -214,7 +214,7 @@ struct TooOldView: View {
                     let u = ServerUpdater.shared
                     Button(u.running ? u.progress : "Update Server") { u.start(store) }
                         .buttonStyle(.borderedProminent).disabled(u.running)
-                    if !u.error.isEmpty { Text(u.error).foregroundStyle(.red).font(.callout).frame(maxWidth: 460) }
+                    if !u.error.isEmpty { Text(u.error).foregroundStyle(.sbRed).font(.callout).frame(maxWidth: 460) }
                 }
             }
             Text("Server \(store.whoami["version"].string) · level \(store.whoami["api_min"].string)–\(store.whoami["api"].string); this app speaks level \(APIClient.clientApi)")

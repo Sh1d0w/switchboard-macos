@@ -31,7 +31,7 @@ struct DockPulls: View {
                 ForEach(DockArtifacts.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 6)
-            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 14) }
+            if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.sbRed).padding(.horizontal, 14) }
             if shown.isEmpty {
                 empty(all: all)
                 Spacer()
@@ -189,9 +189,9 @@ struct DockPRChips: View {
             chip(stateWord, Self.stateColor(pr), filled: true)
             if open && watched {
                 switch pr["checks"].string {
-                case "passing": chip("Checks passing", .green, symbol: "checkmark.circle")
-                case "failing": chip("Checks failing", .red, symbol: "xmark.circle")
-                case "pending": chip("Checks running", .yellow, symbol: "circle.dotted")
+                case "passing": chip("Checks passing", .sbGreen, symbol: "checkmark.circle")
+                case "failing": chip("Checks failing", .sbRed, symbol: "xmark.circle")
+                case "pending": chip("Checks running", .sbYellow, symbol: "circle.dotted")
                 case "none": chip("No checks", .secondary, symbol: "circle.dashed")
                 default:
                     chip("Checks unknown", .secondary, symbol: "questionmark.circle")
@@ -200,10 +200,10 @@ struct DockPRChips: View {
                 }
             }
             if open && pr["conflict"].bool {
-                chip("Conflicts", .red, symbol: "exclamationmark.triangle")
+                chip("Conflicts", .sbRed, symbol: "exclamationmark.triangle")
                     .help("The branch conflicts with \(pr["base"].string.isEmpty ? "its target" : pr["base"].string): the agent is asked to merge it in.")
             }
-            if open && pr["changes_requested"].bool { chip("Changes requested", .yellow, symbol: "text.bubble") }
+            if open && pr["changes_requested"].bool { chip("Changes requested", .sbYellow, symbol: "text.bubble") }
             if pr["reviews"].int > 0 {
                 chip(pr["reviews"].int == 1 ? "1 review" : "\(pr["reviews"].int) reviews", .secondary)
                     .help("Reviews and review comments so far")
@@ -238,9 +238,9 @@ struct DockPRChips: View {
     static func stateColor(_ pr: JSON) -> Color {
         if pr["draft"].bool && pr["state"].string == "open" { return .secondary }
         switch pr["state"].string {
-        case "merged": return .purple
-        case "closed": return .red
-        default: return .green
+        case "merged": return .sbPurple
+        case "closed": return .sbRed
+        default: return .sbGreen
         }
     }
 
@@ -260,11 +260,11 @@ struct DockPRChips: View {
     /// The one status glyph a request shows (overview rows), worst first.
     static func glyph(_ pr: JSON) -> (symbol: String, word: String, color: Color)? {
         switch DockRules.prSeverity(pr) {
-        case 0: return ("exclamationmark.triangle", "Conflicts", .red)
-        case 1: return ("text.bubble", "Changes requested", .yellow)
-        case 2: return ("xmark.circle", "Checks failing", .red)
-        case 3: return ("circle.dotted", "Checks running", .yellow)
-        case 4: return ("checkmark.circle", "Checks passing", .green)
+        case 0: return ("exclamationmark.triangle", "Conflicts", .sbRed)
+        case 1: return ("text.bubble", "Changes requested", .sbYellow)
+        case 2: return ("xmark.circle", "Checks failing", .sbRed)
+        case 3: return ("circle.dotted", "Checks running", .sbYellow)
+        case 4: return ("checkmark.circle", "Checks passing", .sbGreen)
         default: return nil
         }
     }

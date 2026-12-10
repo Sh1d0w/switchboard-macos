@@ -18,7 +18,7 @@ struct ServerPane: View {
             Section {
                 LabeledContent {
                     Label(store.connected ? "Online" : "Not reachable", systemImage: store.connected ? "checkmark.circle.fill" : "wifi.slash")
-                        .foregroundStyle(store.connected ? .green : .red)
+                        .foregroundStyle(store.connected ? .sbGreen : .sbRed)
                 } label: {
                     Text(remote ? "Connected to a server" : "Connected to this computer's server")
                 }
@@ -39,7 +39,7 @@ struct ServerPane: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 if !store.connectionError.isEmpty && !store.connected {
-                    Text(store.connectionError).font(.callout).foregroundStyle(.red)
+                    Text(store.connectionError).font(.callout).foregroundStyle(.sbRed)
                 }
             }
 
@@ -101,7 +101,7 @@ struct ServerPane: View {
                 if !text.isEmpty {
                     HStack(alignment: .top) {
                         Image(systemName: offer == .tooOld ? "exclamationmark.triangle.fill" : "arrow.up.circle.fill")
-                            .foregroundStyle(offer == .tooOld ? .red : .accentColor)
+                            .foregroundStyle(offer == .tooOld ? .sbRed : .sbAccent)
                         Text(text).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -121,8 +121,8 @@ struct ServerPane: View {
                     }
                 }
             }
-            if !updater.error.isEmpty { Text(updater.error).foregroundStyle(.red).textSelection(.enabled) }
-            if !updater.done.isEmpty { Label(updater.done, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            if !updater.error.isEmpty { Text(updater.error).foregroundStyle(.sbRed).textSelection(.enabled) }
+            if !updater.done.isEmpty { Label(updater.done, systemImage: "checkmark.circle.fill").foregroundStyle(.sbGreen) }
         }
     }
 
@@ -150,7 +150,7 @@ struct ServerPane: View {
                     Text("Where the server takes connections. A mesh listener accepts only its interface's own networks.").font(.caption).foregroundStyle(.secondary)
                     ForEach(Array(net["listeners"].array.enumerated()), id: \.offset) { _, l in
                         HStack(alignment: .top) {
-                            Image(systemName: l["up"].bool ? "circle.fill" : "circle").foregroundStyle(l["up"].bool ? .green : .red).font(.caption2).padding(.top, 4)
+                            Image(systemName: l["up"].bool ? "circle.fill" : "circle").foregroundStyle(l["up"].bool ? .sbGreen : .sbRed).font(.caption2).padding(.top, 4)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(l["kind"].string == "loopback" ? "Loopback (this computer)" : "Interface \(l["interface"].string)")
                                 if !l["addresses"].strings.isEmpty {
@@ -159,7 +159,7 @@ struct ServerPane: View {
                                 if !l["sources"].strings.isEmpty {
                                     Text("From \(l["sources"].strings.joined(separator: ", ")) only").font(.caption).foregroundStyle(.secondary)
                                 }
-                                if !l["error"].string.isEmpty { Text(l["error"].string).font(.caption).foregroundStyle(.red) }
+                                if !l["error"].string.isEmpty { Text(l["error"].string).font(.caption).foregroundStyle(.sbRed) }
                             }
                         }
                     }

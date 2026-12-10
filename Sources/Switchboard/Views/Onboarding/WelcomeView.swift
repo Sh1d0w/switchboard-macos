@@ -49,13 +49,13 @@ struct WelcomeView: View {
             HStack(alignment: .top, spacing: 10) {
                 OnbChoiceCard(symbol: "terminal.fill", title: "Set one up over SSH",
                               text: "On a Linux computer you can reach with your SSH key. Recommended.",
-                              on: way == .ssh, tint: .purple) { way = .ssh }
+                              on: way == .ssh, tint: .sbPurple) { way = .ssh }
                 OnbChoiceCard(symbol: "server.rack", title: "Connect to my server",
                               text: "One already running on your mesh.",
-                              on: way == .connect, tint: .blue) { way = .connect }
+                              on: way == .connect, tint: .sbBlue) { way = .connect }
                 OnbChoiceCard(symbol: "book.pages.fill", title: "Set it up by hand",
                               text: "Download swbctl and run it on the server yourself.",
-                              on: way == .manual, tint: .orange) { way = .manual }
+                              on: way == .manual, tint: .sbOrange) { way = .manual }
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -88,7 +88,7 @@ struct WelcomeView: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 84, height: 84)
-                .shadow(color: .accentColor.opacity(0.35), radius: 18, y: 6)
+                .shadow(color: .sbAccent.opacity(0.35), radius: 18, y: 6)
                 .accessibilityHidden(true)
             Text("Welcome to Switchboard")
                 .font(.system(size: 34, weight: .bold, design: .rounded))
@@ -125,7 +125,7 @@ struct WelcomeView: View {
             }
             if !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.sbRed)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

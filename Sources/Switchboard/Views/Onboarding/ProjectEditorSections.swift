@@ -58,7 +58,7 @@ extension ProjectEditor {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: problem.isEmpty ? (conn != nil ? "folder" : "arrow.triangle.branch") : "exclamationmark.triangle.fill")
-                    .foregroundStyle(problem.isEmpty ? (conn?.kind == "gitlab" ? Color.orange : Color.secondary) : Color.yellow)
+                    .foregroundStyle(problem.isEmpty ? (conn?.kind == "gitlab" ? Color.sbOrange : Color.secondary) : Color.sbYellow)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -84,7 +84,7 @@ extension ProjectEditor {
             }
             if !problem.isEmpty {
                 Label(problem, systemImage: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.yellow)
+                    .font(.callout).foregroundStyle(.sbYellow)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -104,7 +104,7 @@ extension ProjectEditor {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: st == "failed" ? "xmark.circle.fill" : "shippingbox.fill")
-                                .foregroundStyle(st == "ready" ? Color.green : st == "failed" ? .red : .secondary)
+                                .foregroundStyle(st == "ready" ? Color.sbGreen : st == "failed" ? .sbRed : .secondary)
                         }
                     }
                     .frame(width: 22)
@@ -225,7 +225,7 @@ extension ProjectEditor {
             OnbCodeEditor(text: $draft.envText, placeholder: "NAME=value", minHeight: 90)
             if !draft.envProblem.isEmpty {
                 Label("Not NAME=value: \(draft.envProblem)", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(.sbYellow)
             }
         } header: {
             VStack(alignment: .leading, spacing: 2) {
@@ -264,11 +264,11 @@ extension ProjectEditor {
                 }
                 ForEach(secrets, id: \.self) { s in
                     HStack(spacing: 10) {
-                        IconTile(symbol: "key.fill", color: .yellow, size: 24)
+                        IconTile(symbol: "key.fill", color: .sbYellow, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Text(s["name"].string).font(.body.monospaced())
-                                OnbChip(text: s["scope"].string, tint: .accentColor)
+                                OnbChip(text: s["scope"].string, tint: .sbAccent)
                             }
                             Text(Self.scopeWords[s["scope"].string] ?? "").font(.caption).foregroundStyle(.secondary)
                         }
@@ -468,7 +468,7 @@ extension ProjectEditor {
                                 if on { draft.allowPresets.removeAll { $0 == n } } else { draft.allowPresets.append(n) }
                             } label: {
                                 OnbChip(text: String(n.dropFirst()), symbol: on ? "checkmark" : "plus",
-                                        tint: on ? .accentColor : .secondary, filled: on)
+                                        tint: on ? .sbAccent : .secondary, filled: on)
                             }
                             .buttonStyle(.plain)
                             .help((presets[n] ?? []).joined(separator: ", "))
@@ -514,7 +514,7 @@ extension ProjectEditor {
                 ForEach(servers, id: \.self) { s in
                     let on = s["enabled"].bool
                     HStack(spacing: 10) {
-                        IconTile(symbol: "powerplug.fill", color: on ? .green : .gray, size: 24)
+                        IconTile(symbol: "powerplug.fill", color: on ? .sbGreen : .gray, size: 24)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(s["name"].string)
                             Text(mcpSubtitle(s)).font(.caption).foregroundStyle(.secondary)
@@ -584,16 +584,16 @@ extension ProjectEditor {
             if fits.isEmpty {
                 Label("No machine has these labels yet: chats won't start until one does (Settings → Machines).",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
+                    .foregroundStyle(.sbYellow)
             }
             ForEach(store.machines) { m in
                 let ok = want.allSatisfy { m.labels.contains($0) }
                 HStack(spacing: 10) {
                     Image(systemName: m.id == "local" ? "server.rack" : "desktopcomputer")
-                        .foregroundStyle(ok ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(ok ? Color.sbAccent : Color.secondary)
                         .frame(width: 22)
                         .overlay(alignment: .bottomTrailing) {
-                            Circle().fill(m.online ? Color.green : .red).frame(width: 6, height: 6)
+                            Circle().fill(m.online ? Color.sbGreen : .sbRed).frame(width: 6, height: 6)
                                 .accessibilityLabel(m.online ? "online" : "offline")
                         }
                     VStack(alignment: .leading, spacing: 2) {
@@ -602,11 +602,11 @@ extension ProjectEditor {
                         if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
                     }
                     ForEach(m.labels, id: \.self) { l in
-                        OnbChip(text: l, tint: want.contains(l) ? .accentColor : .secondary, filled: want.contains(l))
+                        OnbChip(text: l, tint: want.contains(l) ? .sbAccent : .secondary, filled: want.contains(l))
                     }
                     Spacer()
                     OnbChip(text: ok ? "Runs its chats" : "Lacks a label", symbol: ok ? "checkmark" : "minus",
-                            tint: ok ? .green : .secondary)
+                            tint: ok ? .sbGreen : .secondary)
                 }
             }
         } header: {
@@ -654,7 +654,7 @@ extension ProjectEditor {
             }
             ForEach(mine) { a in
                 HStack(spacing: 10) {
-                    IconTile(symbol: "calendar.badge.clock", color: a.enabled ? .orange : .gray, size: 24)
+                    IconTile(symbol: "calendar.badge.clock", color: a.enabled ? .sbOrange : .gray, size: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(a.name)
@@ -725,6 +725,6 @@ extension ProjectEditor {
             }
             .padding(.vertical, 4)
         }
-        .listRowBackground(Color.red.opacity(0.06))
+        .listRowBackground(Color.sbRed.opacity(0.06))
     }
 }

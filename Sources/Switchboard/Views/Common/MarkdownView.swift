@@ -129,14 +129,14 @@ enum MDConvert {
         case let l as Markdown.Link:
             var a = base
             if let d = l.destination, let u = URL(string: d) { a.link = u }
-            a.foregroundColor = .accentColor
+            a.foregroundColor = .sbAccent
             return inline(l.children, a)
         case let img as Markdown.Image:
             // pictures in agent markdown are never fetched: a link to the source instead
             var a = base
             let src = img.source ?? ""
             if let u = URL(string: src) { a.link = u }
-            a.foregroundColor = .accentColor
+            a.foregroundColor = .sbAccent
             let name = URL(string: src)?.lastPathComponent ?? ""
             return AttributedString("▣ " + (name.isEmpty ? "image" : name), attributes: a)
         case let h as InlineHTML: return AttributedString(h.rawHTML, attributes: base)
@@ -183,7 +183,7 @@ struct BlockView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Group {
                             if let check = item.check {
-                                Image(systemName: check ? "checkmark.square.fill" : "square").foregroundStyle(check ? Color.accentColor : .secondary)
+                                Image(systemName: check ? "checkmark.square.fill" : "square").foregroundStyle(check ? Color.sbAccent : .secondary)
                             } else {
                                 Text(ordered ? "\(start + i)." : "•").monospacedDigit().foregroundStyle(.secondary)
                             }

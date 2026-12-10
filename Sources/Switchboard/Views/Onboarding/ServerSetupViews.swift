@@ -49,7 +49,7 @@ struct RemoteSetupView: View {
                 note("The server listens only on that interface, over plain http that the mesh encrypts.", "lock.shield")
             }
             if !setup.formProblem.isEmpty {
-                Label(setup.formProblem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+                Label(setup.formProblem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.sbOrange).font(.callout)
             }
             HStack {
                 note("Needs: a Linux computer with systemd (64-bit Intel/AMD or ARM) that accepts your SSH key.", "info.circle")
@@ -73,7 +73,7 @@ struct RemoteSetupView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 IconTile(symbol: setup.run.finished ? "checkmark" : setup.problem.isEmpty && setup.run.error.isEmpty ? "terminal.fill" : "exclamationmark",
-                         color: setup.run.finished ? .green : setup.problem.isEmpty && setup.run.error.isEmpty ? .purple : .red, size: 30)
+                         color: setup.run.finished ? .sbGreen : setup.problem.isEmpty && setup.run.error.isEmpty ? .sbPurple : .sbRed, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(setup.run.finished ? "Your server is ready" : "Setting up \(setup.target)").font(.headline)
                     Text(setup.run.version.isEmpty ? "Switchboard \(SwbctlRelease.version)" : "swbctl \(setup.run.version)")
@@ -94,14 +94,14 @@ struct RemoteSetupView: View {
 
             if setup.sudoAsked { SudoPrompt(target: setup.target) { setup.sendSudo($0) } }
             if let url = setup.run.authURL {
-                callout(.blue, "person.badge.key.fill", "Sign this computer in to your network",
+                callout(.sbBlue, "person.badge.key.fill", "Sign this computer in to your network",
                         "Open the link, sign in and approve the computer; the setup carries on by itself.") {
                     Button { store.openLink(url) } label: { Label("Open Sign-in Link", systemImage: "arrow.up.right.square") }
                         .buttonStyle(.borderedProminent)
                 }
             }
             if let sign = setup.run.sign {
-                callout(.orange, "lock.shield.fill", "Tailnet Lock: sign the new computer",
+                callout(.sbOrange, "lock.shield.fill", "Tailnet Lock: sign the new computer",
                         "Run this on one of your signing devices\(sign.peer.isEmpty ? "" : " for \(sign.peer)"); the setup waits up to 30 minutes.") {
                     VStack(alignment: .leading, spacing: 8) {
                         WelcomeCommand(text: sign.command)
@@ -112,7 +112,7 @@ struct RemoteSetupView: View {
                 }
             }
             if !setup.run.resultURL.isEmpty {
-                callout(.green, "checkmark.seal.fill", "Ready at \(setup.run.resultURL)",
+                callout(.sbGreen, "checkmark.seal.fill", "Ready at \(setup.run.resultURL)",
                         setup.run.network.isEmpty ? "" : "Reached over \(setup.run.network).") {
                     VStack(alignment: .leading, spacing: 8) {
                         Button { connect(setup.run.resultURL) } label: { Label("Connect", systemImage: "arrow.right.circle.fill").padding(.horizontal, 6) }
@@ -129,7 +129,7 @@ struct RemoteSetupView: View {
             }
             let problem = setup.run.error.isEmpty ? setup.problem : setup.run.error
             if !problem.isEmpty {
-                callout(.red, "exclamationmark.triangle.fill", "The setup stopped", problem) {
+                callout(.sbRed, "exclamationmark.triangle.fill", "The setup stopped", problem) {
                     HStack {
                         Button { setup.start() } label: { Label(setup.run.resumable ? "Continue" : "Try Again", systemImage: "arrow.clockwise") }
                         Button("Change Settings") { setup.reset() }
@@ -169,9 +169,9 @@ private struct StepRow: View {
             Group {
                 switch state {
                 case "run": ProgressView().controlSize(.small)
-                case "ok": Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .green)
+                case "ok": Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .sbGreen)
                 case "skip": Image(systemName: "minus.circle.fill").foregroundStyle(.white, .gray)
-                case "fail": Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .red)
+                case "fail": Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .sbRed)
                 default: Image(systemName: "circle.dashed").foregroundStyle(.tertiary)
                 }
             }
@@ -184,7 +184,7 @@ private struct StepRow: View {
                     Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(warnings, id: \.self) { w in
-                    Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                    Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.sbOrange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -204,7 +204,7 @@ private struct SudoPrompt: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            SoftIcon(symbol: "key.fill", color: .orange, size: 32)
+            SoftIcon(symbol: "key.fill", color: .sbOrange, size: 32)
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(target) needs its sudo password").font(.headline)
                 Text("To install what's missing. It goes to that computer over SSH and isn't stored.")
@@ -218,7 +218,7 @@ private struct SudoPrompt: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .cardSurface(radius: 12, tint: .orange, stroke: Color.orange.opacity(0.35))
+        .cardSurface(radius: 12, tint: .sbOrange, stroke: Color.sbOrange.opacity(0.35))
     }
 
     private func submit() {
@@ -293,7 +293,7 @@ struct ManualSetupView: View {
                 .font(.system(.callout, design: .rounded).weight(.bold))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-                .background(Color.orange.gradient, in: Circle())
+                .background(Color.sbOrange.gradient, in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.headline)

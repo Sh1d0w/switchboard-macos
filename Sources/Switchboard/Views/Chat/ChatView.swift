@@ -101,7 +101,7 @@ struct ChatHeader: View {
                         Label(m.testing ? "testing model" : "model untested", systemImage: m.testing ? "hourglass" : "exclamationmark.circle")
                             .font(.caption)
                     }
-                    .buttonStyle(.bordered).tint(.yellow).controlSize(.small)
+                    .buttonStyle(.bordered).tint(.sbYellow).controlSize(.small)
                     .disabled(m.testing)
                     .help("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
                 }
@@ -164,10 +164,10 @@ struct StatusPill: View {
 
     private func tint(_ s: AgentState) -> Color {
         switch s {
-        case .needs, .error: return .red
-        case .queued: return .yellow
-        case .done: return .green
-        case .working, .starting: return .accentColor
+        case .needs, .error: return .sbRed
+        case .queued: return .sbYellow
+        case .done: return .sbGreen
+        case .working, .starting: return .sbAccent
         default: return .secondary
         }
     }
@@ -228,7 +228,7 @@ struct ContextGauge: View {
 
     var body: some View {
         let used = min(1, Double(stats.context) / Double(max(1, stats.limit)))
-        let tint: Color = used > 0.85 ? .red : used > 0.6 ? .yellow : .accentColor
+        let tint: Color = used > 0.85 ? .sbRed : used > 0.6 ? .sbYellow : .sbAccent
         HStack(spacing: 6) {
             ZStack(alignment: .leading) {
                 Capsule().fill(.quaternary)
@@ -260,11 +260,11 @@ struct ContextPanel: View {
     static let categories: [(key: String, name: String, color: Color)] = [
         ("system", "System prompt", Color.primary.opacity(0.25)),
         ("instructions", "Instructions (AGENTS.md, memory)", Color.primary.opacity(0.45)),
-        ("agent_tools", "Agent tools", Color.cyan),
-        ("mcp_tools", "Switchboard & MCP tools", Color.cyan.opacity(0.55)),
+        ("agent_tools", "Agent tools", Color.sbCyan),
+        ("mcp_tools", "Switchboard & MCP tools", Color.sbCyan.opacity(0.55)),
         ("conversation", "Conversation", Color.primary.opacity(0.7)),
-        ("tool_results", "Tool results", Color.green),
-        ("output", "Last answer", Color.pink),
+        ("tool_results", "Tool results", Color.sbGreen),
+        ("output", "Last answer", Color.sbPink),
     ]
 
     var body: some View {
@@ -282,7 +282,7 @@ struct ContextPanel: View {
                     Capsule().fill(.quaternary)
                     Capsule().fill(tint).frame(width: max(6, g.size.width * used))
                     if stats.compactAt > 0 {
-                        Rectangle().fill(.yellow).frame(width: 2)
+                        Rectangle().fill(.sbYellow).frame(width: 2)
                             .offset(x: g.size.width * min(1, Double(stats.compactAt) / Double(max(1, stats.limit))))
                     }
                 }
@@ -435,7 +435,7 @@ struct DoneBanner: View {
             }
         }
         .padding(12)
-        .background(Color.yellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.sbYellow.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
 }

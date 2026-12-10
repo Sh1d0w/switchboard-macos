@@ -86,7 +86,7 @@ struct ExportPane: View {
                 }
                 if let saved {
                     HStack {
-                        Label("Saved \(saved.lastPathComponent)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Label("Saved \(saved.lastPathComponent)", systemImage: "checkmark.circle.fill").foregroundStyle(.sbGreen)
                         Spacer()
                         Button("Show in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
                     }

@@ -86,7 +86,7 @@ struct BackupsPane: View {
                 storedSection
             }
             if !v["warning"].string.isEmpty && mode.isEmpty {
-                Section { Label(v["warning"].string, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.yellow) }
+                Section { Label(v["warning"].string, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.sbYellow) }
             }
             if v["empty"].bool && mode.isEmpty {
                 Section {
@@ -147,7 +147,7 @@ struct BackupsPane: View {
             if !testResult.isEmpty {
                 Label(testResult == "ok" ? "Connected: it can write, list, read and delete there." : testResult,
                       systemImage: testResult == "ok" ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                    .foregroundStyle(testResult == "ok" ? .green : .red)
+                    .foregroundStyle(testResult == "ok" ? .sbGreen : .sbRed)
             }
             HStack {
                 Button("Test connection", systemImage: "powerplug") { test() }.disabled(!form.complete || busy)
@@ -180,7 +180,7 @@ struct BackupsPane: View {
         Section {
             HStack(alignment: .top) {
                 Image(systemName: !s["enabled"].bool ? "pause.circle" : st["last_failure"].exists && !st["last_success"].exists ? "xmark.octagon" : "checkmark.icloud")
-                    .font(.title2).foregroundStyle(s["enabled"].bool ? .green : .secondary)
+                    .font(.title2).foregroundStyle(s["enabled"].bool ? .sbGreen : .secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(!s["enabled"].bool ? "Backups are off"
                          : running && job["kind"].string == "backup" ? "Backing up…"
@@ -198,10 +198,10 @@ struct BackupsPane: View {
             }
             if running { jobProgress }
             if st["last_failure"].exists && (st["last_failure"]["at"].int64 > st["last_success"]["at"].int64) {
-                Text("Last failure \(Fmt.ago(st["last_failure"]["at"].int64)): \(st["last_failure"]["error"].string)").font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                Text("Last failure \(Fmt.ago(st["last_failure"]["at"].int64)): \(st["last_failure"]["error"].string)").font(.caption).foregroundStyle(.sbRed).textSelection(.enabled)
             }
             if !st["last_success"]["skipped"].strings.isEmpty {
-                Text("Not copied: \(st["last_success"]["skipped"].strings.joined(separator: ", "))").font(.caption).foregroundStyle(.yellow)
+                Text("Not copied: \(st["last_success"]["skipped"].strings.joined(separator: ", "))").font(.caption).foregroundStyle(.sbYellow)
             }
         }
     }
@@ -266,14 +266,14 @@ struct BackupsPane: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack {
                             Text(Fmt.when(b["created"].timeMs))
-                            if i == 0 { Tag(text: "latest", color: .accentColor) }
+                            if i == 0 { Tag(text: "latest", color: .sbAccent) }
                         }
                         Text("\(Fmt.bytes(b["size"].int64)) · Switchboard \(b["build"].string)").font(.caption).foregroundStyle(.secondary)
                         if checking {
                             Text("Checking… \(job["total"].int64 > 0 ? Int(100 * job["done"].double / job["total"].double) : 0)%").font(.caption).foregroundStyle(.secondary)
                         } else if let r = checked {
                             Text(r["error"].string.isEmpty ? "All \(r["result"]["files"].int) files check out" : r["error"].string)
-                                .font(.caption).foregroundStyle(r["error"].string.isEmpty ? .green : .red)
+                                .font(.caption).foregroundStyle(r["error"].string.isEmpty ? .sbGreen : .sbRed)
                         }
                     }
                     Spacer()
@@ -399,7 +399,7 @@ private struct RestoreSection: View {
                         VStack(alignment: .leading) {
                             Text(Fmt.when(b["created"].timeMs) + (i == 0 ? "  (latest)" : ""))
                             Text(newer ? "Made by a newer Switchboard (\(b["build"].string)): update this server to restore it"
-                                 : "\(Fmt.bytes(b["size"].int64)) · Switchboard \(b["build"].string)").font(.caption).foregroundStyle(newer ? .yellow : .secondary)
+                                 : "\(Fmt.bytes(b["size"].int64)) · Switchboard \(b["build"].string)").font(.caption).foregroundStyle(newer ? .sbYellow : .secondary)
                         }
                         .tag(b["name"].string)
                     }
@@ -413,7 +413,7 @@ private struct RestoreSection: View {
             default:
                 if step == "done" {
                     Label("Restored. Chats come back stopped and start again from their branches when you message them; project images rebuild on first use.", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(.sbGreen)
                     HStack { Spacer(); Button("Done", action: onClose) }
                 } else {
                     Text(job["phase"].string == "restarting" ? "Starting the server with the restored data" : "Downloading, decrypting and checking every file")

@@ -46,7 +46,7 @@ struct NotificationsPane: View {
                 }
                 if Bundle.main.bundleIdentifier == nil && mode == "both" {
                     Text("Notifications need the app bundle; run from a terminal, only the sound plays.")
-                        .font(.caption).foregroundStyle(.yellow)
+                        .font(.caption).foregroundStyle(.sbYellow)
                 }
             }
         }

@@ -77,12 +77,12 @@ private struct GitHostsSection: View {
     }
 
     private func expiryText(_ c: GitConnection) -> (String, Color)? {
-        if !c.raw["ready"].bool && c.raw["auth"].string == "pat" { return ("Token not accepted", .red) }
+        if !c.raw["ready"].bool && c.raw["auth"].string == "pat" { return ("Token not accepted", .sbRed) }
         switch c.raw["expiry"].string {
-        case "expired": return ("Token expired", .red)
+        case "expired": return ("Token expired", .sbRed)
         case "soon":
             let days = Int(((Double(c.expires ?? 0) - Date().timeIntervalSince1970) / 86400).rounded(.up))
-            return (days <= 1 ? "Expires within a day" : "Expires in \(days) days", .yellow)
+            return (days <= 1 ? "Expires within a day" : "Expires in \(days) days", .sbYellow)
         default: return nil
         }
     }
@@ -92,7 +92,7 @@ private struct GitHostsSection: View {
         let ready = c.raw["ready"].bool
         let repos = repoCounts[c.id]
         return HStack(spacing: 10) {
-            Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ready ? .green : .yellow)
+            Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ready ? .sbGreen : .sbYellow)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(c.name.isEmpty ? c.account : c.name).fontWeight(.medium)
@@ -101,7 +101,7 @@ private struct GitHostsSection: View {
                 Text([c.kind == "gitlab" ? c.baseURL : (pat ? "Fine-grained token" : "GitHub App"),
                       !ready ? (c.raw["error"].string.isEmpty ? "Finish setup: choose repositories" : c.raw["error"].string)
                         : repos.map { $0 == 1 ? "1 repository" : "\($0) repositories" } ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(ready ? Color.secondary : Color.yellow).lineLimit(2)
+                    .font(.caption).foregroundStyle(ready ? Color.secondary : Color.sbYellow).lineLimit(2)
             }
             Spacer()
             if let (t, col) = expiryText(c) {
@@ -178,7 +178,7 @@ private struct RenameConnectionSheet: View {
         Form {
             Section("Rename \(conn.name)") {
                 TextField("Name", text: $name, prompt: Text("Name, e.g. Work")).onSubmit(save)
-                if !problem.isEmpty && !name.isEmpty { Text(problem).font(.caption).foregroundStyle(.yellow) }
+                if !problem.isEmpty && !name.isEmpty { Text(problem).font(.caption).foregroundStyle(.sbYellow) }
             }
             ErrorLine(text: $err)
         }
@@ -238,7 +238,7 @@ private struct PermissionList: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(rows, id: \.0) { r in
                 HStack(alignment: .firstTextBaseline) {
-                    Image(systemName: "checkmark").foregroundStyle(.green).font(.caption)
+                    Image(systemName: "checkmark").foregroundStyle(.sbGreen).font(.caption)
                     Text(r.0).fontWeight(.medium)
                     Text(r.1).foregroundStyle(.secondary)
                 }
@@ -264,7 +264,7 @@ private struct AddGitHubSheet: View {
             if step == 1 {
                 Section {
                     TextField("Name", text: $name, prompt: Text("Name, e.g. Work"))
-                    if !problem.isEmpty && !name.isEmpty { Text(problem).font(.caption).foregroundStyle(.yellow) }
+                    if !problem.isEmpty && !name.isEmpty { Text(problem).font(.caption).foregroundStyle(.sbYellow) }
                     Picker("How it signs in", selection: $auth) {
                         Text("GitHub App (recommended)").tag("app")
                         Text("Fine-grained token").tag("pat")

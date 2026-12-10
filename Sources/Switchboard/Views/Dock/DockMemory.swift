@@ -47,7 +47,7 @@ struct DockMemory: View {
                     if !Task.isCancelled { await search() }
                 }
             if !error.isEmpty {
-                Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal, 14).textSelection(.enabled)
+                Text(error).font(.caption).foregroundStyle(.sbRed).padding(.horizontal, 14).textSelection(.enabled)
             }
             List {
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -75,7 +75,7 @@ struct DockMemory: View {
                                 Text(p).lineLimit(1).truncationMode(.middle)
                             } icon: {
                                 Image(systemName: DockRules.memoryIcon(p))
-                                    .foregroundStyle(p == "RULES.md" ? Color.accentColor : Color.secondary)
+                                    .foregroundStyle(p == "RULES.md" ? Color.sbAccent : Color.secondary)
                             }
                             .contentShape(Rectangle())
                         }
@@ -164,7 +164,7 @@ struct DockMemoryFile: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             Divider()
             if !error.isEmpty {
-                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                Text(error).font(.caption).foregroundStyle(.sbRed).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.top, 6)
             }
             if editing {

@@ -125,7 +125,7 @@ struct PulseDots: View {
     var body: some View {
         HStack(spacing: 3) {
             ForEach(0..<3, id: \.self) { i in
-                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                Circle().fill(Color.sbAccent).frame(width: 5, height: 5)
                     .offset(y: phase == i ? -3 : 0)
             }
         }
@@ -183,7 +183,7 @@ struct StartCard: View {
                     let cur = steps.firstIndex(of: s.phase) ?? 0
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, ph in
                         HStack(spacing: 8) {
-                            if i < cur { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                            if i < cur { Image(systemName: "checkmark.circle.fill").foregroundStyle(.sbGreen) }
                             else if i == cur { ProgressView().controlSize(.mini) }
                             else { Image(systemName: "circle").foregroundStyle(.quaternary) }
                             Text(StartWords.line(ph, s)).foregroundStyle(i == cur ? .primary : .secondary)
@@ -266,12 +266,12 @@ struct PlanPanel: View {
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        IconTile(symbol: plan.team ? "person.2.fill" : "checklist", color: done == total ? .green : .accentColor, size: 24)
+                        IconTile(symbol: plan.team ? "person.2.fill" : "checklist", color: done == total ? .sbGreen : .sbAccent, size: 24)
                         Text(plan.team ? "Agents" : "Plan").font(.headline)
                         Spacer()
                         Text(done == total ? "All \(total) done" : "\(done) of \(total) done").font(.caption).foregroundStyle(.secondary)
                     }
-                    ProgressView(value: Double(done), total: Double(total)).tint(done == total ? .green : .accentColor)
+                    ProgressView(value: Double(done), total: Double(total)).tint(done == total ? .sbGreen : .sbAccent)
                     let rows = VStack(alignment: .leading, spacing: 6) {
                         ForEach(plan.items) { item in TodoRow(item: item, team: plan.team) }
                     }
@@ -295,7 +295,7 @@ struct ProgressRing: View {
     var body: some View {
         ZStack {
             Circle().stroke(.quaternary, lineWidth: 2.5)
-            Circle().trim(from: 0, to: value).stroke(value >= 1 ? Color.green : Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            Circle().trim(from: 0, to: value).stroke(value >= 1 ? Color.sbGreen : Color.sbAccent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 14, height: 14)
@@ -313,12 +313,12 @@ struct TodoRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Group {
                 switch item.status {
-                case "completed": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).transition(.scale)
+                case "completed": Image(systemName: "checkmark.circle.fill").foregroundStyle(.sbGreen).transition(.scale)
                 case "cancelled": Image(systemName: "circle.slash").foregroundStyle(.secondary)
                 case "in_progress":
                     ZStack {
-                        Circle().stroke(Color.accentColor, lineWidth: 1.5).frame(width: 12, height: 12)
-                        Circle().fill(Color.accentColor).frame(width: 5, height: 5).opacity(pulse ? 1 : 0.3)
+                        Circle().stroke(Color.sbAccent, lineWidth: 1.5).frame(width: 12, height: 12)
+                        Circle().fill(Color.sbAccent).frame(width: 5, height: 5).opacity(pulse ? 1 : 0.3)
                     }
                     .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = true } }
                 default: Image(systemName: "circle").foregroundStyle(.secondary)
@@ -332,7 +332,7 @@ struct TodoRow: View {
                 .lineLimit(3)
         }
         .padding(.vertical, 2).padding(.horizontal, 4)
-        .background(item.status == "in_progress" ? Color.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(item.status == "in_progress" ? Color.sbAccent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture { if team, store.threads[item.id] != nil { store.openChat(item.id) } }
         .accessibilityElement(children: .combine)

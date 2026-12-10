@@ -19,8 +19,8 @@ struct QuestionCard: View {
             if !row.saidAfter.isEmpty { SaidAfterLine(text: row.saidAfter) }
         }
         .padding(14)
-        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(pending ? Color.accentColor.opacity(0.5) : .clear))
+        .background(Color.sbAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(pending ? Color.sbAccent.opacity(0.5) : .clear))
     }
 }
 
@@ -130,13 +130,13 @@ struct AskCard: View {
     private func optionRow(_ o: JSON, checked: Bool, radio: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: radio ? (checked ? "largecircle.fill.circle" : "circle") : (checked ? "checkmark.square.fill" : "square"))
-                .foregroundStyle(checked ? Color.accentColor : .secondary)
+                .foregroundStyle(checked ? Color.sbAccent : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(o["label"].string).fontWeight(.medium)
                     if o["recommended"].bool {
                         Text("Recommended").font(.caption2.weight(.semibold)).padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Color.green.opacity(0.18), in: .capsule).foregroundStyle(.green)
+                            .background(Color.sbGreen.opacity(0.18), in: .capsule).foregroundStyle(.sbGreen)
                     }
                 }
                 if !o["description"].string.isEmpty { Text(o["description"].string).font(.callout).foregroundStyle(.secondary) }
@@ -144,7 +144,7 @@ struct AskCard: View {
             Spacer(minLength: 0)
         }
         .padding(8)
-        .background(checked ? Color.accentColor.opacity(0.1) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .background(checked ? Color.sbAccent.opacity(0.1) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         .opacity(!pending && !checked && (answered || !answer.isEmpty) ? 0.5 : 1)
         .contentShape(Rectangle())
     }
@@ -184,8 +184,8 @@ struct ResolvedWord: View {
     let allow: Bool
     var body: some View {
         switch status {
-        case "approved": Label(allow ? "Allowed" : "Approved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case "denied": Label("Denied", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+        case "approved": Label(allow ? "Allowed" : "Approved", systemImage: "checkmark.circle.fill").foregroundStyle(.sbGreen)
+        case "denied": Label("Denied", systemImage: "xmark.circle.fill").foregroundStyle(.sbRed)
         default: Label("Answered", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         }
     }
@@ -209,7 +209,7 @@ struct GitApprovalCard: View {
         let action = b["action"].string
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: icon(action, b["kind"].string)).foregroundStyle(.orange)
+                Image(systemName: icon(action, b["kind"].string)).foregroundStyle(.sbOrange)
                 Text(headline(action, b["kind"].string)).fontWeight(.semibold)
             }
             Text(store.approvalText(b))
@@ -239,8 +239,8 @@ struct GitApprovalCard: View {
             }
         }
         .padding(14)
-        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(pending ? Color.orange.opacity(0.5) : .clear))
+        .background(Color.sbOrange.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(pending ? Color.sbOrange.opacity(0.5) : .clear))
     }
 
     private func answer(_ t: String) {
@@ -291,14 +291,14 @@ struct McpApprovalCard: View {
 
     var body: some View {
         let b = body_
-        let tint: Color = destructive ? .red : .yellow
+        let tint: Color = destructive ? .sbRed : .sbYellow
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "powerplug.fill").foregroundStyle(tint)
                 Text("\(b["server_name"].string) wants to: \(b["title"].string.isEmpty ? b["tool"].string : b["title"].string)").fontWeight(.semibold)
                 if destructive {
                     Text("destructive").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.red.opacity(0.2), in: .capsule).foregroundStyle(.red)
+                        .background(Color.sbRed.opacity(0.2), in: .capsule).foregroundStyle(.sbRed)
                 }
             }
             Text(b["tool"].string).font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -315,7 +315,7 @@ struct McpApprovalCard: View {
             if pending {
                 HStack {
                     Button("Decline") { answer("deny") }.disabled(sent)
-                    Button("Approve") { answer("approve") }.buttonStyle(.borderedProminent).tint(destructive ? .red : .accentColor).disabled(sent)
+                    Button("Approve") { answer("approve") }.buttonStyle(.borderedProminent).tint(destructive ? .sbRed : .sbAccent).disabled(sent)
                     Button("Approve and Always Allow This Tool") { answer("approve", always: true) }.disabled(sent)
                 }
             } else {
@@ -385,7 +385,7 @@ struct SkillApprovalCard: View {
             Label("The agent wants to \(verb) the skill /\(b["name"].string)", systemImage: "wand.and.stars").fontWeight(.semibold)
             if !b["description"].string.isEmpty { Text(b["description"].string).font(.callout).foregroundStyle(.secondary) }
             if !b["arguments"].string.isEmpty { Text("Arguments: " + b["arguments"].string).font(.caption.monospaced()) }
-            if b["overrides"].bool { Text("It overrides a built-in skill of the same name.").font(.caption).foregroundStyle(.orange) }
+            if b["overrides"].bool { Text("It overrides a built-in skill of the same name.").font(.caption).foregroundStyle(.sbOrange) }
             if !b["body"].string.isEmpty {
                 DisclosureGroup("Show the skill", isExpanded: $showBody) {
                     ScrollView { MarkdownView(text: b["body"].string, size: NSFont.systemFontSize).padding(8) }.frame(maxHeight: 300)
@@ -402,7 +402,7 @@ struct SkillApprovalCard: View {
             }
         }
         .padding(14)
-        .background(Color.purple.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.sbPurple.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func answer(_ text: String) {
@@ -434,7 +434,7 @@ struct StagedDiffView: View {
                     .accessibilityLabel("Reload")
             }
             if !error.isEmpty {
-                Text(error).foregroundStyle(.red).font(.callout).textSelection(.enabled)
+                Text(error).foregroundStyle(.sbRed).font(.callout).textSelection(.enabled)
             } else if data.exists {
                 let files = data["files"].array
                 let (add, del) = DiffParse.counts(files)

@@ -112,11 +112,11 @@ struct WebSearchPane: View {
                     Text(acting ? "Restarting…" : stateTitle).fontWeight(.medium)
                     let notes = stateNotes
                     if !notes.isEmpty { Text(notes).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-                    if !st["last_error"].string.isEmpty { Text(st["last_error"].string).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                    if !st["last_error"].string.isEmpty { Text(st["last_error"].string).font(.caption).foregroundStyle(.sbRed).textSelection(.enabled) }
                 }
                 Spacer()
                 if builtin && st.exists && !st["up_to_date"].bool && !st["version"].string.isEmpty {
-                    Tag(text: "update available", color: .accentColor)
+                    Tag(text: "update available", color: .sbAccent)
                     Button("Update") { restart(update: true) }.disabled(acting)
                         .help("Restart it on the pinned version (\(st["pinned_version"].string))")
                 }
@@ -134,8 +134,8 @@ struct WebSearchPane: View {
 
     private var stateColor: Color {
         switch st["state"].string {
-        case "running", "external": return st["healthy"].bool ? .green : .yellow
-        case "error", "unhealthy": return .red
+        case "running", "external": return st["healthy"].bool ? .sbGreen : .sbYellow
+        case "error", "unhealthy": return .sbRed
         default: return .secondary
         }
     }
