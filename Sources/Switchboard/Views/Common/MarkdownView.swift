@@ -251,11 +251,47 @@ struct CodeBlockView: View {
     let code: String
     @State private var copied = false
     @State private var hover = false
+    @State private var expanded = false
+
+    static let foldLines = 20
+
+    /// The header's word: the language in small caps, "text" when none, "c++" for cpp.
+    var label: String {
+        let l = language.lowercased()
+        if l.isEmpty { return "text" }
+        return l == "cpp" ? "c++" : l
+    }
+
+    var lines: [Substring] { code.split(separator: "\n", omittingEmptySubsequences: false) }
+
+    /// What's shown: folded to the first 20 lines; a line over 2000 characters cut, with a note.
+    var shown: AttributedString {
+        var ls = lines
+        if !expanded && ls.count > Self.foldLines { ls = Array(ls.prefix(Self.foldLines)) }
+        if !ls.contains(where: { $0.count > 2000 }) {
+            return Highlighter.highlight(ls.joined(separator: "\n"), language: language)
+        }
+        var out = AttributedString()
+        for (i, l) in ls.enumerated() {
+            if i > 0 { out += AttributedString("\n") }
+            if l.count > 2000 {
+                out += Highlighter.highlight(String(l.prefix(2000)), language: language)
+                var more = AttributedString("  … \(l.count - 2000) more characters")
+                more.foregroundColor = .secondary
+                out += more
+            } else {
+                out += Highlighter.highlight(String(l), language: language)
+            }
+        }
+        return out
+    }
 
     var body: some View {
+        let total = lines.count
+        let folds = total > Self.foldLines
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language.isEmpty ? "code" : language).font(.caption).foregroundStyle(.secondary)
+                Text(label).font(.caption.smallCaps()).foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
@@ -272,12 +308,22 @@ struct CodeBlockView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             Divider()
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(Highlighter.highlight(code, language: language))
-                    .font(.system(size: NSFont.systemFontSize - 1, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(10)
-                    .fixedSize(horizontal: true, vertical: false)
+            Text(shown)
+                .font(.system(size: NSFont.systemFontSize - 1, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .overlay(alignment: .bottom) {
+                    if folds && !expanded {
+                        LinearGradient(colors: [.clear, Color(nsColor: .windowBackgroundColor).opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 36).allowsHitTesting(false)
+                    }
+                }
+            if folds {
+                Button(expanded ? "Show less" : "Show all \(total) lines") { withAnimation(.snappy) { expanded.toggle() } }
+                    .buttonStyle(.borderless).font(.caption)
+                    .padding(.horizontal, 10).padding(.bottom, 8)
             }
         }
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
