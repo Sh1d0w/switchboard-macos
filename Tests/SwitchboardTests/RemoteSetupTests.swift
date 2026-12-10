@@ -157,6 +157,19 @@ import Testing
         #expect(run.resultURL == "https://ok" && run.finished)
     }
 
+    /// Writing to a command that already ended (ssh refused, a script that quit) mustn't end the app.
+    @MainActor @Test func writingToAnEndedCommandIsHarmless() async throws {
+        let old = RemoteShell.sshPath
+        RemoteShell.sshPath = try Self.fakeSSH()
+        defer { RemoteShell.sshPath = old }
+        let s = RemoteShell.Session("me@box", "exit 0")
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            do { try s.start(line: { _ in }, ended: { _ in c.resume() }) } catch { c.resume(throwing: error) }
+        }
+        s.send(["type": "sudo", "password": "pw"])
+        s.sendScript(String(repeating: "echo hi\n", count: 20_000))
+    }
+
     @MainActor @Test func machineInstallGetsTheTokenOnStdin() async throws {
         let old = RemoteShell.sshPath
         RemoteShell.sshPath = try Self.fakeSSH()

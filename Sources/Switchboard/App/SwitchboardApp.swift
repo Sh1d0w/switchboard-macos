@@ -26,6 +26,7 @@ struct SwitchboardApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        RemoteShell.ignoreBrokenPipes  // a pipe or socket closed under a write must not end the app
         if Bundle.main.bundleIdentifier == nil { NSApp.setActivationPolicy(.regular) }
         NSApp.activate()
         Task { @MainActor in

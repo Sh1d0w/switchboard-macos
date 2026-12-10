@@ -39,6 +39,7 @@ enum RemoteShell {
 
     /// Runs `command` there and waits; `input` goes to its stdin.
     static func run(_ target: String, _ command: String, input: FileHandle? = nil) async throws -> Output {
+        ignoreBrokenPipes
         let p = Process()
         p.executableURL = URL(fileURLWithPath: sshPath)
         p.arguments = options + ["--", target, command]
@@ -55,6 +56,10 @@ enum RemoteShell {
         return Output(out: String(decoding: await o, as: UTF8.self), err: String(decoding: await e, as: UTF8.self), code: code)
     }
 
+    /// Writing to a command that has already ended (ssh refused, the script quit early) raises
+    /// SIGPIPE, which would end the app: ignored, the write fails with EPIPE instead.
+    static let ignoreBrokenPipes: Void = { signal(SIGPIPE, SIG_IGN) }()
+
     /// A long-running command: its stdout line by line, stdin to write answers to, stderr kept.
     final class Session: @unchecked Sendable {
         let process = Process()
@@ -63,6 +68,7 @@ enum RemoteShell {
         private var errText = ""
 
         init(_ target: String, _ command: String) {
+            RemoteShell.ignoreBrokenPipes
             process.executableURL = URL(fileURLWithPath: RemoteShell.sshPath)
             process.arguments = RemoteShell.options + ["--", target, command]
             process.standardInput = inPipe; process.standardOutput = outPipe; process.standardError = errPipe
