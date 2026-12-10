@@ -595,6 +595,10 @@ final class AppStore {
 /// Preferences kept on this Mac (client contract §4, "Preferences kept on the device").
 enum Prefs {
     static let d = UserDefaults.standard
+    static var recentColors: [String] {
+        get { d.stringArray(forKey: "ui/colorPicker/recent") ?? [] }
+        set { d.set(newValue, forKey: "ui/colorPicker/recent") }
+    }
     static var serverURL: String? {
         get { d.string(forKey: "server") }
         set { d.set(newValue, forKey: "server") }

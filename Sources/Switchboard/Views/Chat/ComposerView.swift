@@ -58,6 +58,7 @@ struct ComposerView: View {
     @State private var highlight = 0
     @FocusState private var focused: Bool
     @State private var showFileImporter = false
+    @State private var colorAt: (at: Int, typed: String)? = nil  // the @color… the picker replaces
 
     // MARK: Picker state
 
@@ -111,6 +112,9 @@ struct ComposerView: View {
                     .onKeyPress(phases: .down) { press in handleKey(press) }
                     .onChange(of: chat.draft) { old, new in textChanged(old, new) }
                     .accessibilityLabel("Message")
+                    .popover(isPresented: Binding(get: { colorAt != nil }, set: { if !$0 { colorAt = nil } }), arrowEdge: .top) {
+                        ColorPickerPopover(onInsert: insertColor, onCancel: { colorAt = nil })
+                    }
                 sendButton.padding(.bottom, 3)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
@@ -215,6 +219,18 @@ struct ComposerView: View {
         }
     }
 
+    /// Replaces the `@color…` typed with the colour, if it's still there as it was.
+    private func insertColor(_ hex: String) {
+        defer { colorAt = nil }
+        guard let c = colorAt, c.at <= chat.draft.count else { return }
+        let start = chat.draft.index(chat.draft.startIndex, offsetBy: c.at)
+        guard chat.draft[start...].hasPrefix(c.typed) else { return }
+        let end = chat.draft.index(start, offsetBy: c.typed.count)
+        let rest = chat.draft[end...]
+        chat.draft = String(chat.draft[..<start]) + hex + (rest.first == " " ? "" : " ") + rest
+        focused = true
+    }
+
     // MARK: Keys
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
@@ -253,7 +269,7 @@ struct ComposerView: View {
     }
 
     private func textChanged(_ old: String, _ new: String) {
-        highlight = 0
+        highlight = defaultHighlight(pickerItems)
         if model.clearArmed && new != "/clear" { model.clearArmed = false }
         if model.dismissedFor != new { model.dismissedFor = "" }
         // Backspace touching a token removes all of it
@@ -276,12 +292,14 @@ struct ComposerView: View {
         case skill(SkillInfo, byDescription: Bool)
         case model(LLMModel, disabled: String?)
         case artifact(ArtifactSummary)
+        case color
         var id: String {
             switch self {
             case .action(let a): return "a:" + a.name
             case .skill(let s, _): return "s:" + s.id
             case .model(let m, _): return "m:" + m.id
             case .artifact(let a): return "r:" + a.id
+            case .color: return "c:"
             }
         }
     }
@@ -303,10 +321,11 @@ struct ComposerView: View {
             return acts.map(Item.action) + sk
         case .mention(let q, _):
             let words = q.lowercased().split(separator: " ").map(String.init).filter { $0 != "·" }
-            return Array(store.models.filter { m in
+            let models: [Item] = Array(store.models.filter { m in
                 let hay = (m.label + " " + m.name + " " + store.providerName(m.providerID)).lowercased()
                 return words.allSatisfy { hay.contains($0) }
             }.prefix(50)).map { m in .model(m, disabled: m.caps.tools == false ? "chat only: can't run an agent" : nil) }
+            return (Self.colorQuery(q) ? [.color] : []) + models
         case .artifact(let q, _):
             let words = q.lowercased().split(separator: " ").map(String.init).filter { $0 != "·" }
             let matches = store.artifacts.filter { a in words.allSatisfy { a.title.lowercased().contains($0) } }
@@ -331,9 +350,22 @@ struct ComposerView: View {
         case .model(_, let disabled):
             if disabled != nil { return .handled }
             complete(item, tab: false); return .handled
-        case .artifact:
+        case .artifact, .color:
             complete(item, tab: false); return .handled
         }
+    }
+
+    /// The Color row shows while the query is empty or begins "color" / "colour".
+    static func colorQuery(_ q: String) -> Bool {
+        let l = q.lowercased()
+        return "color".hasPrefix(l) || "colour".hasPrefix(l)
+    }
+
+    /// The highlighted row when the @ list opens or changes: Color once three letters are typed
+    /// or when no model matches; else the first model.
+    private func defaultHighlight(_ items: [Item]) -> Int {
+        guard case .mention(let q, _) = picker, case .color = items.first else { return 0 }
+        return q.count >= 3 || items.count == 1 ? 0 : 1
     }
 
     private func complete(_ item: Item, tab: Bool) {
@@ -347,6 +379,11 @@ struct ComposerView: View {
             chat.draft = String(chat.draft[..<start]) + token + " "
             model.mentions[chat.threadID, default: []].append((token, m.id))
             model.typedTrigger = false
+        case .color:
+            guard case .mention(_, let at) = picker else { return }
+            let start = chat.draft.index(chat.draft.startIndex, offsetBy: at)
+            colorAt = (at, String(chat.draft[start...]))
+            model.dismissedAt = at
         case .artifact(let a):
             guard case .artifact(_, let at) = picker else { return }
             var title = a.title.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
@@ -462,6 +499,10 @@ struct ComposerView: View {
                 Text(m.label)
                 Text(store.providerName(m.providerID)).font(.callout).foregroundStyle(.secondary)
                 if let d = disabled { Text(d).font(.caption).foregroundStyle(.orange) }
+            case .color:
+                Image(systemName: "paintpalette").foregroundStyle(.secondary).frame(width: 18)
+                Text("Color")
+                Text("Pick a color, sent as its hex").font(.callout).foregroundStyle(.secondary)
             case .artifact(let a):
                 Image(systemName: ArtifactKind.symbol(a.kind)).foregroundStyle(.secondary).frame(width: 18)
                 Text(a.title).lineLimit(1)
