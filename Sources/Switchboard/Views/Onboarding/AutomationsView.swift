@@ -88,6 +88,8 @@ struct AutomationsView: View {
                         .keyboardShortcut("n")
                         .disabled(store.projects.isEmpty)
                         .help("New automation (⌘N)")
+                    Button("Done", action: close)
+                        .keyboardShortcut(.cancelAction)
                 }
                 HStack(spacing: 8) {
                     Picker("Project", selection: $m.projectFilter) {
@@ -98,7 +100,7 @@ struct AutomationsView: View {
                     }
                     .labelsHidden()
                     .frame(maxWidth: 150)
-                    TextField("Search", text: $m.query, prompt: Text("Search (⌘F)"))
+                    TextField("Search", text: $m.query, prompt: Text("Search"))
                         .textFieldStyle(.roundedBorder)
                 }
                 if store.automations.contains(where: { $0.raw["legacy"].bool }) && !hintDismissed {
@@ -145,9 +147,9 @@ struct AutomationsView: View {
     @ViewBuilder
     private func list(_ m: OnbAutomationsModel) -> some View {
         let rows = m.visible
-        let groups: [(String, [Automation])] = m.projectFilter.isEmpty
-            ? store.projects.map { p in (p.name, rows.filter { $0.projectID == p.id }) }.filter { !$0.1.isEmpty }
-            : [("", rows)]
+        let groups: [(id: String, name: String, rows: [Automation])] = m.projectFilter.isEmpty
+            ? store.projects.map { p in (p.id, p.name, rows.filter { $0.projectID == p.id }) }.filter { !$0.rows.isEmpty }
+            : [("", "", rows)]
         if rows.isEmpty && !m.isNew {
             VStack(spacing: 10) {
                 Text(m.query.isEmpty ? "None in this project" : "No automations match").foregroundStyle(.secondary)
@@ -172,9 +174,9 @@ struct AutomationsView: View {
                     }
                     .tag("__new")
                 }
-                ForEach(groups, id: \.0) { g in
-                    Section(g.0) {
-                        ForEach(g.1) { a in
+                ForEach(groups, id: \.id) { g in
+                    Section(g.name) {
+                        ForEach(g.rows) { a in
                             OnbAutomationRow(a: a, model: m)
                                 .tag(a.id)
                                 .contextMenu {

@@ -121,14 +121,14 @@ extension ProjectEditor {
                         OnbChip(text: hash)
                     }
                     Spacer()
-                    if !store.buildLog.isEmpty {
+                    if showLog {
                         Button { logOpen.toggle() } label: {
                             Label(logOpen ? "Hide log" : "Show log", systemImage: "apple.terminal")
                         }
                     }
                     Button { rebuild() } label: { Label("Rebuild", systemImage: "arrow.clockwise") }
                 }
-                if logOpen && !store.buildLog.isEmpty {
+                if logOpen && showLog {
                     ScrollViewReader { proxy in
                         ScrollView {
                             Text(store.buildLog)
@@ -175,6 +175,9 @@ extension ProjectEditor {
         }
     }
 
+    /// The build log follows the open project only (the store keeps one log).
+    var showLog: Bool { projectID == store.currentProjectID && !store.buildLog.isEmpty }
+
     func rebuild() {
         guard let c = store.client else { return }
         logOpen = true
@@ -182,6 +185,7 @@ extension ProjectEditor {
             do {
                 let r = try await c.call("POST", "/projects/\(projectID)/build", query: ["force": "1"])
                 if r["status"].string == "ready" { store.toast("The image is up to date") }
+                await store.loadProjects()
             } catch {
                 err = error.localizedDescription
             }

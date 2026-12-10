@@ -40,11 +40,7 @@ struct OnbAutomationEditor: View {
                 saveBar
             }
         }
-        // a hidden Done for Esc: the first asks to discard a draft
         .background {
-            Button("Close", action: close).keyboardShortcut(.cancelAction).hidden()
-            Button("Run now") { if let id = model.selectedID, !model.dirty, !model.isNew { model.runNow(id) } }
-                .keyboardShortcut(.return, modifiers: .command).hidden()
             Button("Duplicate") { model.duplicate() }.keyboardShortcut("d").hidden()
         }
     }
@@ -74,12 +70,12 @@ struct OnbAutomationEditor: View {
                 Button {
                     if let id = model.selectedID { model.runNow(id) }
                 } label: { Label("Run now", systemImage: "play.fill") }
+                    .keyboardShortcut(.return, modifiers: .command)
                     .disabled(model.isNew || model.dirty)
                     .help(model.isNew || model.dirty ? "Save first (⌘S)" : "Run now (⌘↩)")
             }
             Menu {
                 Button("Duplicate") { model.duplicate() }
-                    .keyboardShortcut("d")
                 if !model.isNew, let id = model.selectedID {
                     Button((live?.enabled ?? false) ? "Pause" : "Resume") { model.setEnabled(id, !(live?.enabled ?? false)) }
                     Button("Run history") { model.tab = "runs" }

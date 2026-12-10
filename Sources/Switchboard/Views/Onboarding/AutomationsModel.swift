@@ -302,11 +302,10 @@ final class OnbAutomationsModel {
     /// The switch: changes only `enabled`, at once, without touching unsaved edits.
     func setEnabled(_ id: String, _ on: Bool) {
         guard let c = store.client else { return }
-        if isNew { draft?.enabled = on; return }
         Task {
             do {
                 let a = try await c.call("PATCH", "/automations/\(id)", body: ["enabled": .bool(on)])
-                if id == selectedID {
+                if id == selectedID && !isNew {
                     // (the switch bumps the revision; a draft that was in step stays in step)
                     if a["rev"].int - 1 == baseRev || !dirty { baseRev = a["rev"].int }
                     base?.enabled = on; draft?.enabled = on
@@ -326,7 +325,7 @@ final class OnbAutomationsModel {
                 let t = r["thread"]
                 if !t["id"].string.isEmpty {
                     store.threads[t["id"].string] = store.threads[t["id"].string] ?? ChatThread(t)
-                    if id == selectedID { startedThread = t["id"].string }
+                    if id == selectedID && !isNew { startedThread = t["id"].string }
                 }
                 await load()
             } catch {
