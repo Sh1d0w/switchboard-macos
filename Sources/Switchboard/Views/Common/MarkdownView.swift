@@ -343,10 +343,23 @@ enum Highlighter {
         "lambda", "with", "as", "yield", "do", "then", "fi", "done", "echo", "local", "readonly", "guard", "where",
     ]
 
+    /// SQL's words, matched in any case.
+    static let sqlKeywords: Set<String> = [
+        "select", "from", "where", "and", "or", "not", "null", "is", "in", "as", "on", "join", "left", "right",
+        "inner", "outer", "full", "cross", "group", "by", "order", "having", "limit", "offset", "insert", "into",
+        "values", "update", "set", "delete", "create", "alter", "drop", "table", "index", "view", "if", "exists",
+        "primary", "key", "foreign", "references", "unique", "default", "distinct", "union", "all", "case", "when",
+        "then", "else", "end", "asc", "desc", "like", "between", "with", "returning", "concurrently", "interval",
+        "true", "false", "begin", "commit", "rollback", "trigger", "using", "count", "sum", "avg", "min", "max",
+    ]
+
     static func highlight(_ code: String, language: String) -> AttributedString {
         if code.count > 60_000 { return AttributedString(code) }
         var out = AttributedString()
-        let hashComments = ["python", "py", "sh", "bash", "zsh", "shell", "ruby", "rb", "yaml", "yml", "toml", "perl", "r", "dockerfile", "make", "makefile"].contains(language.lowercased())
+        let lang = language.lowercased()
+        let hashComments = ["python", "py", "sh", "bash", "zsh", "shell", "ruby", "rb", "yaml", "yml", "toml", "perl", "r", "dockerfile", "make", "makefile"].contains(lang)
+        let sql = ["sql", "psql", "postgres", "postgresql", "mysql", "sqlite", "plsql"].contains(lang)
+        let dashComments = sql || ["lua", "haskell", "hs", "elm"].contains(lang)
         let chars = Array(code)
         var i = 0
         var plain = ""
@@ -357,7 +370,9 @@ enum Highlighter {
         }
         while i < chars.count {
             let c = chars[i]
-            if (c == "/" && i + 1 < chars.count && chars[i + 1] == "/" && !hashComments) || (c == "#" && hashComments) {
+            if (c == "/" && i + 1 < chars.count && chars[i + 1] == "/" && !hashComments && !dashComments)
+                || (c == "#" && hashComments)
+                || (c == "-" && i + 1 < chars.count && chars[i + 1] == "-" && dashComments) {
                 var j = i; while j < chars.count && chars[j] != "\n" { j += 1 }
                 add(String(chars[i..<j]), .secondary); i = j; continue
             }
@@ -371,16 +386,16 @@ enum Highlighter {
                 var j = i + 1
                 while j < chars.count && chars[j] != c && chars[j] != "\n" { if chars[j] == "\\" { j += 1 }; j += 1 }
                 j = min(chars.count, j + 1)
-                add(String(chars[i..<j]), Color(nsColor: .systemRed).opacity(0.85)); i = j; continue
+                add(String(chars[i..<j]), Color.sbRed); i = j; continue
             }
             if c.isASCII && c.isNumber && (i == 0 || !(chars[i - 1].isLetter || chars[i - 1] == "_")) {
                 var j = i + 1; while j < chars.count && (chars[j].isHexDigit || chars[j] == "." || chars[j] == "x" || chars[j] == "_") { j += 1 }
-                add(String(chars[i..<j]), Color(nsColor: .systemPurple)); i = j; continue
+                add(String(chars[i..<j]), .sbPurple); i = j; continue
             }
             if c.isLetter || c == "_" {
                 var j = i; while j < chars.count && (chars[j].isLetter || chars[j].isNumber || chars[j] == "_") { j += 1 }
                 let w = String(chars[i..<j])
-                if keywords.contains(w) { add(w, Color(nsColor: .systemPink)) } else { plain += w }
+                if sql ? sqlKeywords.contains(w.lowercased()) : keywords.contains(w) { add(w, .sbPink) } else { plain += w }
                 i = j; continue
             }
             plain.append(c); i += 1

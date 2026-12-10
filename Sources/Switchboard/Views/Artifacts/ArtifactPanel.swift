@@ -199,6 +199,10 @@ private struct ArtifactContent: View {
             ZStack {
                 SandboxView(controller: model.sandbox, source: doc.planPage ? doc.page : doc.content,
                             kind: doc.kind == "mermaid" ? "mermaid" : "html", canvas: doc.kind == "html" && doc.canvas == 2)
+                if !model.sandbox.shown && !model.sandbox.stopped {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("Loading the artifact")
+                }
                 if model.sandbox.stopped {
                     VStack(spacing: 10) {
                         Label("The page stopped working.", systemImage: "exclamationmark.circle").foregroundStyle(.sbYellow)

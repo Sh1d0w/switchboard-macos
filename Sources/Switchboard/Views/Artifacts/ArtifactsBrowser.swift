@@ -167,7 +167,7 @@ struct ArtifactsBrowser: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(highlighted(a.title.isEmpty ? "Untitled" : a.title)).lineLimit(1)
                         if !a.snippet.isEmpty {
-                            Text(highlighted(a.snippet)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(highlighted(ArtifactText.plainSnippet(a.snippet))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                 }
@@ -221,7 +221,7 @@ struct ArtifactsBrowser: View {
                     if m.deleting { ProgressView().controlSize(.small) } else { Text(deleteArmed ? "Delete for good? Click again" : "Delete") }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(deleteArmed ? .sbRed : nil)
+                .tint(deleteArmed ? .sbRed : .sbAccent)
                 .disabled(m.deleting)
             } else {
                 Text(m.rows.count >= ArtifactsBrowserModel.pageSize

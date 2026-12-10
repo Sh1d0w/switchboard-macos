@@ -249,6 +249,8 @@ final class SandboxWKWebView: WKWebView {
 @MainActor @Observable final class SandboxController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var stopped = false
     var loaded = false
+    /// The page is on screen (kept hidden until drawn): a spinner stands in until then.
+    private(set) var shown = false
     @ObservationIgnored private(set) var webView: SandboxWKWebView?
     @ObservationIgnored private var pageURL: URL?
     @ObservationIgnored private var key = ""
@@ -308,6 +310,7 @@ final class SandboxWKWebView: WKWebView {
         onReplaced()
         stopped = false
         loaded = false
+        shown = false
         themedPage = kind == "html" && Sandbox.optsIn(source)
         let html = kind == "mermaid" ? Sandbox.mermaidPage(source, theme) : (themedPage ? Sandbox.themed(source, theme) : source)
         pushedTheme = themedPage ? Sandbox.themeScript(theme) : ""
@@ -361,6 +364,7 @@ final class SandboxWKWebView: WKWebView {
 
     private func reveal() {
         guard let w = webView, w.alphaValue < 1 else { return }
+        shown = true
         NSAnimationContext.runAnimationGroup { c in
             c.duration = 0.14
             w.animator().alphaValue = 1

@@ -61,6 +61,15 @@ enum ArtifactText {
         return "\(n) B"
     }
 
+    /// A snippet as plain text: the markdown the server's excerpt can leave behind (a cut-off
+    /// `**`, backticks, a heading's or quote's marker) taken out.
+    static func plainSnippet(_ s: String) -> String {
+        var t = s
+        for m in ["**", "__", "`"] { t = t.replacingOccurrences(of: m, with: "") }
+        t = t.replacingOccurrences(of: #"(^|\s)(#{1,6}|>)\s+"#, with: "$1", options: .regularExpression)
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
     /// The search's words lit in a snippet: ranges of `text` to highlight (case-insensitive).
     static func highlights(_ text: String, query: String) -> [Range<String.Index>] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init).filter { !$0.isEmpty }

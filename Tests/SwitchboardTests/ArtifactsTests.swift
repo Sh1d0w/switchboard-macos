@@ -5,6 +5,13 @@ import WebKit
 @testable import Switchboard
 
 @Suite struct ArtifactLogicTests {
+    @Test func plainSnippets() {
+        #expect(ArtifactText.plainSnippet("Goal:** the page loads") == "Goal: the page loads")
+        #expect(ArtifactText.plainSnippet("renders `<input type=\"date\">` as text") == "renders <input type=\"date\"> as text")
+        #expect(ArtifactText.plainSnippet("## Steps > quoted") == "Steps quoted")
+        #expect(ArtifactText.plainSnippet("a#b stays") == "a#b stays")
+    }
+
     @Test func compose() {
         let m = ArtifactText.compose(title: "Home [draft]", artifactID: "ar_0123456789", version: 3, part: "A3",
                                      label: "Hero \"buttons\"", note: "  Make it bigger.\n")
@@ -262,5 +269,24 @@ import WebKit
         b.sort = "title"; b.ascending = true
         await b.reload()
         #expect(b.rows.map(\.title) == b.rows.map(\.title).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
+    }
+}
+
+@Suite struct HighlighterTests {
+    /// The words a highlight coloured.
+    private func coloured(_ code: String, _ lang: String) -> [String] {
+        let a = Highlighter.highlight(code, language: lang)
+        return a.runs.filter { $0.foregroundColor != nil }.map { String(a[$0.range].characters) }
+    }
+
+    @Test func sqlCommentsAndKeywords() {
+        let c = coloured("-- filtered in the database\nSELECT id FROM slots WHERE n > 1", "sql")
+        #expect(c.contains("-- filtered in the database"))
+        #expect(c.contains("SELECT") && c.contains("FROM") && c.contains("WHERE"))
+        #expect(!c.contains("in"))
+    }
+
+    @Test func dashesAreNotCommentsElsewhere() {
+        #expect(!coloured("x = a -- b", "swift").contains { $0.hasPrefix("--") })
     }
 }
