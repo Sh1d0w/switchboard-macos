@@ -27,6 +27,12 @@ struct SwitchboardApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         RemoteShell.ignoreBrokenPipes  // a pipe or socket closed under a write must not end the app
+        // SB_APPEARANCE=dark or light: one appearance whatever the system's (screenshots, checks)
+        switch ProcessInfo.processInfo.environment["SB_APPEARANCE"] {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
         if Bundle.main.bundleIdentifier == nil { NSApp.setActivationPolicy(.regular) }
         NSApp.activate()
         Task { @MainActor in

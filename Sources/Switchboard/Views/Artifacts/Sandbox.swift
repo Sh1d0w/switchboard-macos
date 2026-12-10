@@ -105,10 +105,13 @@ enum Sandbox {
                 "bg": css(.textBackgroundColor), "surface": css(.controlBackgroundColor),
                 "surface-2": css(.underPageBackgroundColor), "line": css(.separatorColor),
                 "text": css(.labelColor), "strong": css(.labelColor), "muted": css(.secondaryLabelColor),
-                "accent": css(.controlAccentColor), "on-accent": css(.alternateSelectedControlTextColor),
-                "accent-soft": css(.controlAccentColor, alpha: 0.14), "ok": css(.systemGreen), "warn": css(.systemYellow),
-                "bad": css(.systemRed), "info": css(.systemCyan), "magenta": css(.systemPink), "blue": css(.systemBlue),
-                "orange": css(.systemOrange), "radius": "8px", "font": "-apple-system, system-ui, sans-serif",
+                // the app's pastel palette (Style.swift), not the system's saturated colours; the
+                // dark accent is light, so text on it is dark
+                "accent": css(NSColor(Color.sbAccent)), "on-accent": dark ? "#15171d" : "#ffffff",
+                "accent-soft": css(NSColor(Color.sbAccent), alpha: 0.16), "ok": css(NSColor(Color.sbGreen)),
+                "warn": css(NSColor(Color.sbYellow)), "bad": css(NSColor(Color.sbRed)), "info": css(NSColor(Color.sbCyan)),
+                "magenta": css(NSColor(Color.sbPink)), "blue": css(NSColor(Color.sbBlue)),
+                "orange": css(NSColor(Color.sbOrange)), "radius": "8px", "font": "-apple-system, system-ui, sans-serif",
                 "mono": "ui-monospace, monospace", "font-size": "13px",
             ]
         }
