@@ -18,6 +18,9 @@ struct RootView: View {
         return max(Self.inspectorMin, min(900, windowWidth - sidebar - Self.chatMinWidth))
     }
 
+    /// A dock view shows over the window (an artifact opened then shows in its place).
+    private var dockSheetShown: Bool { store.chat != nil && !store.showDashboard && store.dock != nil && store.dock != .overview }
+
     /// The Overview column shows beside an orchestrator chat only.
     private var overviewShown: Bool {
         store.showOverview && !store.showDashboard && store.chat?.thread?.kind == "orchestrator"
@@ -92,7 +95,20 @@ struct RootView: View {
         }
         .sheet(isPresented: $store.showAutomations) { AutomationsView() }
         .sheet(isPresented: $store.showArtifactsBrowser) { ArtifactsBrowser() }
-        .sheet(isPresented: Binding(get: { store.openArtifactID != nil }, set: { if !$0 { store.openArtifactID = nil } })) {
+        // an artifact shown in a dock view goes with it (never a second sheet as the first closes)
+        .onChange(of: store.dock) { old, new in
+            guard let old, old != .overview, new != old, store.openArtifactID != nil else { return }
+            if ArtifactViewerModel.shared.holds {
+                store.dock = old
+                store.toast("Save or cancel the edit (or send the comment) first.")
+            } else {
+                ArtifactViewerModel.shared.close()
+            }
+        }
+        .onChange(of: store.openThreadID) { _, _ in
+            if dockSheetShown, store.openArtifactID != nil, !ArtifactViewerModel.shared.holds { ArtifactViewerModel.shared.close() }
+        }
+        .sheet(isPresented: Binding(get: { store.openArtifactID != nil && !dockSheetShown }, set: { if !$0 { store.openArtifactID = nil } })) {
             ArtifactPanel()
                 .frame(minWidth: 720, idealWidth: 960, minHeight: 520, idealHeight: 700)
                 .presentationSizing(.fitted)

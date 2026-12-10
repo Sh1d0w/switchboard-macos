@@ -18,19 +18,24 @@ struct DockSheet: View {
                 Spacer()
                 Button { close() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
-                    .keyboardShortcut(.cancelAction)
+                    // Esc closes the top thing only: an artifact shown here takes it first
+                    .keyboardShortcut(store.openArtifactID == nil ? .cancelAction : nil)
                     .help("Close (\(DockSheet.shortcut(panel)) or Esc)")
                     .accessibilityLabel("Close")
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider()
             Group {
+                if store.openArtifactID != nil {
+                    ArtifactPanel()  // an artifact opened from a link or the list takes the view's place
+                } else {
                 switch panel {
                 case .overview, .changes: DockChanges(tid: tid).id(tid)
                 case .artifacts: DockArtifacts().id(tid)
                 case .memory: DockMemory().id(pid)
                 case .skills: DockSkills().id(pid)
                 case .pulls: DockPulls().id(tid)
+                }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
@@ -41,6 +46,10 @@ struct DockSheet: View {
     }
 
     private func close() {
+        if store.openArtifactID != nil {
+            if ArtifactViewerModel.shared.holds { store.toast("Save or cancel the edit (or send the comment) first."); return }
+            ArtifactViewerModel.shared.close(); return
+        }
         if DockStore.shared.editHolds == panel { store.toast("Save or cancel the edit first."); return }
         store.dock = nil
     }

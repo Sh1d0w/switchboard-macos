@@ -184,8 +184,8 @@ import Foundation
                 if fromLink, j["project_id"].string != currentProjectID, !j["project_id"].string.isEmpty {
                     toast("That artifact belongs to another project.", error: true); return
                 }
+                // shown in the dock view showing (it takes that view's place), else on its own
                 openArtifactID = id
-                dock = .artifacts
             } catch let e as AppError where e.status == 404 {
                 toast("This artifact was deleted.", error: true)
             } catch { toast(error.localizedDescription, error: true) }
