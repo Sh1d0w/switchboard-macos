@@ -91,17 +91,11 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 - **Settings.** A standard Settings window with a sidebar.
 - **Sheets.** Modal tasks (project settings, automations, artifacts) open as sheets.
 
-## Known gaps after review
+## Review
 
-Four independent reviews (network/store, chat, security, settings/dock) found 51 issues. 46 are fixed. These are still open:
-
-- In the composer, ⇧↩ adds the new line at the end of the text, not at the cursor.
-- The sidebar's context-menu "Delete Chat…" arms without the 3-second timeout.
-- While an agent works, the whole transcript is rebuilt every second. That's fine for normal chats but costly for ones with thousands of events.
-- In Changes and Artifacts, a slow reload can overwrite a newer one (review threads, the artifact list).
-- A machine price that isn't a number is saved as 0 without a warning.
+Four independent reviews (network/store, chat, security, settings/dock) found 51 issues. All are fixed.
 
 Not checked on screen yet:
-- Typing in the composer: the `/` and `@` pickers and the `@color` popover. Accessibility typing doesn't send key presses, so these weren't driven.
+- The `/` and `@` pickers and the `@color` popover. Driving them needs typed characters, which can't be sent to the app in the background. ⇧↩ and the arrow keys were checked.
 - The event stream staying up past 10 minutes.
 - The CI workflow on a GitHub `macos-26` runner.

@@ -44,7 +44,18 @@ enum Fmt {
         return ""
     }
     /// A price or number typed with a comma or a point.
-    static func number(_ s: String) -> Double { Double(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) ?? 0 }
+    static func number(_ s: String) -> Double { numberOrNil(s) ?? 0 }
+    /// A typed number ("1,5" too); nil when it isn't one.
+    static func numberOrNil(_ s: String) -> Double? {
+        guard let d = Double(s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")), d.isFinite else { return nil }
+        return d
+    }
+    /// What's wrong with a typed price: nil when it's empty (free) or a number of 0 or more.
+    static func priceProblem(_ s: String) -> String? {
+        if s.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
+        guard let d = numberOrNil(s) else { return "Type a number, like 0.40, or leave it empty." }
+        return d < 0 ? "A price can't be below 0." : nil
+    }
 }
 
 /// An error line under a form, dismissable.

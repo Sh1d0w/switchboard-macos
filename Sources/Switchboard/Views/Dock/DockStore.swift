@@ -38,6 +38,8 @@ final class DockStore {
     private(set) var changes: [String: Changes] = [:]
     private var order: [String] = []
     var comments: [String: [JSON]] = [:]
+    /// Per chat, the newest review read asked for: an older answer landing later is dropped.
+    @ObservationIgnored private var reviewSeq: [String: Int] = [:]
     var composers: [String: ReviewComposer] = [:]  // "thread|repo|path"
     var overall: [String: String] = [:]
     /// Per chat: a permission ticked in one chat's review never goes with another's.
@@ -124,7 +126,9 @@ final class DockStore {
 
     func loadReview(_ store: AppStore, _ tid: String) async {
         guard let c = store.client, !tid.isEmpty else { return }
-        if let j = try? await c.get("/threads/\(tid)/review") {
+        let seq = (reviewSeq[tid] ?? 0) + 1
+        reviewSeq[tid] = seq
+        if let j = try? await c.get("/threads/\(tid)/review"), reviewSeq[tid] == seq {
             comments[tid] = j["comments"].array
         }
     }

@@ -6,6 +6,7 @@ import SwiftUI
 struct DockArtifacts: View {
     @Environment(AppStore.self) private var store
     @State private var mine: [ArtifactSummary] = []
+    @State private var seq = 0
     @State private var mineTotal: Int? = nil
     @State private var projectTotal: Int? = nil
     @State private var scope = Scope.chat
@@ -85,21 +86,25 @@ struct DockArtifacts: View {
 
     private func reload() async {
         guard let c = store.client, let pid = store.currentProjectID else { return }
+        seq += 1
+        let mineSeq = seq  // a newer reload supersedes this one's answers
         do {
             let (j, resp) = try await c.callFull("GET", "/projects/\(pid)/artifacts", query: ["limit": "1"])
             _ = j
+            guard mineSeq == seq else { return }
             projectTotal = (resp.value(forHTTPHeaderField: "X-Total-Count")).flatMap(Int.init)
         } catch {}
         guard !wholeProject, let tid = thread?.id else { return }
         do {
             let (j, resp) = try await c.callFull("GET", "/projects/\(pid)/artifacts", query: ["limit": "1000", "chat": tid])
+            guard mineSeq == seq else { return }
             // Kept to this chat's: a server that doesn't know `chat` can't show the project's as the chat's.
             mine = j.array.map(ArtifactSummary.init).filter { $0.threadID == tid }
             let total = (resp.value(forHTTPHeaderField: "X-Total-Count")).flatMap(Int.init)
             mineTotal = mine.count < j.array.count ? mine.count : (total ?? mine.count)
             error = ""
         } catch {
-            self.error = error.localizedDescription
+            if mineSeq == seq { self.error = error.localizedDescription }
         }
     }
 }

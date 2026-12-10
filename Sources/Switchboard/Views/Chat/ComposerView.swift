@@ -57,6 +57,7 @@ struct ComposerView: View {
     @State private var model = ComposerModel.shared
     @State private var highlight = 0
     @FocusState private var focused: Bool
+    @State private var selection: TextSelection? = nil
     @State private var showFileImporter = false
     @State private var colorAt: (at: Int, typed: String)? = nil  // the @color… the picker replaces
 
@@ -103,7 +104,7 @@ struct ComposerView: View {
                     .help("Attach files")
                     .accessibilityLabel("Attach files")
                     .padding(.bottom, 6)
-                TextField(placeholder, text: $chat.draft, axis: .vertical)
+                TextField(placeholder, text: $chat.draft, selection: $selection, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...12)
                     .focused($focused)
@@ -233,12 +234,29 @@ struct ComposerView: View {
 
     // MARK: Keys
 
+    /// ⇧↩: a line break where the cursor is (over the selection, if any).
+    private func insertNewline() {
+        let d = chat.draft
+        guard let sel = selection, case .selection(let r) = sel.indices,
+              r.lowerBound >= d.startIndex, r.upperBound <= d.endIndex else {
+            chat.draft += "\n"; return
+        }
+        let at = d.utf16.distance(from: d.utf16.startIndex, to: r.lowerBound.samePosition(in: d.utf16) ?? d.utf16.endIndex)
+        var next = d
+        next.replaceSubrange(r, with: "\n")
+        chat.draft = next
+        let u = next.utf16
+        if let i = u.index(u.startIndex, offsetBy: at + 1, limitedBy: u.endIndex), let p = i.samePosition(in: next) {
+            selection = TextSelection(insertionPoint: p)
+        }
+    }
+
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
         let items = pickerItems
         let open = !items.isEmpty
         switch press.key {
         case .return:
-            if press.modifiers.contains(.shift) { chat.draft += "\n"; return .handled }
+            if press.modifiers.contains(.shift) { insertNewline(); return .handled }
             if press.modifiers.contains(.command) { submit(now: true); return .handled }
             if open, let r = enterOnPicker(items) { return r }
             submit(now: false)

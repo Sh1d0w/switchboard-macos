@@ -253,3 +253,15 @@ import Testing
         }
     }
 }
+
+@Suite struct PriceTests {
+    @Test func prices() {
+        #expect(Fmt.priceProblem("") == nil)
+        #expect(Fmt.priceProblem(" 0,40 ") == nil)
+        #expect(Fmt.priceProblem("1.5") == nil)
+        #expect(Fmt.priceProblem("abc") != nil)
+        #expect(Fmt.priceProblem("-1") != nil)
+        #expect(Fmt.priceProblem("inf") != nil)
+        #expect(Fmt.number("0,40") == 0.4)
+    }
+}

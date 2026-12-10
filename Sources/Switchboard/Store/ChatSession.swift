@@ -129,7 +129,7 @@ final class ChatSession {
         tickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                if self.working { self.rebuild() }
+                if self.working { self.tickWork() }
                 // a start that began while the stream was away
                 if self.thread?.status == "starting", self.start == nil {
                     let since = self.startingSince ?? Date()
@@ -391,6 +391,13 @@ final class ChatSession {
             rebuildScheduled = false
             rebuild()
         }
+    }
+
+    /// Once a second while working: the live work row's time moves on (the rest stays as built).
+    private func tickWork() {
+        guard let i = rows.lastIndex(where: { $0.work?.ticking == true }) else { return }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if let w = rows[i].work, w.end < now { rows[i].work?.end = now }
     }
 
     func rebuild(force: Bool = false) {

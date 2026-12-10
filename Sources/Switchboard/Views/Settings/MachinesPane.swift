@@ -184,6 +184,9 @@ private struct MachineEditSheet: View {
                 Stepper("Chats at once: \(capacity)", value: $capacity, in: 1...256)
                 TextField("Price an hour", text: $price, prompt: Text("Free"))
                     .help("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
+                if let why = Fmt.priceProblem(price) {
+                    Text(why).font(.caption).foregroundStyle(.red)
+                }
             }
             if machine.id != "local" {
                 Section {
@@ -199,7 +202,7 @@ private struct MachineEditSheet: View {
         .formStyle(.grouped).frame(width: 480)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty) }
+            ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || Fmt.priceProblem(price) != nil) }
         }
         .onAppear {
             name = machine.name; labels = machine.labels.joined(separator: ", "); capacity = max(1, machine.capacity)
@@ -208,7 +211,7 @@ private struct MachineEditSheet: View {
     }
 
     private func save() {
-        guard let c = store.client else { return }
+        guard let c = store.client, Fmt.priceProblem(price) == nil else { return }
         let ls = labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         Task {
             do {

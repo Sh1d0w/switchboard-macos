@@ -250,7 +250,7 @@ struct ChatRow: View {
             }
             if thread.kind != "orchestrator" {
                 Divider()
-                Button("Delete Chat…", role: .destructive) { armedAt = Date() }
+                Button("Delete Chat…", role: .destructive) { arm() }
             }
         }
         .accessibilityElement(children: .combine)
@@ -275,6 +275,11 @@ struct ChatRow: View {
             if dt <= 3 { store.deleteChat(thread.id) }
             return
         }
+        arm()
+    }
+
+    /// Arms the row's delete for 3 s: the trash button turns into the question.
+    private func arm() {
         let at = Date()
         armedAt = at
         Task {

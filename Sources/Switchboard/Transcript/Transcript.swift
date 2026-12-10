@@ -51,6 +51,8 @@ struct Row: Identifiable, Equatable {
         var done = false
         var liveStage = ""
         var liveSubject = ""
+        /// Its time runs to now while the agent works: the ticker moves `end`, no rebuild.
+        var ticking = false
 
         var notes: [String] {
             log.compactMap { if case .note(let s, _) = $0 { return s } else { return nil } }
@@ -700,7 +702,7 @@ struct TranscriptBuilder {
         for (id, t) in o.tools.sorted(by: { $0.value.order < $1.value.order }) {
             if tidy {
                 addStep(t.payload, ts: t.at, eventID: Int64(-t.order), running: true)
-                if let i = openWork { rows[i].work?.touch(now) }
+                if let i = openWork { rows[i].work?.touch(now); rows[i].work?.ticking = true }
             } else {
                 var r = Row(id: "t:" + id, kind: .tool, ts: t.at)
                 r.title = t.payload["title"].string; r.status = "running"; r.payload = t.payload
@@ -722,7 +724,7 @@ struct TranscriptBuilder {
                 }
             }
         }
-        if let i = openWork, i == rows.count - 1 { rows[i].work?.touch(now) }
+        if let i = openWork, i == rows.count - 1 { rows[i].work?.touch(now); rows[i].work?.ticking = true }
         for (mid, t) in o.texts.sorted(by: { $0.value.order < $1.value.order }) {
             let text = t.text
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
