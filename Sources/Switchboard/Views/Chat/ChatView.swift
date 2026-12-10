@@ -120,7 +120,7 @@ struct StatusPill: View {
                     .truncationMode(.tail)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .frame(width: 230, alignment: .leading)
+            .frame(maxWidth: 280, alignment: .leading).fixedSize(horizontal: true, vertical: false)
             .background(tint(st).opacity(0.12), in: .capsule)
             .foregroundStyle(tint(st) == .secondary ? Color.primary : tint(st))
             .help(words)

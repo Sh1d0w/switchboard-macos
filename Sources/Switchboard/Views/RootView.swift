@@ -37,9 +37,19 @@ struct RootView: View {
                 } else if let chat = store.chat {
                     ChatView(chat: chat)
                         .id(chat.threadID)
+                } else if let pid = store.currentProjectID, let err = store.mainError[pid], let p = store.project(pid) {
+                    ContentUnavailableView {
+                        Label(p.name, systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text("This project can't start its agent yet: \(err)")
+                    } actions: {
+                        Button("Open Project Settings") { store.projectSettingsFor = p }
+                            .buttonStyle(.borderedProminent)
+                        Button("Try Again") { store.openMainChat() }
+                    }
                 } else {
                     ContentUnavailableView("No chat open", systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("Pick a project in the sidebar."))
+                                           description: Text(store.projects.isEmpty ? "Create a project to start." : "Pick a project in the sidebar."))
                 }
             }
             .inspector(isPresented: Binding(get: { store.dock != nil && !store.showDashboard && store.chat != nil },

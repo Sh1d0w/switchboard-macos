@@ -451,7 +451,7 @@ struct ComposerView: View {
             case .skill(let s, _):
                 Image(systemName: s.source == "project" ? "wand.and.stars" : "wand.and.rays").foregroundStyle(.secondary).frame(width: 18)
                 Text("/" + s.name).font(.body.monospaced())
-                if !s.arguments.isEmpty { Text(s.arguments).italic().foregroundStyle(.secondary) }
+                if !s.arguments.isEmpty { Text(s.arguments).italic().foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: 220, alignment: .leading) }
                 if s.source == "project" {
                     Text(s.overrides ? "project · replaces built-in" : "project").font(.caption2).padding(.horizontal, 5)
                         .background(.quaternary, in: .capsule)
