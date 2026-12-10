@@ -1,0 +1,791 @@
+import SwiftUI
+
+struct RowView: View {
+    let row: Row
+    let chat: ChatSession
+
+    var body: some View {
+        switch row.kind {
+        case .user: UserBubble(row: row, chat: chat)
+        case .assistant: AssistantRow(row: row)
+        case .work: WorkRowView(row: row, chat: chat)
+        case .tool: ToolRowView(row: row)
+        case .reasoning: ReasoningRowView(row: row)
+        case .agentMessage: AgentMessageCard(row: row, chat: chat)
+        case .system: SystemLine(row: row)
+        case .error: ErrorRow(text: row.text)
+        case .git: GitCard(row: row, chat: chat)
+        case .artifact: ArtifactCard(row: row)
+        case .agentCard: AgentCard(row: row)
+        case .consult: ConsultCard(row: row)
+        case .question: QuestionCard(row: row, chat: chat)
+        case .approval: ApprovalCard(row: row, chat: chat)
+        case .media: MediaRow(row: row, chat: chat)
+        case .agentFiles: AgentFilesRow(row: row, chat: chat)
+        case .advice: AdviceCard(row: row)
+        case .compaction: CompactionLine(row: row)
+        case .review: ReviewMessageCard(row: row)
+        case .reviewReply: ReviewReplyCard(row: row)
+        case .automationRan: AutomationRanRow(row: row)
+        case .memoryTidy: MemoryTidyRow(row: row)
+        }
+    }
+}
+
+struct CopyButton: View {
+    let text: String
+    var label = "Copy message"
+    @State private var copied = false
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Messages
+
+struct UserBubble: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    let chat: ChatSession
+    @State private var hover = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if !row.payload["reply_to"].string.isEmpty {
+                Text("Reply on a review comment").font(.caption).foregroundStyle(.secondary)
+            }
+            if !row.files.isEmpty {
+                AttachmentGrid(files: row.files, chat: chat, maxColumns: 3, alignTrailing: true)
+            }
+            if !row.text.isEmpty {
+                HStack(alignment: .bottom, spacing: 6) {
+                    if hover { CopyButton(text: row.text) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !row.payload["skill"].string.isEmpty {
+                            Label("/" + row.payload["skill"].string, systemImage: "wand.and.stars")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                        }
+                        Text(row.text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+            if row.queued {
+                HStack(spacing: 6) {
+                    Label("Queued", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+                    if chat.working {
+                        Button { chat.sendNow() } label: { Label("Send now", systemImage: "bolt.fill").font(.caption) }
+                            .buttonStyle(.borderedProminent).controlSize(.mini)
+                            .help("Stop the agent's current step so it reads your message now")
+                    }
+                }
+            } else if row.reached {
+                Label("Reached the agent mid-task", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .opacity(row.queued ? 0.6 : 1)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, TranscriptView.column * 0.18)
+        .onHover { hover = $0 }
+    }
+}
+
+struct AssistantRow: View {
+    let row: Row
+    @State private var hover = false
+    @State private var caret = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if row.streaming {
+                // While streaming, plain text: markdown is rendered once the text settles.
+                (Text(row.text) + Text(caret ? " ▍" : "  ").foregroundStyle(.tint))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onAppear { withAnimation(.easeInOut(duration: 0.5).repeatForever()) { caret.toggle() } }
+            } else {
+                MarkdownView(text: row.text)
+            }
+            HStack { CopyButton(text: row.text) }.opacity(hover && !row.streaming ? 1 : 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onHover { hover = $0 }
+    }
+}
+
+// MARK: - Work rows (tidy)
+
+struct WorkRowView: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    let chat: ChatSession
+
+    var body: some View {
+        if let w = row.work {
+            let key = w.key.isEmpty ? row.id : w.key
+            let open = chat.openWork.contains(key)
+            let live = !w.done && chat.rows.last?.id == row.id && chat.working
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    if open { chat.openWork.remove(key) } else { chat.openWork.insert(key) }
+                } label: {
+                    if live { liveLine(w) } else { doneLine(w, open: open) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((live ? w.liveStage : w.summary) + (w.caption.isEmpty ? "" : ", " + w.caption))
+                .accessibilityValue(open ? "expanded" : "collapsed")
+                if live { IndeterminateBar() }
+                if open {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(w.log.enumerated()), id: \.offset) { _, e in
+                            switch e {
+                            case .step(let s): StepLine(step: s)
+                            case .note(let text, _): NoteLine(text: text)
+                            }
+                        }
+                    }
+                    .padding(.leading, 18)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func liveLine(_ w: Row.Work) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                if w.caption.isEmpty {
+                    Text(w.liveStage.isEmpty ? "Working" : w.liveStage).fontWeight(.medium).foregroundStyle(.tint)
+                        .phaseAnimator([0.55, 1]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 0.9) }
+                    Text(w.liveSubject).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Text(stepsTime(w)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                } else {
+                    Text(w.caption).lineLimit(1).contentTransition(.opacity)
+                    Spacer(minLength: 64)
+                    Text("\(w.liveStage)  ·  " + stepsTime(w)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
+    private func stepsTime(_ w: Row.Work) -> String {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let el = Steps.elapsed(max(0, now - (w.start == 0 ? now : w.start)))
+        return (w.steps == 1 ? "1 step" : "\(w.steps) steps") + " · " + el
+    }
+
+    private func doneLine(_ w: Row.Work, open: Bool) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(.tertiary).frame(width: 5, height: 5)
+            Text(w.summary).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            if !w.caption.isEmpty && !open {
+                Text(w.caption).font(.callout).italic().foregroundStyle(.secondary).opacity(0.85).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if w.steps > 0 || !w.notes.isEmpty {
+                Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+struct IndeterminateBar: View {
+    @State private var x: CGFloat = -0.3
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(LinearGradient(colors: [.clear, .accentColor, .clear], startPoint: .leading, endPoint: .trailing))
+                .frame(width: g.size.width * 0.3, height: 2)
+                .offset(x: g.size.width * x)
+        }
+        .frame(height: 2)
+        .clipped()
+        .onAppear { withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { x = 1 } }
+        .accessibilityHidden(true)
+    }
+}
+
+struct StepLine: View {
+    let step: Row.Step
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: Self.icon(step.cat)).font(.caption).foregroundStyle(.secondary).frame(width: 16)
+            Text(step.stage).font(.callout).foregroundStyle(.secondary)
+            if !step.subject.isEmpty { Text(step.subject).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle) }
+            if step.running { ProgressView().controlSize(.mini) }
+        }
+        .frame(height: 20)
+        .accessibilityElement(children: .combine)
+    }
+
+    static func icon(_ cat: String) -> String {
+        switch cat {
+        case "read": return "doc.text"
+        case "search": return "magnifyingglass"
+        case "execute": return "terminal"
+        case "edit": return "pencil"
+        case "fetch": return "globe"
+        case "message": return "bubble.left.and.bubble.right"
+        default: return "gearshape"
+        }
+    }
+}
+
+struct NoteLine: View {
+    let text: String
+    @State private var hover = false
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1).fill(.quaternary).frame(width: 2)
+            MarkdownView(text: text, size: NSFont.systemFontSize)
+            if hover { CopyButton(text: text) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onHover { hover = $0 }
+    }
+}
+
+// MARK: - Debug rows
+
+struct ToolRowView: View {
+    let row: Row
+    @State private var open = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 6) {
+                    switch row.status {
+                    case "running", "pending", "in_progress": ProgressView().controlSize(.mini)
+                    case "failed": Image(systemName: "xmark").foregroundStyle(.red)
+                    default: Image(systemName: "checkmark").foregroundStyle(.green)
+                    }
+                    Image(systemName: StepLine.icon(Steps.category(kind: row.payload["kind"].string, title: row.title))).foregroundStyle(.secondary)
+                    Text(row.title.replacingOccurrences(of: "switchboard_", with: "switchboard · ").replacingOccurrences(of: "\n", with: " ⏎ "))
+                        .font(.callout.monospaced()).lineLimit(1).truncationMode(.tail)
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+            if open {
+                ScrollView {
+                    Text(row.text.isEmpty ? row.payload["input"].text(pretty: true) : row.text)
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                .frame(maxHeight: 320)
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+    }
+}
+
+struct ReasoningRowView: View {
+    let row: Row
+    @State private var open = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "brain").foregroundStyle(.secondary)
+                    Text(row.streaming ? "Thinking…" : "Thought").font(.callout.weight(.medium))
+                    if !open { Text(String(row.text.prefix(140))).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+            if open { Text(row.text).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+        }
+    }
+}
+
+// MARK: - Cards
+
+struct AgentMessageCard: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    let chat: ChatSession
+    @State private var unfolded = false
+
+    var body: some View {
+        let p = row.payload
+        let from = store.threads[p["from"].string].map(store.chatLabel) ?? "agent"
+        let to = store.threads[p["to"].string].map(store.chatLabel) ?? "agent"
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(.tint)
+                Text("\(from) → \(to)" + (p["kind"].string == "report" ? " · report" : "")).font(.callout.weight(.semibold))
+                Spacer()
+                CopyButton(text: row.text)
+            }
+            if !p["run_line"].string.isEmpty {
+                Label { MarkdownView(text: p["run_line"].string, size: NSFont.smallSystemFontSize) } icon: { Image(systemName: "apple.terminal") }
+                    .foregroundStyle(.secondary)
+            }
+            if !p["files"].strings.isEmpty {
+                Label("With " + p["files"].strings.joined(separator: ", "), systemImage: "paperclip").font(.caption).foregroundStyle(.secondary)
+            }
+            let long = row.text.count >= 400
+            MarkdownView(text: row.text)
+                .frame(maxHeight: long && !unfolded ? 90 : nil, alignment: .top)
+                .clipped()
+            if long {
+                Button(unfolded ? "Show less" : "Show all") { unfolded.toggle() }.buttonStyle(.link).font(.caption)
+            }
+            if !row.saidAfter.isEmpty { SaidAfterLine(text: row.saidAfter) }
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor.opacity(0.2)))
+    }
+}
+
+struct SaidAfterLine: View {
+    let text: String
+    @State private var hover = false
+    var body: some View {
+        HStack(alignment: .top) {
+            Text(text.replacingOccurrences(of: "`", with: "").replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: ""))
+                .font(.caption).italic().foregroundStyle(.secondary).textSelection(.enabled)
+            if hover { CopyButton(text: text) }
+        }
+        .onHover { hover = $0 }
+    }
+}
+
+struct SystemLine: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            Image(systemName: icon).foregroundStyle(iconColor).font(.caption)
+            (Text(row.title) + Text(row.detail.isEmpty ? "" : " — " + row.detail).foregroundStyle(.tertiary))
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if !row.linkThread.isEmpty, store.threads[row.linkThread] != nil { store.openChat(row.linkThread) } }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var icon: String {
+        switch row.icon {
+        case "spawn": return "plus"
+        case "done": return "checkmark.circle"
+        case "memory": return "pencil"
+        case "handoff": return "arrow.left.arrow.right"
+        case "answer": return "arrow.turn.down.left"
+        case "warning": return "exclamationmark.triangle.fill"
+        case "delete": return "trash"
+        case "relay": return "arrow.triangle.branch"
+        case "eraser": return "eraser"
+        case "refresh": return "arrow.clockwise"
+        case "zap": return "bolt.fill"
+        case "plug": return "powerplug"
+        case "timer": return "alarm"
+        case "clock": return "clock"
+        case "skill": return "wand.and.stars"
+        case "effort": return "gauge.with.dots.needle.50percent"
+        case "calendar": return "calendar.badge.clock"
+        default: return "circle.fill"
+        }
+    }
+
+    private var iconColor: Color {
+        switch row.icon {
+        case "done": return .green
+        case "warning": return .yellow
+        default: return .secondary
+        }
+    }
+}
+
+struct ErrorRow: View {
+    let text: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct CompactionLine: View {
+    let row: Row
+    @State private var open = false
+    var body: some View {
+        VStack(spacing: 6) {
+            Button { if !row.text.isEmpty { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.compress.vertical")
+                    Text(row.title)
+                    if !row.text.isEmpty { Image(systemName: open ? "chevron.down" : "chevron.right") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            if open {
+                MarkdownView(text: row.text, size: NSFont.systemFontSize)
+                    .padding(12).background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+}
+
+struct GitCard: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    let chat: ChatSession
+
+    var body: some View {
+        let p = row.payload
+        let status = p["status"].exists ? p["status"] : p
+        let isPR = p["number"].exists
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: isPR ? PRStatusChips.icon(status["state"].string) : "arrow.up.circle")
+                .font(.title3).foregroundStyle(isPR ? PRStatusChips.color(status["state"].string) : Color.accentColor)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.title).fontWeight(.semibold)
+                Text(isPR ? "\(p["repo"].string) · \(p["title"].string)" : (p["url"].string.isEmpty ? p["repo"].string : p["url"].string))
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                if isPR { PRStatusChips(pr: status) }
+                if chat.isMain, !row.linkThread.isEmpty {
+                    Text("by \(store.threads[row.linkThread].map(store.chatLabel) ?? "an agent")").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if let u = URL(string: p["url"].string), !p["url"].string.isEmpty {
+                if isPR { CopyButton(text: p["url"].string, label: "Copy link") }
+                Button("Open") { store.openLink(u) }.controlSize(.small)
+            }
+        }
+        .padding(12)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+    }
+}
+
+struct PRStatusChips: View {
+    let pr: JSON
+    var body: some View {
+        HStack(spacing: 6) {
+            chip(pr["draft"].bool ? "draft" : pr["state"].string, Self.color(pr["state"].string))
+            switch pr["checks"].string {
+            case "passing": chip("checks pass", .green)
+            case "failing": chip("checks fail", .red)
+            case "pending": chip("checks running", .yellow)
+            default: EmptyView()
+            }
+            if pr["conflict"].bool { chip("conflict", .red) }
+            if pr["changes_requested"].bool { chip("changes requested", .orange) }
+            else if pr["reviews"].int > 0 { chip(pr["reviews"].int == 1 ? "1 review" : "\(pr["reviews"].int) reviews", .secondary) }
+        }
+    }
+
+    func chip(_ s: String, _ c: Color) -> some View {
+        Text(s).font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
+            .background(c.opacity(0.15), in: .capsule).foregroundStyle(c)
+    }
+
+    static func icon(_ state: String) -> String {
+        switch state {
+        case "merged": return "arrow.triangle.merge"
+        case "closed": return "xmark.circle"
+        default: return "arrow.triangle.pull"
+        }
+    }
+    static func color(_ state: String) -> Color {
+        switch state {
+        case "merged": return .purple
+        case "closed": return .red
+        default: return .green
+        }
+    }
+}
+
+struct ArtifactCard: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    var body: some View {
+        let p = row.payload
+        Button { if !row.deleted { store.openArtifact(p["id"].string) } } label: {
+            HStack(spacing: 10) {
+                Image(systemName: ArtifactKind.symbol(p["kind"].string)).font(.title3).foregroundStyle(.tint).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).fontWeight(.semibold).lineLimit(1)
+                    Text("\(p["kind"].string) · version \(p["version"].int) · \(row.deleted ? "deleted" : (p["action"].string == "created" ? "new" : "updated"))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+            .opacity(row.deleted ? 0.5 : 1)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Artifact \(row.title)")
+    }
+}
+
+enum ArtifactKind {
+    static func symbol(_ kind: String) -> String {
+        switch kind {
+        case "plan": return "list.bullet.clipboard"
+        case "markdown": return "doc.text"
+        case "code": return "chevron.left.forwardslash.chevron.right"
+        case "html": return "globe"
+        case "mermaid": return "point.3.connected.trianglepath.dotted"
+        default: return "doc"
+        }
+    }
+}
+
+struct AgentCard: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    @State private var hover = false
+
+    var body: some View {
+        let id = row.linkThread
+        let t = store.threads[id]
+        let st = t.map(store.stateOf) ?? .idle
+        let todos = store.todos[id] ?? []
+        let done = todos.filter(\.isDone).count
+        let p = row.payload
+        let working = st == .working || st == .starting
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "cpu").font(.title3).foregroundStyle(.tint)
+                    .frame(width: 30, height: 30).background(Color.accentColor.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t?.title.isEmpty == false ? t!.title : row.title).fontWeight(.semibold).lineLimit(1)
+                    Text(subtitle(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if !grantWords(p).isEmpty {
+                    Text(grantWords(p) + " allowed").font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.yellow.opacity(0.2), in: .capsule)
+                        .help("Your message allowed this, so it happens without asking (on this agent's own branch only)")
+                }
+                Spacer()
+                if hover {
+                    if let t, !t.isWorking, t.doneBy.isEmpty, row.status != "done" {
+                        Button("Mark Done") { store.markDone(id) }.controlSize(.small)
+                    }
+                    Button("Open") { store.openChat(id) }.controlSize(.small)
+                } else {
+                    HStack(spacing: 4) { StateGlyph(state: st); Text(st.word).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            Text(row.text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            if !todos.isEmpty {
+                ProgressView(value: Double(done), total: Double(todos.count)).tint(done == todos.count ? .green : .accentColor)
+                Text(done == todos.count ? "All steps done" : "\(done) / \(todos.count) › " + (todos.first { $0.status == "in_progress" }?.content ?? ""))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if working, let a = store.activity[id] {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(a.stage).font(.caption)
+                    Text(a.subject).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else if !working && (row.status == "reported" || row.status == "done") {
+                Label(row.status == "done" ? "Done · container and files freed" : "Reported back", systemImage: "checkmark.circle.fill")
+                    .font(.caption).foregroundStyle(.green)
+            }
+        }
+        .padding(12)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(st == .needs ? Color.red : working ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: st == .needs || working ? 1.5 : 1))
+        .contentShape(Rectangle())
+        .onTapGesture { store.openChat(id) }
+        .onHover { hover = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func subtitle(_ p: JSON) -> String {
+        let role = p["role"].string
+        var parts = ["Agent"]
+        if !role.isEmpty && role != "agent" && role != "helper" { parts.append(role) }
+        if !p["model"].string.isEmpty { parts.append(store.modelLabel(p["model"].string)) }
+        if !p["price"].string.isEmpty { parts.append(p["price"].string.replacingOccurrences(of: " per M tokens", with: "/M")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func grantWords(_ p: JSON) -> String {
+        let push = p["grant"]["push"].bool, pr = p["grant"]["pr"].bool
+        return push && pr ? "push, PR" : pr ? "PR" : push ? "push" : ""
+    }
+}
+
+struct ConsultCard: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    var body: some View {
+        let p = row.payload
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "person.2.wave.2").font(.title3).foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Consulting \(p["label"].string.isEmpty ? store.modelLabel(p["model"].string) : p["label"].string)").fontWeight(.semibold)
+                Text(stateWords(row.status, p)).font(.callout).foregroundStyle(.secondary)
+                if !p["ack"].string.isEmpty {
+                    Text("Acted on its report: \(p["ack"].string)" + (p["ackNote"].string.isEmpty ? "" : " — " + p["ackNote"].string))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if store.threads[row.linkThread] != nil { Button("Open") { store.openChat(row.linkThread) }.controlSize(.small) }
+        }
+        .padding(12)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func stateWords(_ s: String, _ p: JSON) -> String {
+        switch s {
+        case "handover": return "Writing a summary of this chat for it…"
+        case "working": return "Working on it…"
+        case "reported": return "Reported back"
+        case "ended":
+            let o = p["outcome"].string
+            return o == "finished" ? "Ended after its report" : o.isEmpty ? "Ended" : "Ended (\(o))"
+        default: return s
+        }
+    }
+}
+
+struct AdviceCard: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    @State private var all = false
+    var body: some View {
+        let p = row.payload
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles").foregroundStyle(.purple)
+                Text(p["situation"].string == "stuck" ? "Consulted the advisor: stuck" : p["situation"].string == "asked" ? "Consulted the advisor, as asked" : "Consulted the advisor on its plan")
+                    .fontWeight(.semibold)
+                Spacer()
+                Text("\(store.modelLabel(p["model"].string)) · \(String(format: "%.0f", Double(p["ms"].int) / 1000)) s").font(.caption).foregroundStyle(.secondary)
+            }
+            if !p["question"].string.isEmpty { Text(p["question"].string).italic().lineLimit(all ? nil : 2).foregroundStyle(.secondary) }
+            MarkdownView(text: row.text).frame(maxHeight: all ? nil : 96, alignment: .top).clipped()
+            if row.text.count > 300 { Button(all ? "Show less" : "Show all advice") { all.toggle() }.buttonStyle(.link).font(.caption) }
+        }
+        .padding(12)
+        .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct AutomationRanRow: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "calendar.badge.clock").foregroundStyle(.tint)
+            Button(row.title) { store.showAutomations = true }.buttonStyle(.link)
+            Spacer()
+            if row.status == "paused" {
+                Button("Resume") {
+                    Task { try? await store.client?.call("PATCH", "/automations/\(row.payload["automation"]["id"].stringOrNil ?? row.payload["automation"].string)", body: ["enabled": true]) }
+                }.controlSize(.small)
+            } else if row.status == "deleted" {
+                Button("Restore") {
+                    Task {
+                        do { try await store.client?.call("POST", "/automations/restore", body: ["automation": row.payload["automation"]]) ; store.toast("Restored") }
+                        catch { store.toast(error.localizedDescription, error: true) }
+                    }
+                }.controlSize(.small)
+            } else if store.threads[row.linkThread] != nil {
+                Button("Open Chat") { store.openChat(row.linkThread) }.controlSize(.small)
+            }
+        }
+        .font(.callout)
+    }
+}
+
+struct MemoryTidyRow: View {
+    @Environment(AppStore.self) private var store
+    let row: Row
+    @State private var open = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "brain").foregroundStyle(.tint)
+                Text(row.title).font(.callout)
+                if row.status == "reverted" { Text("· undone").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if !row.detail.isEmpty { Button(open ? "Hide changes" : "Show changes") { open.toggle() }.buttonStyle(.link).font(.caption) }
+            }
+            if open {
+                ScrollView(.horizontal) {
+                    Text(row.detail).font(.caption.monospaced()).textSelection(.enabled).padding(8)
+                }
+                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+    }
+}
+
+struct ReviewMessageCard: View {
+    let row: Row
+    var body: some View {
+        let comments = row.payload["review"]["comments"].array
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Code review · \(comments.count == 1 ? "1 comment" : "\(comments.count) comments")", systemImage: "text.bubble")
+                .fontWeight(.semibold)
+            if !row.text.isEmpty { Text(row.text).textSelection(.enabled) }
+            ForEach(Array(comments.enumerated()), id: \.offset) { _, c in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(c["path"].string):\(c["line_end"].int)").font(.caption.monospaced()).foregroundStyle(.tint)
+                    Text(c["text"].string).font(.callout).lineLimit(4)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: TranscriptView.column * 0.82, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+struct ReviewReplyCard: View {
+    let row: Row
+    var body: some View {
+        let p = row.payload
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Replied on").foregroundStyle(.secondary)
+                Text("\(p["path"].string):\(p["line_end"].int)").font(.callout.monospaced()).foregroundStyle(.tint)
+                if p["resolved"].bool { Text("Resolved").font(.caption).foregroundStyle(.green) }
+            }
+            if !p["about"].string.isEmpty {
+                Text(p["about"].string.split(separator: "\n").first.map(String.init) ?? "").italic().foregroundStyle(.secondary).lineLimit(1)
+            }
+            MarkdownView(text: row.text)
+        }
+    }
+}

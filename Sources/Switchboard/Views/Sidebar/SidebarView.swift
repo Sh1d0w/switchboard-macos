@@ -1,0 +1,399 @@
+import SwiftUI
+
+struct SidebarView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        let tree = store.sidebar()
+        List(selection: Binding(get: { store.openThreadID }, set: { id in
+            if let id {
+                if id.hasPrefix("p:") { store.openProject(String(id.dropFirst(2))) } else if store.threads[id] != nil { store.openChat(id) }
+            }
+        })) {
+            ForEach(tree) { sp in
+                ProjectSection(sp: sp)
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) { footer }
+        .overlay {
+            if tree.isEmpty && store.everLoaded {
+                ContentUnavailableView {
+                    Label("No projects", systemImage: "folder")
+                } actions: {
+                    Button("New Project…") { store.showNewProject = true }
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            if serverUpdateOffered {
+                Button { store.settingsPane = "server"; openSettings() } label: {
+                    Label("Server update available", systemImage: "arrow.down.circle").frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+            }
+            HStack(spacing: 10) {
+                Button { store.showNewProject = true } label: { Label("New Project", systemImage: "plus") }
+                    .buttonStyle(.borderless)
+                    .help("New project (⌘N)")
+                Spacer()
+                if !store.inbox.isEmpty {
+                    Button { store.showInbox = true } label: {
+                        Text(store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.red, in: .capsule).foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Circle().fill(store.connected ? Color.green : Color.red).frame(width: 8, height: 8)
+                    .help(store.connected ? "Connected to \(store.serverURL ?? "")" : store.connectionError)
+                    .accessibilityLabel(store.connected ? "Connected" : "Disconnected: \(store.connectionError)")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private var serverUpdateOffered: Bool { ServerUpdate.offer(store) == .update }
+}
+
+struct ProjectSection: View {
+    @Environment(AppStore.self) private var store
+    let sp: SidebarProject
+    @State private var showArchived = false
+    @State private var archiveQuery = ""
+    @State private var confirmDeleteArchived = false
+
+    var body: some View {
+        let expanded = Binding(
+            get: { !store.collapsed.contains(sp.id) || store.currentProjectID == sp.id },
+            set: { open in
+                if open { store.collapsed.remove(sp.id) } else { store.collapsed.insert(sp.id) }
+                Prefs.collapsed = Array(store.collapsed)
+            })
+        DisclosureGroup(isExpanded: expanded) {
+            ForEach(sp.rows) { r in
+                if r.kind == .pending, let s = r.spawn {
+                    PendingSpawnRow(spawn: s, depth: r.depth)
+                } else if let t = r.thread {
+                    ChatRow(thread: t, depth: r.depth, muted: r.kind == .other)
+                        .tag(t.id)
+                }
+            }
+            if !sp.archived.isEmpty {
+                DisclosureGroup(isExpanded: $showArchived) {
+                    TextField("Search archived", text: $archiveQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                    ForEach(archivedMatches) { t in
+                        ChatRow(thread: t, depth: 1, muted: true).tag(t.id)
+                    }
+                } label: {
+                    HStack {
+                        Label("Archived · \(sp.archived.count)", systemImage: "archivebox").foregroundStyle(.secondary)
+                        Spacer()
+                        Button { confirmDeleteArchived = true } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .help("Delete archived chats…")
+                            .accessibilityLabel("Delete archived chats")
+                    }
+                }
+                .sheet(isPresented: $confirmDeleteArchived) {
+                    DeleteArchivedSheet(projectID: sp.id, count: sp.archived.count)
+                }
+            }
+        } label: {
+            ProjectRow(sp: sp)
+                .tag(sp.main?.id ?? "p:" + sp.id)
+        }
+    }
+
+    private var archivedMatches: [ChatThread] {
+        let q = archiveQuery.lowercased()
+        return Array(sp.archived.filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.role.lowercased().contains(q) }.prefix(50))
+    }
+}
+
+struct ProjectRow: View {
+    @Environment(AppStore.self) private var store
+    let sp: SidebarProject
+
+    var body: some View {
+        let current = store.currentProjectID == sp.id
+        let unread = sp.main?.unread ?? false
+        HStack(spacing: 8) {
+            Monogram(name: sp.project.name)
+            Text(sp.project.name)
+                .fontWeight(current || unread ? .semibold : .regular)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if sp.needs > 0 {
+                CountBadge(count: sp.needs, color: .red).help("\(sp.needs) need you")
+            } else if sp.working > 0 {
+                CountBadge(count: sp.working, color: .accentColor).help("\(sp.working) working")
+            } else if let m = sp.main {
+                StateGlyph(state: store.stateOf(m))
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { store.openProject(sp.id) }
+        .contextMenu {
+            Button("Open") { store.openProject(sp.id) }
+            Button("Project Settings…") { store.projectSettingsFor = sp.project }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(sp.project.name)\(sp.needs > 0 ? ", \(sp.needs) need you" : "")\(sp.working > 0 ? ", \(sp.working) working" : "")")
+    }
+}
+
+struct Monogram: View {
+    let name: String
+    var size: CGFloat = 20
+    var body: some View {
+        let letter = name.first.map { String($0).uppercased() } ?? "?"
+        let hue = Double(abs(name.hashValue % 360)) / 360
+        Text(letter)
+            .font(.system(size: size * 0.55, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Color(hue: stableHue(name), saturation: 0.55, brightness: 0.75), in: RoundedRectangle(cornerRadius: size * 0.28))
+            .accessibilityHidden(true)
+            .id(hue)
+    }
+    private func stableHue(_ s: String) -> Double {
+        var h: UInt32 = 2166136261
+        for b in s.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
+        return Double(h % 360) / 360
+    }
+}
+
+struct CountBadge: View {
+    let count: Int
+    let color: Color
+    var body: some View {
+        Text("\(count)")
+            .font(.caption2.weight(.bold)).monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(color, in: .capsule)
+    }
+}
+
+struct ChatRow: View {
+    @Environment(AppStore.self) private var store
+    let thread: ChatThread
+    let depth: Int
+    var muted = false
+    @State private var hover = false
+    @State private var armedAt: Date? = nil
+
+    var body: some View {
+        let st = store.stateOf(thread)
+        let agents = store.descendants(of: thread.id)
+        HStack(spacing: 7) {
+            StateGlyph(state: st)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(thread.label)
+                    .fontWeight(thread.unread ? .semibold : .regular)
+                    .foregroundStyle(muted && store.openThreadID != thread.id ? .secondary : .primary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if hover && armedAt == nil && !(st == .working || st == .starting || st == .needs) {
+                Button { store.setArchived(thread.id, !thread.archived) } label: {
+                    Image(systemName: thread.archived ? "tray.and.arrow.up" : "archivebox")
+                }
+                .buttonStyle(.borderless)
+                .help(thread.archived ? "Restore from archive" : "Archive")
+                .accessibilityLabel(thread.archived ? "Restore from archive" : "Archive")
+            }
+            if thread.kind != "orchestrator" && (hover || armedAt != nil) {
+                Button { deleteTapped(agents) } label: {
+                    if armedAt != nil {
+                        Text(deleteWords(agents)).font(.caption.weight(.semibold))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.red, in: .capsule).foregroundStyle(.white)
+                    } else {
+                        Image(systemName: "trash")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .help("Deletes this chat (and its agents): transcripts, branches, workspaces and the attachments only they used." +
+                      (anyUnsaved(agents) ? " It may hold work that isn't saved anywhere else." : ""))
+                .accessibilityLabel("Delete chat")
+            } else if !hover {
+                Text(st.word)
+                    .font(.caption)
+                    .fontWeight(st == .needs ? .bold : .regular)
+                    .foregroundStyle(st == .needs ? Color.red : .secondary)
+            }
+        }
+        .padding(.leading, CGFloat(max(0, depth - 1)) * 14)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .listRowBackground(armedAt != nil ? Color.red.opacity(0.12) : nil)
+        .contextMenu {
+            Button("Open") { store.openChat(thread.id) }
+            if thread.parentID.isEmpty == false && !thread.isWorking && thread.doneBy.isEmpty {
+                Button("Mark Done") { store.markDone(thread.id) }
+            }
+            Button(thread.archived ? "Restore from Archive" : "Archive") { store.setArchived(thread.id, !thread.archived) }
+            if thread.kind != "orchestrator" {
+                Divider()
+                Button("Delete Chat…", role: .destructive) { armedAt = Date() }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(thread.label), \(st.word)")
+    }
+
+    private func anyUnsaved(_ agents: [ChatThread]) -> Bool { thread.unsaved || agents.contains(where: \.unsaved) }
+
+    private func deleteWords(_ agents: [ChatThread]) -> String {
+        let n = agents.count
+        if anyUnsaved(agents) {
+            return n == 0 ? "Delete, unsaved work too?" : n == 1 ? "Delete both, unsaved work too?" : "Delete all \(n + 1), unsaved work too?"
+        }
+        return n == 0 ? "Delete?" : n == 1 ? "Delete with 1 agent?" : "Delete with \(n) agents?"
+    }
+
+    private func deleteTapped(_ agents: [ChatThread]) {
+        if let at = armedAt {
+            let dt = Date().timeIntervalSince(at)
+            if dt < 0.5 { return }  // a double click
+            armedAt = nil
+            if dt <= 3 { store.deleteChat(thread.id) }
+            return
+        }
+        let at = Date()
+        armedAt = at
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if armedAt == at { armedAt = nil }
+        }
+    }
+}
+
+struct PendingSpawnRow: View {
+    @Environment(AppStore.self) private var store
+    let spawn: PendingSpawn
+    let depth: Int
+    @State private var hover = false
+    @State private var armedAt: Date? = nil
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let ago = Steps.ago(spawn.created, now: Int64(ctx.date.timeIntervalSince1970 * 1000))
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "circle.dashed").foregroundStyle(.secondary).frame(width: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack {
+                        Text(spawn.role.isEmpty ? "agent" : spawn.role).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer()
+                        if hover || armedAt != nil {
+                            Button { tapped() } label: {
+                                if armedAt != nil {
+                                    Text("Drop?").font(.caption.weight(.semibold)).padding(.horizontal, 6)
+                                        .background(.red, in: .capsule).foregroundStyle(.white)
+                                } else { Image(systemName: "xmark") }
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Drop: don't start this agent")
+                        } else {
+                            Text(ago.isEmpty ? "waiting" : "waiting · \(ago)").font(.caption).foregroundStyle(.tertiary)
+                        }
+                    }
+                    Text(firstLine).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                }
+            }
+        }
+        .padding(.leading, CGFloat(max(0, depth - 1)) * 14)
+        .onHover { hover = $0 }
+        .help("Waiting for a free slot for \(Steps.timeSpan(Int64(Date().timeIntervalSince1970 * 1000) - spawn.created))\n\(firstLine)\nThe coordinator starts it when an agent finishes, or drops it.")
+    }
+
+    private var firstLine: String {
+        spawn.task.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    }
+
+    private func tapped() {
+        if let at = armedAt {
+            if Date().timeIntervalSince(at) < 0.5 { return }
+            armedAt = nil
+            store.dropPending(spawn.id)
+            return
+        }
+        let at = Date(); armedAt = at
+        Task { try? await Task.sleep(for: .seconds(3)); if armedAt == at { armedAt = nil } }
+    }
+}
+
+/// An agent's state as a glyph (client contract §4, "Glyphs").
+struct StateGlyph: View {
+    let state: AgentState
+    @State private var pulse = false
+
+    var body: some View {
+        Group {
+            switch state {
+            case .working, .starting:
+                ZStack {
+                    Circle().fill(Color.accentColor.opacity(0.3)).frame(width: 12, height: 12)
+                        .scaleEffect(pulse ? 1.25 : 0.7).opacity(pulse ? 0.2 : 0.7)
+                    Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                }
+                .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever()) { pulse = true } }
+            case .needs:
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                    .opacity(pulse ? 1 : 0.35)
+                    .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { pulse = true } }
+            case .queued: Image(systemName: "clock").foregroundStyle(.yellow)
+            case .idle: Circle().strokeBorder(.secondary, lineWidth: 1.2).frame(width: 8, height: 8)
+            case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .stopped: RoundedRectangle(cornerRadius: 1.5).fill(.secondary).frame(width: 7, height: 7)
+            case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+            }
+        }
+        .font(.system(size: 12))
+        .frame(width: 14, height: 14)
+        .accessibilityLabel(state.word)
+    }
+}
+
+struct DeleteArchivedSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let projectID: String
+    let count: Int
+    @State private var days = 90
+    @State private var armed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Delete archived chats").font(.headline)
+            Picker("", selection: $days) {
+                Text("All archived chats (\(count))").tag(0)
+                Text("Archived more than 7 days ago").tag(7)
+                Text("Archived more than 30 days ago").tag(30)
+                Text("Archived more than 90 days ago").tag(90)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            Text("Their agents, branches, transcripts, workspaces and their own attachments go. Pushed branches, pull requests and memory stay. Working chats are left alone.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(armed ? "Delete for Good?" : "Delete", role: .destructive) {
+                    if armed { store.deleteArchived(projectID: projectID, olderThanDays: days); dismiss() } else { armed = true }
+                }
+                .buttonStyle(.borderedProminent).tint(.red)
+            }
+        }
+        .padding(24).frame(width: 440)
+    }
+}

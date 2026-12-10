@@ -1,0 +1,10 @@
+#!/bin/sh
+# Builds and opens the app. SB_ADDR=http://127.0.0.1:7790 bin/run points it at a scratch server.
+set -eu
+cd "$(dirname "$0")/.."
+APP="$(bin/build debug | tail -1)"
+if [ -n "${SB_ADDR:-}" ]; then
+  "$APP/Contents/MacOS/Switchboard" &
+else
+  open "$APP"
+fi

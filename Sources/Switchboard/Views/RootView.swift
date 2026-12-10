@@ -1,0 +1,221 @@
+import SwiftUI
+
+struct RootView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    @State private var columns: NavigationSplitViewVisibility = .all
+
+    var body: some View {
+        @Bindable var store = store
+        Group {
+            if store.serverURL == nil && ProcessInfo.processInfo.environment["SB_ADDR"] == nil {
+                WelcomeView()
+            } else if store.compat.blocked {
+                TooOldView()
+            } else {
+                main
+            }
+        }
+        .overlay(alignment: .bottom) { ToastStack() }
+        .onAppear { SettingsOpener.action = { openSettings() } }
+        .sheet(isPresented: $store.showHelp) { HelpView() }
+    }
+
+    @ViewBuilder
+    private var main: some View {
+        @Bindable var store = store
+        NavigationSplitView(columnVisibility: $columns) {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 400)
+        } detail: {
+            ZStack {
+                if store.showDashboard {
+                    DashboardView()
+                } else if let gate = firstRunGate {
+                    FirstRunCard(gate: gate)
+                } else if let chat = store.chat {
+                    ChatView(chat: chat)
+                        .id(chat.threadID)
+                } else {
+                    ContentUnavailableView("No chat open", systemImage: "bubble.left.and.bubble.right",
+                                           description: Text("Pick a project in the sidebar."))
+                }
+            }
+            .inspector(isPresented: Binding(get: { store.dock != nil && !store.showDashboard && store.chat != nil },
+                                            set: { if !$0 { store.dock = nil } })) {
+                DockInspector()
+                    .inspectorColumnWidth(min: 340, ideal: 460, max: 900)
+            }
+        }
+        .toolbar { MainToolbar() }
+        .sheet(isPresented: $store.showNewProject) { ProjectEditor(project: nil) }
+        .sheet(item: $store.projectSettingsFor) { p in ProjectEditor(project: p) }
+        .sheet(isPresented: $store.showAutomations) { AutomationsView() }
+        .sheet(isPresented: $store.showArtifactsBrowser) { ArtifactsBrowser() }
+        .sheet(isPresented: Binding(get: { store.meshQuestion != nil }, set: { if !$0 { store.meshQuestion = nil } })) {
+            MeshConfirmSheet()
+        }
+    }
+
+    enum Gate { case connecting, model, project }
+
+    private var firstRunGate: Gate? {
+        if !store.everLoaded { return .connecting }
+        if store.providers.isEmpty { return .model }
+        if store.projects.isEmpty { return .project }
+        return nil
+    }
+}
+
+struct MainToolbar: ToolbarContent {
+    @Environment(AppStore.self) private var store
+
+    var body: some ToolbarContent {
+        @Bindable var store = store
+        ToolbarItem(placement: .navigation) {
+            Button {
+                store.showDashboard.toggle()
+            } label: {
+                Label("Dashboard", systemImage: store.showDashboard ? "square.grid.2x2.fill" : "square.grid.2x2")
+            }
+            .help("Dashboard: every project at a glance (⇧⌘H)")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                store.showInbox.toggle()
+            } label: {
+                Label("Needs You", systemImage: store.inbox.isEmpty ? "tray" : "tray.full.fill")
+            }
+            .badge(store.inbox.count)
+            .help(store.inbox.isEmpty ? "Nothing needs you" : (store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you"))
+            .popover(isPresented: $store.showInbox, arrowEdge: .bottom) {
+                InboxView().frame(width: 520, height: 600)
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button { store.showAutomations = true } label: { Label("Automations", systemImage: "calendar.badge.clock") }
+                .help("Automations (⇧⌘T)")
+        }
+        if store.chat != nil && !store.showDashboard {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    ForEach(DockPanel.allCases) { p in
+                        if p != .overview || store.chat?.isMain == true {
+                            Button { store.dock = p } label: { Label(p.title, systemImage: p.symbol) }
+                        }
+                    }
+                } label: {
+                    Label("Panels", systemImage: store.dock?.symbol ?? "sidebar.right")
+                } primaryAction: {
+                    store.dock = store.dock == nil ? (store.chat?.isMain == true ? .overview : .changes) : nil
+                }
+                .help("Overview, Changes, Artifacts, Memory, Skills and Pull Requests")
+            }
+        }
+    }
+}
+
+struct ToastStack: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(store.toasts) { t in
+                HStack(spacing: 10) {
+                    Image(systemName: t.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(t.isError ? .red : .green)
+                    Text(t.text).lineLimit(3).textSelection(.enabled)
+                    if let a = t.action {
+                        Button(a) { t.onAction?() }.buttonStyle(.borderless)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.bottom, 24)
+        .animation(.spring(duration: 0.3), value: store.toasts)
+    }
+}
+
+struct FirstRunCard: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    let gate: RootView.Gate
+
+    var body: some View {
+        VStack(spacing: 16) {
+            switch gate {
+            case .connecting:
+                if store.connectionError.isEmpty {
+                    ProgressView().controlSize(.large)
+                    Text("Connecting to Switchboard…").font(.title2)
+                } else {
+                    Image(systemName: "bolt.horizontal.circle").font(.system(size: 48)).foregroundStyle(.secondary)
+                    Text("Connecting to Switchboard…").font(.title2)
+                    Text(store.connectionError).foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
+                        .frame(maxWidth: 460)
+                }
+                Button("Connect to a Server…") { store.changeServer() }
+            case .model:
+                Image(systemName: "cpu").font(.system(size: 48)).foregroundStyle(.tint)
+                Text("Add your first model").font(.title2)
+                Text("Agents need a model provider: Anthropic, OpenAI, Google, OpenRouter, or your own server.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Button("Open Settings → Models") { store.settingsPane = "models"; openSettings() }
+                    .buttonStyle(.borderedProminent)
+            case .project:
+                Image(systemName: "folder.badge.plus").font(.system(size: 48)).foregroundStyle(.tint)
+                Text("Create your first project").font(.title2)
+                Text("A project is a set of repositories with a coordinator that plans the work and hands it to agents.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
+                Button("New Project…") { store.showNewProject = true }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct TooOldView: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90").font(.system(size: 48)).foregroundStyle(.orange)
+            if store.compat == .appTooOld {
+                Text("This app is too old for this server").font(.title2)
+                Text(store.compatMessage.isEmpty ? "Update the app to keep using this server." : store.compatMessage)
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+            } else {
+                Text("This server is too old for this app").font(.title2)
+                Text("Update the server on its computer with `swbctl server update`, or with Settings → Server once it's updated.")
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 460)
+            }
+            Text("Server \(store.whoami["version"].string) · level \(store.whoami["api_min"].string)–\(store.whoami["api"].string); this app speaks level \(APIClient.clientApi)")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Check Again") { Task { await store.checkWhoami() } }
+                Button("Change Server…") { store.changeServer() }
+            }
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct MeshConfirmSheet: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Plain http", systemImage: "lock.open").font(.headline)
+            Text(store.meshQuestion ?? "").fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Change Server…") { store.meshQuestion = nil; store.changeServer() }
+                Button("Connect Anyway") { store.confirmMesh() }.buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24).frame(width: 460)
+    }
+}

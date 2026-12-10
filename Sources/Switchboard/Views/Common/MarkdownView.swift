@@ -1,0 +1,323 @@
+import Markdown
+import SwiftUI
+
+/// Agent markdown, GitHub-flavoured, that loads nothing: raw HTML stays text, every image is a
+/// link "▣ name" to its source, and links go through AppStore.openLink's rules.
+struct MarkdownView: View {
+    let text: String
+    var size: CGFloat = NSFont.systemFontSize + 1
+    var selectable = true
+
+    var body: some View {
+        let blocks = MarkdownCache.shared.blocks(text)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in
+                BlockView(block: b, size: size)
+            }
+        }
+        .modifier(SelectableText(on: selectable))
+        .environment(\.openURL, OpenURLAction { url in
+            AppStore.shared.openLink(url)
+            return .handled
+        })
+    }
+}
+
+struct SelectableText: ViewModifier {
+    var on: Bool
+    func body(content: Content) -> some View {
+        if on { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
+    }
+}
+
+indirect enum MDBlock {
+    case paragraph(AttributedString)
+    case heading(Int, AttributedString)
+    case code(String, String)
+    case quote([MDBlock])
+    case list(ordered: Bool, start: Int, items: [(check: Bool?, blocks: [MDBlock])])
+    case table(head: [AttributedString], rows: [[AttributedString]], align: [HorizontalAlignment])
+    case rule
+}
+
+final class MarkdownCache: @unchecked Sendable {
+    static let shared = MarkdownCache()
+    private var cache: [String: [MDBlock]] = [:]
+    private var order: [String] = []
+    private let lock = NSLock()
+
+    func blocks(_ text: String) -> [MDBlock] {
+        lock.lock()
+        if let b = cache[text] { lock.unlock(); return b }
+        lock.unlock()
+        let doc = Document(parsing: text, options: [.disableSmartOpts])
+        let b = MDConvert.blocks(doc.children)
+        lock.lock()
+        cache[text] = b; order.append(text)
+        if order.count > 600 { cache[order.removeFirst()] = nil }
+        lock.unlock()
+        return b
+    }
+}
+
+enum MDConvert {
+    static func blocks(_ children: MarkupChildren) -> [MDBlock] {
+        var out: [MDBlock] = []
+        for c in children {
+            switch c {
+            case let p as Paragraph: out.append(.paragraph(inline(p.children)))
+            case let h as Heading: out.append(.heading(h.level, inline(h.children)))
+            case let cb as CodeBlock:
+                var code = cb.code
+                if code.hasSuffix("\n") { code.removeLast() }
+                out.append(.code(cb.language ?? "", code))
+            case let q as BlockQuote: out.append(.quote(blocks(q.children)))
+            case let l as UnorderedList:
+                out.append(.list(ordered: false, start: 1, items: l.listItems.map { item in
+                    (item.checkbox.map { $0 == .checked }, blocks(item.children))
+                }))
+            case let l as OrderedList:
+                out.append(.list(ordered: true, start: Int(l.startIndex), items: l.listItems.map { item in
+                    (item.checkbox.map { $0 == .checked }, blocks(item.children))
+                }))
+            case let t as Markdown.Table:
+                let head = t.head.cells.map { inline($0.children) }
+                let rows = t.body.rows.map { r in r.cells.map { inline($0.children) } }
+                let align: [HorizontalAlignment] = t.columnAlignments.map {
+                    switch $0 { case .center: return .center; case .right: return .trailing; default: return .leading }
+                }
+                out.append(.table(head: Array(head), rows: Array(rows).map(Array.init), align: align))
+            case is ThematicBreak: out.append(.rule)
+            case let h as HTMLBlock: out.append(.paragraph(AttributedString(h.rawHTML.trimmingCharacters(in: .newlines))))
+            default:
+                out.append(.paragraph(AttributedString(c.format())))
+            }
+        }
+        return out
+    }
+
+    static func inline(_ children: MarkupChildren, _ base: AttributeContainer = AttributeContainer()) -> AttributedString {
+        var out = AttributedString()
+        for c in children { out += inlineOne(c, base) }
+        return out
+    }
+
+    static func inlineOne(_ c: Markup, _ base: AttributeContainer) -> AttributedString {
+        switch c {
+        case let t as Markdown.Text: return AttributedString(t.string, attributes: base)
+        case is SoftBreak: return AttributedString(" ", attributes: base)
+        case is LineBreak: return AttributedString("\n", attributes: base)
+        case let e as Emphasis:
+            var a = base; a.inlinePresentationIntent = (base.inlinePresentationIntent ?? []).union(.emphasized)
+            return inline(e.children, a)
+        case let s as Strong:
+            var a = base; a.inlinePresentationIntent = (base.inlinePresentationIntent ?? []).union(.stronglyEmphasized)
+            return inline(s.children, a)
+        case let s as Strikethrough:
+            var a = base; a.strikethroughStyle = .single
+            return inline(s.children, a)
+        case let code as InlineCode:
+            var a = base
+            a.inlinePresentationIntent = (base.inlinePresentationIntent ?? []).union(.code)
+            a.backgroundColor = Color.secondary.opacity(0.15)
+            return AttributedString(code.code, attributes: a)
+        case let l as Markdown.Link:
+            var a = base
+            if let d = l.destination, let u = URL(string: d) { a.link = u }
+            a.foregroundColor = .accentColor
+            return inline(l.children, a)
+        case let img as Markdown.Image:
+            // pictures in agent markdown are never fetched: a link to the source instead
+            var a = base
+            let src = img.source ?? ""
+            if let u = URL(string: src) { a.link = u }
+            a.foregroundColor = .accentColor
+            let name = URL(string: src)?.lastPathComponent ?? ""
+            return AttributedString("▣ " + (name.isEmpty ? "image" : name), attributes: a)
+        case let h as InlineHTML: return AttributedString(h.rawHTML, attributes: base)
+        default:
+            return AttributedString(c.format(), attributes: base)
+        }
+    }
+}
+
+struct BlockView: View {
+    let block: MDBlock
+    let size: CGFloat
+
+    var body: some View {
+        switch block {
+        case .paragraph(let a):
+            Text(a).font(.system(size: size)).fixedSize(horizontal: false, vertical: true)
+        case .heading(let level, let a):
+            Text(a).font(.system(size: size * [1.5, 1.3, 1.15, 1.05, 1, 1][min(level, 6) - 1], weight: .semibold))
+                .padding(.top, level <= 2 ? 4 : 2)
+        case .code(let lang, let code):
+            CodeBlockView(language: lang, code: code)
+        case .quote(let inner):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5).fill(.quaternary).frame(width: 3)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(inner.enumerated()), id: \.offset) { _, b in BlockView(block: b, size: size) }
+                }.foregroundStyle(.secondary)
+            }
+        case .list(let ordered, let start, let items):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Group {
+                            if let check = item.check {
+                                Image(systemName: check ? "checkmark.square.fill" : "square").foregroundStyle(check ? Color.accentColor : .secondary)
+                            } else {
+                                Text(ordered ? "\(start + i)." : "•").monospacedDigit().foregroundStyle(.secondary)
+                            }
+                        }.font(.system(size: size))
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(item.blocks.enumerated()), id: \.offset) { _, b in BlockView(block: b, size: size) }
+                        }
+                    }
+                }
+            }
+        case .table(let head, let rows, let align):
+            TableBlockView(head: head, rows: rows, align: align, size: size)
+        case .rule:
+            Divider()
+        }
+    }
+}
+
+struct TableBlockView: View {
+    let head: [AttributedString]
+    let rows: [[AttributedString]]
+    let align: [HorizontalAlignment]
+    let size: CGFloat
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: true) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
+                    ForEach(Array(head.enumerated()), id: \.offset) { i, h in
+                        cell(h, i).font(.system(size: size - 1, weight: .semibold))
+                    }
+                }
+                .background(.quaternary.opacity(0.5))
+                ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    GridRow {
+                        ForEach(0..<head.count, id: \.self) { i in
+                            cell(i < row.count ? row[i] : AttributedString(""), i).font(.system(size: size - 1))
+                        }
+                    }
+                    .background(r % 2 == 1 ? Color.secondary.opacity(0.04) : .clear)
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    func cell(_ a: AttributedString, _ i: Int) -> some View {
+        Text(a)
+            .frame(maxWidth: 360, alignment: Alignment(horizontal: i < align.count ? align[i] : .leading, vertical: .center))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .gridColumnAlignment(i < align.count ? align[i] : .leading)
+    }
+}
+
+struct CodeBlockView: View {
+    let language: String
+    let code: String
+    @State private var copied = false
+    @State private var hover = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language.isEmpty ? "code" : language).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    copied = true
+                    Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .opacity(hover || copied ? 1 : 0.6)
+                .accessibilityLabel("Copy code")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            Divider()
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(Highlighter.highlight(code, language: language))
+                    .font(.system(size: NSFont.systemFontSize - 1, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
+        .onHover { hover = $0 }
+    }
+}
+
+/// A light, fast syntax colouring for code blocks: comments, strings, numbers and keywords.
+enum Highlighter {
+    static let keywords: Set<String> = [
+        "func", "let", "var", "if", "else", "for", "while", "return", "import", "from", "class", "struct", "enum",
+        "def", "fn", "pub", "const", "static", "async", "await", "try", "catch", "throw", "throws", "new", "this", "self",
+        "true", "false", "nil", "null", "None", "True", "False", "in", "of", "switch", "case", "default", "break",
+        "continue", "package", "type", "interface", "impl", "use", "mod", "match", "export", "function", "extends",
+        "public", "private", "protected", "void", "int", "string", "bool", "go", "defer", "select", "range", "elif",
+        "lambda", "with", "as", "yield", "do", "then", "fi", "done", "echo", "local", "readonly", "guard", "where",
+    ]
+
+    static func highlight(_ code: String, language: String) -> AttributedString {
+        if code.count > 60_000 { return AttributedString(code) }
+        var out = AttributedString()
+        let hashComments = ["python", "py", "sh", "bash", "zsh", "shell", "ruby", "rb", "yaml", "yml", "toml", "perl", "r", "dockerfile", "make", "makefile"].contains(language.lowercased())
+        let chars = Array(code)
+        var i = 0
+        var plain = ""
+        func flush() { if !plain.isEmpty { out += AttributedString(plain); plain = "" } }
+        func add(_ s: String, _ color: Color) {
+            flush()
+            var a = AttributedString(s); a.foregroundColor = color; out += a
+        }
+        while i < chars.count {
+            let c = chars[i]
+            if (c == "/" && i + 1 < chars.count && chars[i + 1] == "/" && !hashComments) || (c == "#" && hashComments) {
+                var j = i; while j < chars.count && chars[j] != "\n" { j += 1 }
+                add(String(chars[i..<j]), .secondary); i = j; continue
+            }
+            if c == "/" && i + 1 < chars.count && chars[i + 1] == "*" {
+                var j = i + 2
+                while j + 1 < chars.count && !(chars[j] == "*" && chars[j + 1] == "/") { j += 1 }
+                j = min(chars.count, j + 2)
+                add(String(chars[i..<j]), .secondary); i = j; continue
+            }
+            if c == "\"" || c == "'" || c == "`" {
+                var j = i + 1
+                while j < chars.count && chars[j] != c && chars[j] != "\n" { if chars[j] == "\\" { j += 1 }; j += 1 }
+                j = min(chars.count, j + 1)
+                add(String(chars[i..<j]), Color(nsColor: .systemRed).opacity(0.85)); i = j; continue
+            }
+            if c.isNumber && (i == 0 || !(chars[i - 1].isLetter || chars[i - 1] == "_")) {
+                var j = i; while j < chars.count && (chars[j].isHexDigit || chars[j] == "." || chars[j] == "x" || chars[j] == "_") { j += 1 }
+                add(String(chars[i..<j]), Color(nsColor: .systemPurple)); i = j; continue
+            }
+            if c.isLetter || c == "_" {
+                var j = i; while j < chars.count && (chars[j].isLetter || chars[j].isNumber || chars[j] == "_") { j += 1 }
+                let w = String(chars[i..<j])
+                if keywords.contains(w) { add(w, Color(nsColor: .systemPink)) } else { plain += w }
+                i = j; continue
+            }
+            plain.append(c); i += 1
+        }
+        flush()
+        return out
+    }
+}

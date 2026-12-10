@@ -1,0 +1,96 @@
+import AppKit
+import SwiftUI
+
+@main
+struct SwitchboardApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @State private var store = AppStore.shared
+
+    var body: some Scene {
+        Window("Switchboard", id: "main") {
+            RootView()
+                .environment(store)
+                .frame(minWidth: 860, minHeight: 560)
+        }
+        .defaultSize(width: 1280, height: 820)
+        .commands { AppCommands(store: store) }
+
+        Settings {
+            SettingsView()
+                .environment(store)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if Bundle.main.bundleIdentifier == nil { NSApp.setActivationPolicy(.regular) }
+        NSApp.activate()
+        Task { @MainActor in
+            AppStore.shared.start()
+            await BlobCache.shared.prune()
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+struct AppCommands: Commands {
+    let store: AppStore
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Project…") { store.showNewProject = true }
+                .keyboardShortcut("n")
+                .disabled(store.client == nil)
+        }
+        CommandGroup(after: .appSettings) {
+            Button("Project Settings…") {
+                if let p = store.currentProject { store.projectSettingsFor = p }
+            }
+            .keyboardShortcut(",", modifiers: [.command, .option])
+            .disabled(store.currentProject == nil)
+        }
+        CommandGroup(replacing: .help) {
+            Button("Keyboard Shortcuts") { store.showHelp.toggle() }
+                .keyboardShortcut("/")
+        }
+        CommandMenu("Chat") {
+            Button("Switch Model…") { store.showModelPicker = true }
+                .keyboardShortcut("k")
+                .disabled(store.chat == nil)
+            Divider()
+            Button("Stop") { store.chat?.stop(tree: false) }
+                .keyboardShortcut(".")
+                .disabled(store.chat == nil)
+            Button("Stop with Its Agents") { store.chat?.stop(tree: true) }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+                .disabled(store.chat == nil)
+            Divider()
+            Button("Previous Chat") { store.stepChat(-1) }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+            Button("Next Chat") { store.stepChat(1) }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            Divider()
+            Toggle("Show Every Tool Call and Thought", isOn: Binding(get: { store.showDetails }, set: { store.showDetails = $0 }))
+        }
+        CommandGroup(after: .sidebar) {
+            Button("Dashboard") { store.showDashboard.toggle() }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button("Needs You") { store.showInbox.toggle() }
+                .keyboardShortcut("i")
+            Button("Automations") { store.showAutomations.toggle() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Search Artifacts…") { store.showArtifactsBrowser.toggle() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(store.currentProject == nil)
+            Divider()
+            ForEach(Array(zip(DockPanel.allCases, ["o", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
+                Button(panel.title) { store.dock = store.dock == panel ? nil : panel }
+                    .keyboardShortcut(KeyEquivalent(Character(key)), modifiers: [.command, .shift])
+                    .disabled(store.chat == nil)
+            }
+            Divider()
+        }
+    }
+}

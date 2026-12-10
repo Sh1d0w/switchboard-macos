@@ -1,0 +1,634 @@
+import AppKit
+import Foundation
+import Observation
+
+enum Compat: String {
+    case unknown, same, appOlder = "app-older", serverOlder = "server-older", appTooOld = "app-too-old", serverTooOld = "server-too-old"
+    var blocked: Bool { self == .appTooOld || self == .serverTooOld }
+}
+
+enum AgentState: String {
+    case needs, working, starting, queued, idle, done, stopped, error
+    var word: String {
+        switch self {
+        case .needs: return "needs you"
+        case .working: return "working"
+        case .starting: return "starting"
+        case .queued: return "queued"
+        case .idle: return "idle"
+        case .done: return "done"
+        case .stopped: return "stopped"
+        case .error: return "error"
+        }
+    }
+}
+
+enum DockPanel: String, CaseIterable, Identifiable {
+    case overview, changes, artifacts, memory, skills, pulls
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .overview: return "Overview"
+        case .changes: return "Changes"
+        case .artifacts: return "Artifacts"
+        case .memory: return "Memory"
+        case .skills: return "Skills"
+        case .pulls: return "Pull Requests"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .overview: return "rectangle.grid.1x2"
+        case .changes: return "plus.forwardslash.minus"
+        case .artifacts: return "doc.richtext"
+        case .memory: return "brain"
+        case .skills: return "wand.and.stars"
+        case .pulls: return "arrow.triangle.pull"
+        }
+    }
+}
+
+struct Toast: Identifiable, Equatable {
+    let id = UUID()
+    var text: String
+    var isError = false
+    var action: String? = nil
+    var onAction: (() -> Void)? = nil
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+}
+
+@MainActor @Observable
+final class AppStore {
+    static let shared = AppStore()
+
+    // MARK: Connection
+    var serverURL: String? = Prefs.serverURL
+    var client: APIClient?
+    var connected = false
+    var connectionError = ""
+    var compat: Compat = .unknown
+    var compatMessage = ""
+    var whoami: JSON = .null
+    var health: JSON = .null
+    var everLoaded = false
+    var meshQuestion: String? = nil
+
+    // MARK: Data
+    var projects: [Project] = []
+    var threads: [String: ChatThread] = [:]
+    var models: [LLMModel] = []
+    var providers: [Provider] = []
+    var machines: [Machine] = []
+    var inbox: [InboxItem] = []
+    var gitConnections: [GitConnection] = []
+    var mcpServers: [McpServer] = []
+    var pendingSpawns: [PendingSpawn] = []
+    var pulls: [PullRequest] = []
+    var artifacts: [ArtifactSummary] = []
+    var automations: [Automation] = []
+    var todos: [String: [TodoItem]] = [:]
+    var activity: [String: (stage: String, subject: String)] = [:]
+    var lastEventID: Int64 = 0
+    var buildLog = ""
+    var memorySearch: JSON = .null
+
+    // MARK: Selection and UI
+    var currentProjectID: String? = Prefs.lastProject
+    var openThreadID: String? = nil
+    var chat: ChatSession? = nil
+    var showDashboard = false
+    var showInbox = false
+    var showAutomations = false
+    var showArtifactsBrowser = false
+    var showNewProject = false
+    var projectSettingsFor: Project? = nil
+    var dock: DockPanel? = nil
+    var showHelp = false
+    var showModelPicker = false
+    var openArtifactID: String? = nil
+    var toasts: [Toast] = []
+    var settingsPane: String = "models"
+    var collapsed: Set<String> = Set(Prefs.collapsed)
+    var mainError: [String: String] = [:]  // project id → "can't start its agent yet"
+    var showDetails: Bool = Prefs.showDetails {
+        didSet { Prefs.showDetails = showDetails; chat?.reload(full: true) }
+    }
+
+    let notifier = Notifier()
+    private var streamTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var routeWatch: Timer?
+    private var whoamiTimer: Timer?
+    @ObservationIgnored private var inboxLoading = false
+    @ObservationIgnored private var inboxAgain = false
+    @ObservationIgnored private var machinesLoading = false
+    @ObservationIgnored private var machinesAgain = false
+    private var readyCount = 0
+    var chatCache = ChatCache()
+
+    private init() {}
+
+    // MARK: - Start and connect
+
+    func start() {
+        guard let s = serverURL ?? ProcessInfo.processInfo.environment["SB_ADDR"], let url = URL(string: s) else { return }
+        let c = APIClient(base: url)
+        client = c
+        connect()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.compat.blocked { await self.checkWhoami() }
+                self.notifier.windowFocused(self)
+            }
+        }
+        Task { await notifier.setup() }
+    }
+
+    func connect(confirmed: Bool = Prefs.meshConfirmed) {
+        retryTask?.cancel()
+        retryTask = Task { await self.connectOnce(confirmed: confirmed) }
+    }
+
+    private func connectOnce(confirmed: Bool) async {
+        guard let c = client else { return }
+        do {
+            try await c.prepare(confirmedName: confirmed)
+        } catch let e as APIClient.NeedsMeshConfirmation {
+            meshQuestion = e.errorDescription
+            setDisconnected(e.errorDescription ?? "")
+            return
+        } catch {
+            setDisconnected(error.localizedDescription)
+            scheduleRetry()
+            return
+        }
+        startRouteWatch()
+        await checkWhoami()
+        if compat.blocked { return }
+        await loadAll()
+        if connected { startStream() } else { scheduleRetry() }
+    }
+
+    func confirmMesh() {
+        Prefs.meshConfirmed = true
+        meshQuestion = nil
+        connect(confirmed: true)
+    }
+
+    private func scheduleRetry() {
+        retryTask = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if Task.isCancelled { return }
+            await self.connectOnce(confirmed: Prefs.meshConfirmed)
+        }
+    }
+
+    func setConnected() {
+        if !connected { connected = true; connectionError = "" }
+    }
+
+    func setDisconnected(_ why: String) {
+        connected = false
+        connectionError = why.isEmpty ? "Can't reach Switchboard at \(serverURL ?? ""). Is the server running?" : why
+    }
+
+    /// While plain http goes over a mesh, its route is checked every second; on failure every
+    /// open request is aborted and kept-alive connections are dropped.
+    private func startRouteWatch() {
+        routeWatch?.invalidate()
+        guard let c = client, c.needsRouteWatch else { return }
+        routeWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let c = self.client else { return }
+                do { try c.routeCheck() } catch {
+                    if self.connected || self.streamTask != nil {
+                        c.abortAll()
+                        self.streamTask?.cancel(); self.streamTask = nil
+                        self.setDisconnected(error.localizedDescription)
+                        self.routeWatch?.invalidate()
+                        self.scheduleRetry()
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Versions
+
+    func checkWhoami() async {
+        guard let c = client else { return }
+        do {
+            let w = try await c.get("/whoami")
+            whoami = w
+            setConnected()
+            let before = compat
+            compat = Self.compare(api: w["api"].intOrNil, apiMin: w["api_min"].intOrNil)
+            compatMessage = ""
+            if compat.blocked {
+                startWhoamiPoll()
+            } else {
+                whoamiTimer?.invalidate(); whoamiTimer = nil
+                if before.blocked { await loadAll(); startStream() }
+            }
+            if let h = try? await c.get("/health") { health = h }
+        } catch {
+            if let e = error as? AppError, e.status == 426 { compatMessage = e.localizedDescription; compat = .appTooOld; startWhoamiPoll() }
+            setDisconnected(error.localizedDescription)
+        }
+    }
+
+    static func compare(api: Int?, apiMin: Int?) -> Compat {
+        guard let api, api > 0 else { return .unknown }
+        let lo = apiMin ?? api
+        let c = APIClient.clientApi
+        if c < lo { return .appTooOld }
+        if api < APIClient.clientApiMin { return .serverTooOld }
+        if c < api { return .appOlder }
+        if api < c { return .serverOlder }
+        return .same
+    }
+
+    private func startWhoamiPoll() {
+        guard whoamiTimer == nil else { return }
+        whoamiTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.checkWhoami() }
+        }
+    }
+
+    // MARK: - Loading
+
+    func loadAll() async {
+        guard let c = client else { return }
+        async let p: Void = loadProjects()
+        async let m: Void = loadModels()
+        async let pr: Void = loadProviders()
+        async let ma: Void = loadMachines()
+        async let ib: Void = loadInbox()
+        async let co: Void = loadConnections()
+        async let mc: Void = loadMcpServers()
+        _ = await (p, m, pr, ma, ib, co, mc)
+        // the chat list, from the newest stored event on
+        do {
+            if lastEventID == 0 {
+                let last = try await c.get("/last_event")
+                let threadList = try await c.get("/threads")
+                mergeThreads(threadList.array.map(ChatThread.init), snapshot: true)
+                lastEventID = max(lastEventID, last["id"].int64)
+            } else {
+                let threadList = try await c.get("/threads")
+                mergeThreads(threadList.array.map(ChatThread.init), snapshot: true)
+            }
+            setConnected()
+            everLoaded = true
+        } catch {
+            setDisconnected(error.localizedDescription)
+            return
+        }
+        ensureProjectOpen()
+    }
+
+    func loadProjects() async {
+        guard let c = client else { return }
+        do {
+            let list = try await c.get("/projects")
+            projects = list.array.map(Project.init)
+            setConnected()
+        } catch { noteError(error) }
+    }
+
+    func loadModels() async {
+        guard let c = client else { return }
+        if let j = try? await c.get("/models") { models = j.array.map(LLMModel.init) }
+    }
+
+    func loadProviders() async {
+        guard let c = client else { return }
+        if let j = try? await c.get("/providers") { providers = j.array.map(Provider.init) }
+    }
+
+    func loadMachines() async {
+        guard let c = client else { return }
+        if machinesLoading { machinesAgain = true; return }
+        machinesLoading = true
+        defer { machinesLoading = false }
+        repeat {
+            machinesAgain = false
+            if let j = try? await c.get("/machines") { machines = j.array.map(Machine.init) }
+        } while machinesAgain
+    }
+
+    func loadInbox() async {
+        guard let c = client else { return }
+        if inboxLoading { inboxAgain = true; return }
+        inboxLoading = true
+        defer { inboxLoading = false }
+        repeat {
+            inboxAgain = false
+            if let j = try? await c.get("/inbox") {
+                inbox = j.array.map(InboxItem.init)
+                notifier.inboxChanged(self)
+            }
+        } while inboxAgain
+    }
+
+    func loadConnections() async {
+        guard let c = client else { return }
+        if let j = try? await c.get("/connections") { gitConnections = j.array.map(GitConnection.init) }
+    }
+
+    func loadMcpServers() async {
+        guard let c = client else { return }
+        if let j = try? await c.get("/mcp/servers") {
+            let arr = j["servers"].exists ? j["servers"].array : j.array
+            mcpServers = arr.map(McpServer.init)
+        }
+    }
+
+    func loadPendingSpawns() async {
+        guard let c = client else { return }
+        do {
+            let j = try await c.get("/pending-spawns")
+            let arr = j["pending"].exists ? j["pending"].array : j.array
+            pendingSpawns = arr.map(PendingSpawn.init)
+        } catch {
+            if (error as? AppError)?.status == 404 { pendingSpawns = [] }
+        }
+    }
+
+    func loadPulls() async {
+        guard let c = client, let pid = currentProjectID else { return }
+        if let j = try? await c.get("/projects/\(pid)/pulls"), currentProjectID == pid {
+            pulls = j.array.map(PullRequest.init)
+        }
+    }
+
+    func loadArtifacts() async {
+        guard let c = client, let pid = currentProjectID else { return }
+        if let j = try? await c.get("/projects/\(pid)/artifacts", query: ["limit": "1000"]), currentProjectID == pid {
+            artifacts = j.array.map(ArtifactSummary.init)
+        }
+    }
+
+    func loadAutomations() async {
+        guard let c = client else { return }
+        if let j = try? await c.get("/automations") {
+            let arr = j["automations"].exists ? j["automations"].array : j.array
+            automations = arr.map(Automation.init)
+        }
+    }
+
+    var mcpNames: [String: String] {
+        Dictionary(mcpServers.map { ($0.slug, $0.name) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    // MARK: - Chats
+
+    func mergeThreads(_ list: [ChatThread], snapshot: Bool) {
+        var next: [String: ChatThread] = [:]
+        for var t in list {
+            if let local = threads[t.id] {
+                t.unread = local.unread
+                if local.updated > t.updated {
+                    t.status = local.status; t.updated = local.updated; t.pending = local.pending
+                }
+            }
+            next[t.id] = t
+        }
+        if snapshot {
+            // a chat created while the list was on its way stays
+            for (id, t) in threads where next[id] == nil && t.created > (list.map(\.created).max() ?? 0) { next[id] = t }
+        }
+        threads = next
+        if let open = openThreadID, threads[open] == nil, !threads.isEmpty { openMainChat() }
+    }
+
+    func mainChat(of projectID: String) -> ChatThread? {
+        threads.values.filter { $0.projectID == projectID && $0.parentID.isEmpty && $0.kind == "orchestrator" }
+            .min { $0.created < $1.created }
+    }
+
+    func children(of id: String) -> [ChatThread] {
+        threads.values.filter { $0.parentID == id }.sorted { $0.created < $1.created }
+    }
+
+    func descendants(of id: String) -> [ChatThread] {
+        var out: [ChatThread] = []
+        for c in children(of: id) { out.append(c); out += descendants(of: c.id) }
+        return out
+    }
+
+    func project(_ id: String?) -> Project? { projects.first { $0.id == id } }
+    var currentProject: Project? { project(currentProjectID) }
+
+    func stateOf(_ t: ChatThread) -> AgentState {
+        if inbox.contains(where: { $0.threadID == t.id }) { return .needs }
+        if t.status == "starting" { return .starting }
+        if t.status == "running" { return .working }
+        if t.pending > 0 && (t.status == "idle" || t.status == "stopped" || t.status.isEmpty) { return .queued }
+        return AgentState(rawValue: t.status) ?? .idle
+    }
+
+    func isArchived(_ t: ChatThread) -> Bool {
+        var cur: ChatThread? = t
+        while let c = cur {
+            if c.archived { return true }
+            cur = c.parentID.isEmpty ? nil : threads[c.parentID]
+        }
+        return false
+    }
+
+    func chatLabel(_ t: ChatThread) -> String {
+        if mainChat(of: t.projectID)?.id == t.id { return project(t.projectID)?.name ?? t.label }
+        return t.label
+    }
+
+    func modelLabel(_ id: String) -> String {
+        guard let m = models.first(where: { $0.id == id }) else { return id.split(separator: "/").last.map(String.init) ?? id }
+        return m.label
+    }
+
+    func providerName(_ id: String) -> String { providers.first { $0.id == id }?.name ?? id }
+
+    // MARK: - Opening
+
+    func ensureProjectOpen() {
+        if let pid = currentProjectID, project(pid) != nil {
+            if openThreadID == nil { openProject(pid) }
+            return
+        }
+        if let newest = projects.max(by: { $0.created < $1.created }) { openProject(newest.id) }
+    }
+
+    func openProject(_ id: String) {
+        let changed = currentProjectID != id
+        currentProjectID = id
+        Prefs.lastProject = id
+        showDashboard = false
+        if changed { pulls = []; artifacts = []; buildLog = "" }
+        Task { await loadPulls(); await loadArtifacts() }
+        openMainChat()
+    }
+
+    func openMainChat() {
+        guard let pid = currentProjectID, let c = client else { return }
+        if let main = mainChat(of: pid) { openChat(main.id) }
+        Task {
+            do {
+                let t = ChatThread(try await c.call("POST", "/projects/\(pid)/main"))
+                mainError[pid] = nil
+                if threads[t.id] == nil { threads[t.id] = t }
+                if openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id) }
+            } catch {
+                mainError[pid] = error.localizedDescription
+            }
+        }
+    }
+
+    func openChat(_ id: String) {
+        guard let t = threads[id] else { return }
+        if currentProjectID != t.projectID {
+            currentProjectID = t.projectID; Prefs.lastProject = t.projectID
+            pulls = []; artifacts = []
+            Task { await loadPulls(); await loadArtifacts() }
+        }
+        showDashboard = false
+        threads[id]?.unread = false
+        if openThreadID == id, chat != nil { return }
+        openThreadID = id
+        chat?.close()
+        chat = ChatSession(store: self, threadID: id)
+        chat?.open()
+        notifier.chatOpened(id, store: self)
+    }
+
+    func noteError(_ error: Error) {
+        if error is CancellationError { return }
+        setDisconnected(error.localizedDescription)
+    }
+
+    // MARK: - The event stream
+
+    func startStream() {
+        streamTask?.cancel()
+        guard let c = client, !compat.blocked else { return }
+        streamTask = Task {
+            while !Task.isCancelled {
+                do {
+                    for try await f in c.stream(since: lastEventID) {
+                        if f.event == "ready" {
+                            readyCount += 1
+                            setConnected()
+                            await onReady(first: readyCount == 1)
+                            continue
+                        }
+                        guard !f.data.isEmpty, let j = try? JSON(data: Data(f.data.utf8)) else { continue }
+                        handle(StreamEvent(j))
+                    }
+                } catch {
+                    if error is CancellationError || Task.isCancelled { return }
+                    if let e = error as? AppError, e.status == 426 {
+                        compatMessage = e.localizedDescription
+                        await checkWhoami()
+                        if compat.blocked { return }
+                    }
+                    setDisconnected(error.localizedDescription)
+                }
+                try? await Task.sleep(for: .milliseconds(1500))
+                if let e = try? c.routeCheck() as Void? { _ = e } else { continue }
+            }
+        }
+    }
+
+    private func onReady(first: Bool) async {
+        await loadPendingSpawns()
+        if !first {
+            await loadInbox()
+            await loadProjects()
+            if let c = client, let list = try? await c.get("/threads") {
+                mergeThreads(list.array.map(ChatThread.init), snapshot: true)
+            }
+            chat?.catchUp()
+        }
+    }
+
+    // MARK: - Toasts
+
+    func toast(_ text: String, error: Bool = false, action: String? = nil, onAction: (() -> Void)? = nil) {
+        let t = Toast(text: text, isError: error, action: action, onAction: onAction)
+        toasts.append(t)
+        Task {
+            try? await Task.sleep(for: .seconds(error ? 6 : 4))
+            toasts.removeAll { $0.id == t.id }
+        }
+    }
+
+    // MARK: - Server choice
+
+    func chooseServer(_ url: String) {
+        Prefs.serverURL = url
+        Prefs.meshConfirmed = false
+        serverURL = url
+        resetForNewServer()
+        start()
+    }
+
+    func changeServer() {
+        Prefs.serverURL = nil
+        Prefs.meshConfirmed = false
+        streamTask?.cancel(); retryTask?.cancel(); routeWatch?.invalidate(); whoamiTimer?.invalidate()
+        client?.abortAll()
+        client = nil
+        serverURL = nil
+        resetForNewServer()
+    }
+
+    private func resetForNewServer() {
+        projects = []; threads = [:]; models = []; providers = []; machines = []; inbox = []
+        gitConnections = []; mcpServers = []; pendingSpawns = []; pulls = []; artifacts = []
+        lastEventID = 0; readyCount = 0; chat = nil; openThreadID = nil; currentProjectID = nil
+        connected = false; connectionError = ""; compat = .unknown; whoami = .null; everLoaded = false
+        chatCache = ChatCache()
+    }
+}
+
+/// Preferences kept on this Mac (client contract §4, "Preferences kept on the device").
+enum Prefs {
+    static let d = UserDefaults.standard
+    static var serverURL: String? {
+        get { d.string(forKey: "server") }
+        set { d.set(newValue, forKey: "server") }
+    }
+    static var meshConfirmed: Bool {
+        get { d.bool(forKey: "server/meshConfirmed") }
+        set { d.set(newValue, forKey: "server/meshConfirmed") }
+    }
+    static var lastProject: String? {
+        get { d.string(forKey: "ui/lastProject") }
+        set { d.set(newValue, forKey: "ui/lastProject") }
+    }
+    static var showDetails: Bool {
+        get { d.bool(forKey: "chat/showDetails") }
+        set { d.set(newValue, forKey: "chat/showDetails") }
+    }
+    static var collapsed: [String] {
+        get { d.stringArray(forKey: "sidebar/collapsed") ?? [] }
+        set { d.set(newValue, forKey: "sidebar/collapsed") }
+    }
+    static var todoPanelOpen: Bool {
+        get { d.object(forKey: "ui/todoPanel/open") as? Bool ?? true }
+        set { d.set(newValue, forKey: "ui/todoPanel/open") }
+    }
+    static var notifyMode: String {
+        get { d.string(forKey: "notifications/mode") ?? "both" }
+        set { d.set(newValue, forKey: "notifications/mode") }
+    }
+    static var notifyNeedsYou: Bool {
+        get { d.object(forKey: "notifications/needsYou") as? Bool ?? true }
+        set { d.set(newValue, forKey: "notifications/needsYou") }
+    }
+    static var notifyFinished: Bool {
+        get { d.bool(forKey: "notifications/finished") }
+        set { d.set(newValue, forKey: "notifications/finished") }
+    }
+}
