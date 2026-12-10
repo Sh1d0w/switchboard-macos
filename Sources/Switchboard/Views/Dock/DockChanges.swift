@@ -374,7 +374,7 @@ struct DockReviewThread: View {
                 Spacer(minLength: 0)
                 if state == "draft" {
                     DockIconButton(label: "Edit", symbol: "pencil") { editText = comment["body"].string; editing = true }
-                    ArmedButton(title: "Delete this draft", armedTitle: "Click again to delete this draft", symbol: "trash") {
+                    DockArmedButton(title: "Delete this draft", armedTitle: "Click again to delete this draft", symbol: "trash") {
                         Task { await dock.reviewCall(store, tid, "DELETE", "/comments/\(id)") }
                     }
                     .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -500,7 +500,7 @@ struct DockReviewBar: View {
                 Toggle("push", isOn: Binding(get: { dock.reviewPush }, set: { dock.reviewPush = $0 }))
                 Toggle("open PR/MR", isOn: Binding(get: { dock.reviewPR }, set: { dock.reviewPR = $0 }))
                 Spacer()
-                ArmedButton(title: "Discard", armedTitle: "Discard all?") {
+                DockArmedButton(title: "Discard", armedTitle: "Discard all?") {
                     Task { busy = true; await dock.discardDrafts(store, tid); busy = false }
                 }
                 Button(confirmLeave && !left.isEmpty ? "Send without \(left.joined(separator: ", "))?" : "Send review") { send(left) }

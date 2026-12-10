@@ -152,7 +152,7 @@ struct DockSkillDetail: View {
                 Button("Use in the chat") { use() }.disabled(store.chat == nil)
                 if isProject {
                     Button("Edit") { page = .edit(name: name, copy: false) }
-                    ArmedButton(title: "Delete", armedTitle: skill["overrides"].bool ? "Delete? The built-in returns" : "Delete?") {
+                    DockArmedButton(title: "Delete", armedTitle: skill["overrides"].bool ? "Delete? The built-in returns" : "Delete?") {
                         Task { await remove() }
                     }
                 } else if projectCopy != nil {

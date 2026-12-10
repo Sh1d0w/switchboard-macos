@@ -144,7 +144,7 @@ struct DockEmpty: View {
 
 /// Two-step destructive confirm: the first click arms ("Delete?" in red), a second within 3 s
 /// acts; a second click within 500 ms is ignored.
-struct ArmedButton: View {
+struct DockArmedButton: View {
     let title: String
     var armedTitle: String = "Delete?"
     var symbol: String? = nil

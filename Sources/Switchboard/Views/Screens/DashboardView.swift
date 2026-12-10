@@ -192,8 +192,8 @@ struct DashboardView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !t.role.isEmpty { Tag(text: t.role, tone: .purple) }
-            Tag(text: projectName(t.projectID), tone: .teal)
+            if !t.role.isEmpty { DashTag(text: t.role, tone: .purple) }
+            DashTag(text: projectName(t.projectID), tone: .teal)
             Text(Steps.ago(t.updated, now: nowMS)).font(.caption.monospaced()).foregroundStyle(.secondary)
                 .frame(minWidth: 34, alignment: .trailing)
         }
@@ -313,7 +313,7 @@ struct DashboardView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if next > 0 {
-                            Tag(text: "next " + Date(timeIntervalSince1970: Double(next) / 1000).formatted(date: .omitted, time: .shortened),
+                            DashTag(text: "next " + Date(timeIntervalSince1970: Double(next) / 1000).formatted(date: .omitted, time: .shortened),
                                 tone: .secondary, mono: true)
                         }
                     }
@@ -345,7 +345,7 @@ struct DashboardView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        Tag(text: look.text, tone: color(look.tone))
+                        DashTag(text: look.text, tone: color(look.tone))
                     }
                     .padding(.vertical, 3)
                 }
@@ -530,7 +530,7 @@ private struct DashRow<Content: View>: View {
     }
 }
 
-private struct Tag: View {
+private struct DashTag: View {
     let text: String
     var tone: Color = .secondary
     var mono = false

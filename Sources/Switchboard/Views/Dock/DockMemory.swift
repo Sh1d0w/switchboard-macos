@@ -152,7 +152,7 @@ struct DockMemoryFile: View {
                 } else if !isNew {
                     Button("Edit") { text = content; editing = true }
                     if !DockRules.memoryKept(path) {
-                        ArmedButton(title: "Delete", symbol: "trash") { Task { await remove() } }
+                        DockArmedButton(title: "Delete", symbol: "trash") { Task { await remove() } }
                             .labelStyle(.iconOnly)
                             .help("Delete")
                     }
