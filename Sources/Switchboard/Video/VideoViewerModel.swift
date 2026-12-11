@@ -37,6 +37,8 @@ final class VideoViewerModel {
     var rangeOut: Double? = nil
     var text = "" { didSet { if editing == nil { VideoNotesStore.shared.setTyping(artifactID, version: doc.version, text) } } }
     var editing: UUID? = nil  // a queued note being changed
+    /// The `@model` tokens picked into the words being written (kept with the note it makes).
+    var tokens: [ModelMention.Token] = []
     var selected: UUID? = nil
 
     // sending
@@ -97,12 +99,15 @@ final class VideoViewerModel {
         undo = nil  // (an undo is for the version it was offered on)
         sendError = ""
         text = VideoNotesStore.shared.typing(d.id, version: d.version)
+        let carried = tokens
+        tokens = []
         // words typed on a version a newer one overtook come along to the newest (notes go there),
         // unless something is being typed there already
         if wasOlder, d.version == latestVersion, d.version != from, text.isEmpty,
            !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             VideoNotesStore.shared.setTyping(artifactID, version: from, "")
             text = typed
+            tokens = carried
         }
         resumeAt = min(keep, m.duration)
         player.pause()
@@ -259,35 +264,60 @@ final class VideoViewerModel {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, canNote || editing != nil else { return }
         var list = drafts
+        let said = ModelMention.payload(text, tokens).map { $0.text() }
         if let id = editing, let i = list.firstIndex(where: { $0.id == id }) {
             list[i].text = text
+            list[i].mentions = said
             if hasMark { list[i].mark = point != nil ? "point" : "area"; list[i].point = point; list[i].area = area }
         } else {
             guard list.count < VideoReview.maxNotes else { AppStore.shared.toast("At most \(VideoReview.maxNotes) changes a review."); return }
             let at = rangeIn ?? frameTime
             var n = VideoNote(at: at, text: text)
+            n.mentions = said
             if let o = rangeOut, o > at { n.to = o }
             if let p = point { n.mark = "point"; n.point = p } else if let a = area { n.mark = "area"; n.area = a }
             list.append(n)
         }
         VideoNotesStore.shared.setDrafts(artifactID, version: doc.version, list)
-        if editing != nil { endEdit() } else { text = "" }
+        if editing != nil { endEdit() } else { text = ""; tokens = [] }
         clearMark(); clearRange(); tool = .none
     }
 
     /// Out of changing a note: the field shows again the words typed before it (kept in the store).
     func endEdit() {
         editing = nil
+        tokens = []
         text = VideoNotesStore.shared.typing(artifactID, version: doc.version)
     }
 
     func edit(_ n: VideoNote) {
         editing = n.id; selected = n.id
         text = n.text
+        tokens = Self.tokens(n.mentions)
         point = n.point; area = n.area
         tool = n.mark == "area" ? .area : (n.mark == "point" ? .point : .none)
         seek(n.at)
         pause()
+    }
+
+    /// A note's mentions (their JSON text) as tokens.
+    static func tokens(_ mentions: [String]) -> [ModelMention.Token] {
+        mentions.compactMap { m in
+            guard let j = try? JSON(data: Data(m.utf8)), !j["text"].string.isEmpty, !j["model_id"].string.isEmpty else { return nil }
+            return .init(token: j["text"].string, model: j["model_id"].string)
+        }
+    }
+
+    /// The notes' mentions for the message: each once, at most 10.
+    static func mentions(of notes: [VideoNote]) -> [JSON] {
+        var seen = Set<String>(), out: [JSON] = []
+        for n in notes {
+            for t in tokens(n.mentions) where n.text.contains(t.token) && !seen.contains(t.token) && out.count < 10 {
+                seen.insert(t.token)
+                out.append(["model_id": .string(t.model), "text": .string(t.token)])
+            }
+        }
+        return out
     }
 
     func delete(_ n: VideoNote) {
@@ -363,6 +393,8 @@ final class VideoViewerModel {
                     "text": .string(message), "grant": ["push": false, "pr": false],
                     "attachments": [["sha": a["sha"], "name": a["name"]]], "client_id": .string(clientID),
                 ]
+                let said = Self.mentions(of: notes)
+                if !said.isEmpty { body["mentions"] = .array(said) }
                 _ = try await c.call("POST", "/threads/\(to.id)/messages", body: .object(body))
                 VideoNotesStore.shared.markSent(id, version: version, notes: notes)
                 sending = false

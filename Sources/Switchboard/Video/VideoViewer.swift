@@ -162,6 +162,16 @@ private struct VideoSidebar: View {
     var leaveField: () -> Void
     @State private var notes = VideoNotesStore.shared
     @State private var selection: TextSelection?
+    @State private var mention = MentionField()
+
+    /// A model picked from the @ list: its token in the words, kept with the note.
+    private func put(_ text: String, _ t: ModelMention.Token) {
+        model.text = text
+        selection = TextSelection(insertionPoint: text.endIndex)
+        var ts = model.tokens.filter { text.contains($0.token) }
+        if !ts.contains(t) { ts.append(t) }
+        model.tokens = ts
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -287,6 +297,14 @@ private struct VideoSidebar: View {
                     }
                 }
                 .foregroundStyle(.secondary)
+                if let o = mention.open(model.text, store: store) {
+                    let t = model.target
+                    ModelMentionList(models: o.models, highlight: min(mention.highlight, o.models.count - 1),
+                                     note: ModelMention.note(coordinator: t.map { $0.kind == "orchestrator" && $0.parentID.isEmpty } ?? false)) { m in
+                        mention.choose(m, at: o.at, text: model.text, store: store, put: put)
+                        noteFocused.wrappedValue = true
+                    }
+                }
                 TextField(model.editing != nil ? "Change the note" : "What should change here?", text: $model.text,
                           selection: $selection, axis: .vertical)
                     .lineLimit(2...6)
@@ -296,8 +314,21 @@ private struct VideoSidebar: View {
                     .onChange(of: noteFocused.wrappedValue) { _, on in
                         if on { Task { @MainActor in selection = TextSelection(insertionPoint: model.text.endIndex) } }
                     }
-                    .onSubmit { model.addNote() }
-                    .onKeyPress(.escape) { leaveField(); return .handled }
+                    .onKeyPress(phases: .down) { press in
+                        mention.key(press, text: model.text, store: store, put: put)
+                    }
+                    .onChange(of: model.text) { old, new in
+                        // Backspace touching a token takes all of it out
+                        if let whole = ModelMention.wholeTokenRemoved(old: old, new: new, tokens: model.tokens) {
+                            model.text = whole
+                            selection = TextSelection(insertionPoint: whole.endIndex)
+                        }
+                    }
+                    .onSubmit { if mention.open(model.text, store: store) == nil { model.addNote() } }
+                    .onKeyPress(.escape) {
+                        if mention.escape(model.text, store: store) { return .handled }  // the @ list first
+                        leaveField(); return .handled
+                    }
                     .onKeyPress(.return, phases: .down) { k in
                         guard k.modifiers.contains(.control) else { return .ignored }
                         model.send()  // Ctrl+Return sends from the field too

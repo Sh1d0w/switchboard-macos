@@ -5,7 +5,10 @@ import SwiftUI
 /// the canvas pans and zooms. Enter sends, Esc puts it away with its text kept for that part.
 struct CanvasCommentOverlay: View {
     @Bindable var model: ArtifactViewerModel
+    @Environment(AppStore.self) private var store
     @FocusState private var focused: Bool
+    @State private var mention = MentionField()
+    @State private var selection: TextSelection?
     @State private var cardHeight: CGFloat = 170
     @State private var showAll = false
     private let width: CGFloat = 320
@@ -34,6 +37,15 @@ struct CanvasCommentOverlay: View {
         return CGPoint(x: x, y: y)
     }
 
+    /// A model picked from the list: its token in the text, kept with the draft.
+    private func put(_ text: String, _ t: ModelMention.Token) {
+        model.setDraft(text)
+        selection = TextSelection(insertionPoint: text.endIndex)
+        var ms = model.mentions.filter { text.contains($0.token) }
+        if !ms.contains(t) { ms.append(t) }
+        model.mentions = ms
+    }
+
     private func subject(_ p: ArtifactViewerModel.Pick) -> String {
         if p.id.count == 1 { return "\(p.label.isEmpty ? p.id : p.label) · whole artboard" }
         return p.label.isEmpty ? "Region \(p.id)" : p.label
@@ -42,6 +54,7 @@ struct CanvasCommentOverlay: View {
     @ViewBuilder private func card(_ p: ArtifactViewerModel.Pick) -> some View {
         let history = model.history
         let draft = Binding(get: { model.drafts[p.id] ?? "" }, set: { model.setDraft($0) })
+        let listed = mention.open(model.drafts[p.id] ?? "", store: store)
         let target = model.commentTarget
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -72,12 +85,36 @@ struct CanvasCommentOverlay: View {
             if !note.isEmpty {
                 Text(note).font(.caption).foregroundStyle(.sbYellow)
             }
-            TextField(history.isEmpty ? "Add a comment…" : "Add a follow-up…", text: draft, axis: .vertical)
+            if let o = listed {
+                ModelMentionList(models: o.models, highlight: min(mention.highlight, o.models.count - 1),
+                                 note: ModelMention.note(coordinator: model.commentToCoordinator)) { m in
+                    mention.choose(m, at: o.at, text: model.drafts[p.id] ?? "", store: store, put: put)
+                    focused = true
+                }
+            }
+            TextField(history.isEmpty ? "Add a comment…" : "Add a follow-up…", text: draft, selection: $selection, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($focused)
-                .disabled(model.commentBusy || model.commentSent)
-                .onSubmit { model.sendComment() }
+                .disabled(model.commentSent)  // (not while sending: a disabled field loses the keyboard; edits wait instead)
+                .onKeyPress(phases: .down) { press in
+                    if mention.key(press, text: model.drafts[p.id] ?? "", store: store, put: put) == .handled { return .handled }
+                    // Return sends here, not as the field's submit: that would end the editing and
+                    // select every word, so an edit after a refusal would replace them
+                    if press.key == .return && press.modifiers.isDisjoint(with: [.shift, .option]) { model.sendComment(); return .handled }
+                    return .ignored
+                }
+                .onChange(of: focused) { _, on in
+                    // the caret after the words, not every word selected (the next key would replace them)
+                    if on { Task { @MainActor in selection = TextSelection(insertionPoint: (model.drafts[p.id] ?? "").endIndex) } }
+                }
+                .onChange(of: model.drafts[p.id] ?? "") { old, new in
+                    // Backspace touching a token takes all of it out
+                    if let whole = ModelMention.wholeTokenRemoved(old: old, new: new, tokens: model.mentions) {
+                        model.setDraft(whole)
+                        selection = TextSelection(insertionPoint: whole.endIndex)
+                    }
+                }
                 .accessibilityLabel("Comment on \(p.id)")
                 .padding(8)
                 .background(.background, in: RoundedRectangle(cornerRadius: 8))
@@ -86,8 +123,12 @@ struct CanvasCommentOverlay: View {
                 Text(model.commentError).font(.caption).foregroundStyle(.sbRed).textSelection(.enabled)
             }
             HStack {
-                Text(target.map { "to \($0.title)" } ?? "No chat to send to")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if model.commentMentionGone {
+                    Text("A mentioned model is gone: replace it to send").font(.caption).foregroundStyle(.sbRed).lineLimit(2)
+                } else {
+                    Text(target.map { "to \($0.title)" } ?? "No chat to send to")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
                 Button {
                     model.sendComment()
@@ -102,7 +143,7 @@ struct CanvasCommentOverlay: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(target == nil || model.commentBusy || model.commentSent
+                .disabled(target == nil || model.commentBusy || model.commentSent || model.commentMentionGone
                           || (model.drafts[p.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Send (Return)")
                 .accessibilityLabel(model.commentSent ? "Sent" : model.commentBusy ? "Sending" : model.commentError.isEmpty ? "Send" : "Retry")
@@ -112,7 +153,16 @@ struct CanvasCommentOverlay: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
         .shadow(color: .black.opacity(0.2), radius: 14, y: 6)
-        .onAppear { showAll = false; focused = true }
-        .onKeyPress(.escape) { model.closeComposer(byUser: true); return .handled }
+        .onAppear {
+            showAll = false; focused = true
+            model.commentEscape = { [mention, model, store] in
+                guard let p = model.pick else { return false }
+                return mention.escape(model.drafts[p.id] ?? "", store: store)
+            }
+        }
+        .onKeyPress(.escape) {
+            if mention.escape(model.drafts[p.id] ?? "", store: store) { return .handled }  // the @ list first
+            model.closeComposer(byUser: true); return .handled
+        }
     }
 }

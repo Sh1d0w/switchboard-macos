@@ -39,6 +39,11 @@ import UniformTypeIdentifiers
     var pickMissing = ""
     var drafts: [String: String] = [:]
     var keptDrafts: [String: [String: String]] = [:]
+    /// The `@model` tokens picked into each part's draft (ART-014), by canvas and part: they go
+    /// with the draft, away and back, and are sent as the message's `mentions`.
+    var draftMentions: [String: [ModelMention.Token]] = [:]
+    /// The comment pop-up's own Esc (its @ list open): true when it took the press.
+    @ObservationIgnored var commentEscape: (() -> Bool)?
     struct Sent: Equatable { var text: String; var version: Int }
     var sentOrder: [String] = []
     var sentByID: [String: [Sent]] = [:]
@@ -472,6 +477,7 @@ import UniformTypeIdentifiers
         if now.timeIntervalSince(lastEscape) < 0.15 { return }  // (the page's line and the key command for one press)
         lastEscape = now
         if let v = VideoViewerModel.current, v.artifactID == doc?.id, v.escape() { return }
+        if commentOpen, commentEscape?() == true { return }  // the comment's @ list closes first
         if escTaken {
             if commentOpen { closeComposer(byUser: true) } else {
                 fire("tool", ["pan"])
@@ -496,17 +502,40 @@ import UniformTypeIdentifiers
         return nil
     }
 
+    /// The tokens of the open part's draft.
+    var mentions: [ModelMention.Token] {
+        get { pick.flatMap { draftMentions[canvasOf + " " + $0.id] } ?? [] }
+        set { if let p = pick { draftMentions[canvasOf + " " + p.id] = newValue.isEmpty ? nil : newValue } }
+    }
+
+    /// Whether the comment goes to a coordinator (it starts an agent on each model mentioned)
+    /// rather than asking one model as a consult agent.
+    var commentToCoordinator: Bool {
+        guard let to = commentTarget, let t = store.threads[to.id] else { return false }
+        return t.kind == "orchestrator" && t.parentID.isEmpty
+    }
+
+    /// A token in the open draft whose model is gone: the comment isn't sent.
+    var commentMentionGone: Bool {
+        guard let p = pick else { return false }
+        return ModelMention.gone(drafts[p.id] ?? "", mentions, store: store)
+    }
+
     func setDraft(_ text: String) {
-        guard let p = pick, !commentSent else { return }
+        guard let p = pick, !commentSent, !commentBusy else { return }  // (the words being sent stay as sent)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { drafts[p.id] = nil } else { drafts[p.id] = text }
     }
+
+    private func of_key(_ part: String) -> String { canvasOf + " " + part }
 
     var history: [Sent] { pick.flatMap { sentByID[$0.id] } ?? [] }
 
     func sendComment() {
         guard let p = pick, let d = doc, let c = store.client, !commentBusy else { return }
         let note = (drafts[p.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !note.isEmpty, let to = commentTarget else { return }
+        guard !note.isEmpty, let to = commentTarget, !commentMentionGone else { return }
+        let mkey = of_key(p.id)
+        let said = ModelMention.payload(note, draftMentions[mkey] ?? [])
         let msg = ArtifactText.compose(title: d.title, artifactID: d.id, version: p.version, part: p.id, label: p.label, note: note)
         let of = canvasOf
         let key = of + " " + p.id
@@ -517,7 +546,8 @@ import UniformTypeIdentifiers
         clientIDs[key] = (msg, to.id, cid)
         commentBusy = true
         commentError = ""
-        let body: JSON = ["text": .string(msg), "grant": ["push": false, "pr": false], "client_id": .string(cid)]
+        var body: JSON = ["text": .string(msg), "grant": ["push": false, "pr": false], "client_id": .string(cid)]
+        if !said.isEmpty, case .object(var o) = body { o["mentions"] = .array(said); body = .object(o) }
         Task {
             var err: String?
             do { _ = try await c.call("POST", "/threads/\(to.id)/messages", body: body) } catch { err = error.localizedDescription }
@@ -541,6 +571,7 @@ import UniformTypeIdentifiers
                 commentError = "Not sent: " + err
                 return
             }
+            draftMentions[mkey] = nil
             if sentByID[p.id] == nil { sentOrder.append(p.id) }
             sentByID[p.id, default: []].append(Sent(text: note, version: p.version))
             drafts[p.id] = nil
