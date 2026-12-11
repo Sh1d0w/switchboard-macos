@@ -158,4 +158,6 @@ final class OnbAutomationsFocus {
     static let shared = OnbAutomationsFocus()
     var selectID: String? = nil
     var projectFilter: String? = nil
+    /// An agent's proposal to open as a draft (an `approval` event's payload, "Review in editor").
+    var review: JSON? = nil
 }

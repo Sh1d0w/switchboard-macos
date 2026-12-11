@@ -110,6 +110,13 @@ struct OnbAutomationEditor: View {
 
     private var setup: some View {
         Form {
+            if !model.resolves.isEmpty {
+                Section {
+                    Label("The coordinator's proposal, as a draft. Saving it here declines its request: you saved your own version.",
+                          systemImage: "cpu")
+                        .foregroundStyle(.sbPurple)
+                }
+            }
             Section("What runs") {
                 TextField(text: field(\.name), prompt: Text("e.g. Nightly dependency check")) { Text("Name") }
                 VStack(alignment: .leading, spacing: 6) {

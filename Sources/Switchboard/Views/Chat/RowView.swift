@@ -819,22 +819,49 @@ struct AdviceCard: View {
 struct AutomationRanRow: View {
     @Environment(AppStore.self) private var store
     let row: Row
+    @State private var busy = false
+    @State private var done = ""  // "Resumed" or "Restored, paused", once clicked
+
+    private var automationID: String { row.payload["automation"]["id"].stringOrNil ?? row.payload["automation"].string }
+    private var live: Automation? { store.automations.first { $0.id == automationID } }
+
+    private func act(_ f: @escaping () async throws -> String) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do { done = try await f(); await store.loadAutomations() }
+            catch { store.toast(error.localizedDescription, error: true) }
+        }
+    }
+
+    private func openAutomation() {
+        if live != nil { OnbAutomationsFocus.shared.selectID = automationID }
+        store.showAutomations = true
+    }
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "calendar.badge.clock").foregroundStyle(.tint)
-            Button(row.title) { store.showAutomations = true }.buttonStyle(.link)
+            Button(row.title) { openAutomation() }.buttonStyle(.link)
+            if !row.payload["reason"].string.isEmpty && (row.status == "paused" || row.status == "deleted") {
+                Text("— " + row.payload["reason"].string).foregroundStyle(.secondary).lineLimit(2)
+            }
             Spacer()
-            if row.status == "paused" {
-                Button("Resume") {
-                    Task { try? await store.client?.call("PATCH", "/automations/\(row.payload["automation"]["id"].stringOrNil ?? row.payload["automation"].string)", body: ["enabled": true]) }
-                }.controlSize(.small)
+            if !done.isEmpty {
+                Text(done).foregroundStyle(.secondary)
+            } else if row.status == "paused" {
+                // only while it's still paused (resumed since, or deleted: nothing to do)
+                if let live, !live.enabled {
+                    Button("Resume") {
+                        act { _ = try await store.client?.call("PATCH", "/automations/\(live.id)", body: ["enabled": true]); return "Resumed" }
+                    }.controlSize(.small).disabled(busy)
+                }
             } else if row.status == "deleted" {
-                Button("Restore") {
-                    Task {
-                        do { try await store.client?.call("POST", "/automations/restore", body: ["automation": row.payload["automation"]]) ; store.toast("Restored") }
-                        catch { store.toast(error.localizedDescription, error: true) }
-                    }
-                }.controlSize(.small)
+                // only while it's still gone; it comes back paused
+                if live == nil {
+                    Button("Restore") {
+                        act { _ = try await store.client?.call("POST", "/automations/restore", body: ["definition": row.payload["automation"]]); return "Restored, paused" }
+                    }.controlSize(.small).disabled(busy)
+                }
             } else if store.threads[row.linkThread] != nil {
                 Button("Open Chat") { store.openChat(row.linkThread) }.controlSize(.small)
             }

@@ -88,6 +88,7 @@ enum ScreensLogic {
         }
         let action = body["action"].string
         if action.isEmpty { return "Approval" }
+        if action == "automation_save" { return automationProposal(body) }
         if action == "push_branch" || action == "push" {
             return body["chat_branch"].string.isEmpty ? "Approval · push" : "Approval · push \(body["chat_branch"].string)"
         }
@@ -97,6 +98,11 @@ enum ScreensLogic {
                      "mcp_call": "a tool call", "tool": "a command", "skill_save": "a skill",
                      "skill_import": "a skill", "skill_delete": "deleting a skill"]
         return "Approval · \(names[action] ?? action)"
+    }
+
+    /// An agent's automation proposal in one line (AUTO-008).
+    static func automationProposal(_ body: JSON) -> String {
+        (body["op"].string == "edit" ? "Approve changes to the automation: " : "Approve automation: ") + body["name"].string
     }
 
     /// The word over an item's card in Needs you.

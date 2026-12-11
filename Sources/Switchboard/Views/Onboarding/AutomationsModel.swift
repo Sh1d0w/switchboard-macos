@@ -33,6 +33,9 @@ final class OnbAutomationsModel {
     var runs: [JSON] = []
     var runsError = ""
     var startedThread: String? = nil
+    /// The agent's proposal (an inbox id) this draft answers: saving it sends `resolves`, and the
+    /// server declines the proposal as "you saved your own version" (AUTO-008).
+    var resolves = ""
 
     init(store: AppStore) { self.store = store }
 
@@ -120,7 +123,7 @@ final class OnbAutomationsModel {
         base = AutomationDraft(a.raw)
         draft = base
         baseRev = a.raw["rev"].int
-        conflict = false; saveError = ""; escArmed = false; startedThread = nil
+        conflict = false; saveError = ""; escArmed = false; startedThread = nil; resolves = ""
         runs = []; runsError = ""
         loadSpec()
         if tab == "runs" { Task { await loadRuns() } }
@@ -136,7 +139,7 @@ final class OnbAutomationsModel {
         base = nil
         draft = from ?? AutomationDraft.template(projectID: pid)
         baseRev = -1
-        conflict = false; saveError = ""; escArmed = false; startedThread = nil
+        conflict = false; saveError = ""; escArmed = false; startedThread = nil; resolves = ""
         tab = "setup"
         loadSpec()
         return true
@@ -144,7 +147,7 @@ final class OnbAutomationsModel {
 
     /// Discard (and Reload after a conflict: the version there is now).
     func discard() {
-        saveError = ""; conflict = false; escArmed = false
+        saveError = ""; conflict = false; escArmed = false; resolves = ""
         if isNew { isNew = false; draft = nil; base = nil; selectedID = nil; return }
         if let a = live(selectedID) {
             base = AutomationDraft(a.raw); draft = base; baseRev = a.raw["rev"].int
@@ -162,6 +165,32 @@ final class OnbAutomationsModel {
         conflict = false
         saveError = ""
         if dirty { save() }
+    }
+
+    /// Review in editor: the agent's proposal as a draft of the user's own (a draft already there
+    /// is never replaced). A change goes over the automation as it is, keeping the user's
+    /// permissions and its switch; a new one starts with push, pull requests and 'Ask' tools off.
+    @discardableResult
+    func review(_ ap: JSON) -> Bool {
+        if dirty { nudged += 1; return false }
+        var d = AutomationDraft(ap["proposal"])
+        if d.projectID.isEmpty { d.projectID = ap["project_id"].string }
+        let id = ap["automation_id"].string
+        if ap["op"].string == "edit" && !id.isEmpty {
+            if let a = live(id), !projectFilter.isEmpty, projectFilter != a.projectID { projectFilter = a.projectID }
+            guard select(id), let b = base else { return false }
+            d.projectID = b.projectID
+            d.allowPush = b.allowPush; d.allowPR = b.allowPR; d.allowMcpAsk = b.allowMcpAsk; d.enabled = b.enabled
+            draft = d
+        } else {
+            if !projectFilter.isEmpty && projectFilter != d.projectID { projectFilter = d.projectID }
+            d.allowPush = false; d.allowPR = false; d.allowMcpAsk = false
+            guard newAutomation(from: d) else { return false }
+        }
+        tab = "setup"
+        loadSpec()
+        resolves = ap["id"].string
+        return true
     }
 
     func duplicate() {
@@ -271,7 +300,8 @@ final class OnbAutomationsModel {
         saving = true
         saveError = ""
         let creating = isNew
-        let body = creating ? d.createBody : d.patchBody(base: base ?? d, rev: baseRev, now: Timetable.nowMs())
+        var body = creating ? d.createBody : d.patchBody(base: base ?? d, rev: baseRev, now: Timetable.nowMs())
+        if !resolves.isEmpty, case .object(var o) = body { o["resolves"] = .string(resolves); body = .object(o) }
         let id = selectedID ?? ""
         Task {
             defer { saving = false }
@@ -279,6 +309,7 @@ final class OnbAutomationsModel {
                 let a = creating ? try await c.call("POST", "/automations", body: body)
                                  : try await c.call("PATCH", "/automations/\(id)", body: body)
                 isNew = false
+                resolves = ""
                 selectedID = a["id"].string
                 base = AutomationDraft(a); baseRev = a["rev"].int
                 // edits typed while it saved stay; otherwise show what the server kept

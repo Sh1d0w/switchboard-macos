@@ -23,12 +23,12 @@ struct AutomationsView: View {
             let m = OnbAutomationsModel(store: store)
             let focus = OnbAutomationsFocus.shared
             m.projectFilter = focus.projectFilter ?? store.currentProjectID ?? ""
-            let want = focus.selectID
-            focus.selectID = nil; focus.projectFilter = nil
+            let want = focus.selectID, review = focus.review
+            focus.selectID = nil; focus.projectFilter = nil; focus.review = nil
             model = m
             Task {
                 await m.load()
-                if let want { m.select(want) }
+                if let review { m.review(review) } else if let want { m.select(want) }
             }
         }
         .onChange(of: store.automations) { model?.liveChanged() }

@@ -174,6 +174,7 @@ struct ApprovalCard: View {
         switch p["action"].string {
         case "mcp_call": McpApprovalCard(body: p, inboxID: id, pending: pending, status: row.status)
         case "skill_save", "skill_import", "skill_delete": SkillApprovalCard(body: p, inboxID: id, pending: pending, status: row.status)
+        case "automation_save": AutomationApprovalCard(meta: p, pending: pending, status: row.status)
         default: GitApprovalCard(body: p, inboxID: id, pending: pending, status: row.status)
         }
     }
@@ -468,5 +469,194 @@ struct StagedDiffView: View {
             }
             data = j; error = ""
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// An agent asks to create or change an automation (AUTO-008). An automation runs on its own,
+/// without the user there, so nothing is saved until they've read it here: approve it as it is,
+/// decline it, or open it in Automations as a draft of their own. All the agent wrote is plain text.
+struct AutomationApprovalCard: View {
+    @Environment(AppStore.self) private var store
+    let meta: JSON
+    let pending: Bool
+    let status: String
+    @State private var all = false
+    @State private var sent = false
+
+    private var p: JSON { meta["proposal"] }
+    private var before: JSON? { meta["before"].object.isEmpty ? nil : meta["before"] }
+    private var editing: Bool { meta["op"].string == "edit" }
+    private var changed: [String] { meta["changed"].strings }
+    private var zone: String { p["tz"].string.isEmpty ? meta["tz"].string : p["tz"].string }
+    private var outcome: String { meta["outcome"].string }
+    /// what its runs may do on their own (the user's toggles; a change keeps the ones there)
+    private var canPush: Bool { p["allow_push"].bool || p["allow_pr"].bool || (before.map { $0["allow_push"].bool || $0["allow_pr"].bool } ?? false) }
+    private var canPR: Bool { p["allow_pr"].bool || (before?["allow_pr"].bool ?? false) }
+
+    static func when(_ a: JSON) -> String { Timetable.describe(a["cron"].string, onceAt: a["once_at"].int64, tz: a["tz"].string) }
+    static func repos(_ a: JSON) -> String { a["repos"].strings.isEmpty ? "all repositories" : a["repos"].strings.joined(separator: ", ") }
+    func model(_ a: JSON) -> String { a["model"].string.isEmpty ? "project's default model" : store.modelLabel(a["model"].string) }
+    static func mode(_ a: JSON) -> String { a["mode"].string == "chat" ? "its own chat" : "agent under the coordinator" }
+    static func notify(_ a: JSON) -> String {
+        switch a["notify"].string { case "never": "never tells you"; case "always": "tells you every time"; default: "tells you when it needs you" }
+    }
+    static func after(_ a: JSON) -> String { a["after"].string == "keep" ? "stays open until you mark it done" : "archived when done" }
+
+    /// The fields a change sets, in words: (label, old, new).
+    var diffs: [(String, String, String)] {
+        guard editing, let b = before else { return [] }
+        var out: [(String, String, String)] = [], seen = Set<String>()
+        func add(_ key: String, _ label: String, _ f: (JSON) -> String) {
+            if changed.contains(key) && !seen.contains(label) { seen.insert(label); out.append((label, f(b), f(p))) }
+        }
+        add("name", "Name") { $0["name"].string }
+        for k in ["cron", "once_at", "tz"] { add(k, "When") { Self.when($0) + ($0["tz"].string.isEmpty ? "" : " (\($0["tz"].string))") } }
+        add("repos", "Repositories", Self.repos)
+        add("model", "Model", model)
+        add("mode", "Runs as", Self.mode)
+        add("notify", "Tells you", Self.notify)
+        add("after", "After the run", Self.after)
+        add("enabled", "Switched") { $0["enabled"].bool ? "on" : "paused" }
+        return out
+    }
+
+    var body: some View {
+        let tint = Color.sbYellow
+        VStack(alignment: .leading, spacing: 9) {
+            Label(editing ? "The agent wants to change an automation" : "The agent wants to create an automation", systemImage: "calendar.badge.clock")
+                .fontWeight(.semibold).foregroundStyle(.primary)
+            HStack(spacing: 6) {
+                Text(p["name"].string).font(.title3.weight(.semibold)).lineLimit(1)
+                Text("·  " + meta["project_name"].string).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Label {
+                let next = meta["next"].array.first?.int64 ?? 0
+                Text(Self.when(p) + "  (\(zone))"
+                     + (next > 0 ? "  ·  next " + Timetable.when(next, tz: zone) : ""))
+            } icon: { Image(systemName: "clock").foregroundStyle(.sbAccent) }
+                .font(.callout)
+            AutomationChips(items: [
+                ("folder", Self.repos(p)), ("cpu", model(p)),
+                (p["mode"].string == "chat" ? "bubble.left" : "person.2", Self.mode(p)),
+                ("bell", Self.notify(p)), ("archivebox", Self.after(p)),
+            ] + (editing ? [] : [(p["enabled"].boolOrNil == false ? "pause" : "play", p["enabled"].boolOrNil == false ? "created paused" : "starts on")]))
+            ForEach(diffs, id: \.0) { label, old, new in
+                HStack(spacing: 6) {
+                    Text(label).foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
+                    Text(old).strikethrough().foregroundStyle(.secondary).lineLimit(1)
+                    Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
+                    Text(new).lineLimit(1)
+                }
+                .font(.callout)
+            }
+            if editing && changed.contains("task") {
+                Text("Instructions, before and after").font(.callout).foregroundStyle(.secondary)
+                if let b = before {
+                    Text(b["task"].string).strikethrough().font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10).background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            instructions
+            if !meta["reason"].string.isEmpty {
+                Text("Why: " + meta["reason"].string).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Label(canPush ? "It will run on its own, without you present."
+                  : "It will run on its own, without you present. Push, pull requests and 'Ask' tools stay off: only you can allow them.",
+                  systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary)
+            if canPush {
+                Label(canPR ? "This automation can push its branch and open pull requests: the new instructions will run with that."
+                      : "This automation can push its branch: the new instructions will run with that.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.sbRed.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.sbRed.opacity(0.35)))
+            }
+            if pending {
+                HStack {
+                    Button { answer("approve") } label: { Label("Approve", systemImage: "checkmark") }
+                        .buttonStyle(.borderedProminent).disabled(sent)
+                    Button { review() } label: { Label("Review in Editor", systemImage: "pencil") }.disabled(sent)
+                    Button("Decline") { answer("deny") }.disabled(sent)
+                }
+            } else {
+                resolved
+            }
+        }
+        .padding(14)
+        .background(tint.opacity(pending ? 0.08 : 0.03), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(tint.opacity(pending ? 0.5 : 0.18), lineWidth: 1))
+        .opacity(pending ? 1 : 0.85)
+    }
+
+    /// The instructions: 8 lines, then Show all.
+    private var instructions: some View {
+        let task = p["task"].string
+        let tall = task.split(separator: "\n", omittingEmptySubsequences: false).count > 8 || task.count > 640
+        return VStack(spacing: 6) {
+            Text(task).font(.callout).textSelection(.enabled)
+                .lineLimit(all || !tall ? nil : 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if tall {
+                Button { all.toggle() } label: { Label(all ? "Fold" : "Show all", systemImage: all ? "chevron.up" : "chevron.down") }
+                    .buttonStyle(.bordered).controlSize(.small).clipShape(.capsule)
+            }
+        }
+        .padding(10)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+    }
+
+    @ViewBuilder private var resolved: some View {
+        let good = status == "approved" && (outcome.isEmpty || outcome == "saved")
+        let warn = outcome == "stale" || outcome == "failed"
+        let target = meta["automation_id"].string
+        HStack(spacing: 6) {
+            Image(systemName: good ? "checkmark" : warn ? "exclamationmark.circle" : "xmark")
+                .foregroundStyle(good ? Color.sbGreen : warn ? Color.sbYellow : Color.secondary)
+            Text(outcome == "replaced" ? "You saved your own version"
+                 : outcome == "stale" ? "Not saved: it changed after the agent asked"
+                 : outcome == "failed" ? "Approved, but not saved: " + meta["message"].string
+                 : status == "approved" ? "Approved" : status == "denied" ? "Declined" : "Answered")
+                .foregroundStyle(status == "approved" && !warn ? Color.sbGreen : Color.secondary)
+            if !target.isEmpty && ((!warn && status != "denied") || outcome == "replaced") {
+                Button { open(target) } label: { HStack(spacing: 3) { Text("Open automation"); Image(systemName: "chevron.right").font(.caption) } }
+                    .buttonStyle(.link)
+            }
+        }
+        .font(.callout)
+    }
+
+    private func answer(_ t: String) {
+        sent = true
+        Task { await store.answerInbox(meta["id"].string, body: .object(["text": .string(t)])); sent = false }
+    }
+
+    private func review() {
+        OnbAutomationsFocus.shared.review = meta
+        OnbAutomationsFocus.shared.projectFilter = meta["project_id"].string
+        store.showAutomations = true
+    }
+
+    private func open(_ id: String) {
+        OnbAutomationsFocus.shared.selectID = id
+        store.showAutomations = true
+    }
+}
+
+/// Small chips that wrap.
+struct AutomationChips: View {
+    let items: [(String, String)]
+    var body: some View {
+        OnbFlowLayout(spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, it in
+                Label(it.1, systemImage: it.0).font(.caption).lineLimit(1)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.background.secondary, in: .capsule)
+                    .overlay(Capsule().strokeBorder(.separator))
+            }
+        }
     }
 }

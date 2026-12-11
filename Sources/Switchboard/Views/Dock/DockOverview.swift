@@ -237,6 +237,9 @@ struct DockOverview: View {
         switch item.kind {
         case "approval":
             let b = item.body
+            if b["action"].string == "automation_save" {
+                return ("calendar.badge.clock", ScreensLogic.automationProposal(b), "Review")
+            }
             let what = b["branch"].stringOrNil ?? b["name"].stringOrNil ?? b["repo"].string
             return ("checkmark.shield", "Approval · \(b["action"].string.replacingOccurrences(of: "_", with: " "))" + (what.isEmpty ? "" : " \(what)"), "Review")
         case "mcp_auth":

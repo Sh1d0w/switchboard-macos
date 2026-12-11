@@ -72,7 +72,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 | Project settings (PROJ-001..006) | **Done.** All sections, secrets, image build and log, two-step delete. |
 | Project connected tools (MCP-005) | **Partly done.** An on/off switch for each server; signing in and choosing tools are in Settings → Connections. |
 | Automations (AUTO-001..007, 010) | **Done.** |
-| Automation review from an approval, restore a deleted one (AUTO-008) | **Not done.** |
+| Automation review from an approval, restore a deleted one (AUTO-008) | **Done.** The agent's proposal is a card in its chat: create or change, the changed fields old → new (old instructions struck through), the timetable with zone and next run, the other settings as chips, the instructions folded at 8 lines, the reason, and whether its runs may push. **Approve**, **Review in Editor** (Automations opens on the proposal as an unsaved draft, the permissions staying the user's; saving it answers the agent) and **Decline**; resolved: Approved, Declined, "You saved your own version", "Not saved: it changed after the agent asked", with Open automation. The inbox, the dashboard and the dock name it "Approve automation: <Name>". A pause or delete by the agent is a row with its reason and Resume or Restore (while still paused or gone), then "Resumed" or "Restored, paused". |
 
 ## Settings
 

@@ -83,6 +83,11 @@ import Testing
         #expect(ScreensLogic.inboxForm(kind: "automation", action: "automation_failed") == .automationNotice)
         #expect(ScreensLogic.inboxForm(kind: "mcp_auth", action: "") == .signIn)
         #expect(ScreensLogic.kindWord(kind: "approval", action: "automation_save") == "Automation")
+        // an agent's proposal names the automation (AUTO-008), in the inbox, the dashboard and the dock
+        let create: JSON = ["action": "automation_save", "op": "create", "name": "Nightly check"]
+        let edit: JSON = ["action": "automation_save", "op": "edit", "name": "Weeknight check"]
+        #expect(ScreensLogic.inboxTitle(kind: "approval", bodyText: "", body: create) == "Approve automation: Nightly check")
+        #expect(ScreensLogic.inboxTitle(kind: "approval", bodyText: "", body: edit) == "Approve changes to the automation: Weeknight check")
         #expect(ScreensLogic.kindWord(kind: "mcp_auth", action: "") == "Sign-in")
         #expect(ScreensLogic.kindWord(kind: "approval", action: "tool") == "Approval")
         #expect(ScreensLogic.kindWord(kind: "question", action: "") == "Question")

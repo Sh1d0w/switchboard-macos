@@ -109,7 +109,7 @@ private struct InboxEntry: View {
             SkillApprovalCard(body: b, inboxID: item.id, pending: true, status: "pending")
         case .automationSave:
             Notice(tint: .sbPurple, symbol: "calendar.badge.clock",
-                   title: (b["op"].string == "edit" ? "Approve changes to the automation: " : "Approve automation: ") + b["name"].string,
+                   title: ScreensLogic.automationProposal(b),
                    detail: b["reason"].string.isEmpty ? "" : "Why: " + b["reason"].string) {
                 Button("Open in Chat") { open(item.threadID) }.buttonStyle(.borderedProminent).disabled(store.threads[item.threadID] == nil)
                 Button("Decline") { answer("deny") }

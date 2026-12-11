@@ -495,7 +495,10 @@ struct TranscriptBuilder {
         case "approval_resolved":
             if let i = index(.approval, "ap:" + s("id")) {
                 rows[i].status = p["approved"].bool ? "approved" : "denied"
-                var o = rows[i].payload.object; o["outcome"] = p["outcome"]; rows[i].payload = .object(o)
+                var o = rows[i].payload.object; o["outcome"] = p["outcome"]
+                if !s("automation_id").isEmpty { o["automation_id"] = p["automation_id"] }
+                if !s("message").isEmpty { o["message"] = p["message"] }
+                rows[i].payload = .object(o)
             }
 
         case "media":
