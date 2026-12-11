@@ -19,7 +19,7 @@ struct DockSheet: View {
                 Button { close() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     // Esc closes the top thing only: an artifact shown here takes it first
-                    .keyboardShortcut(store.openArtifactID == nil ? .cancelAction : nil)
+                    .keyboardShortcut(store.openArtifactID == nil && !DockStore.shared.diffHoldsEsc ? .cancelAction : nil)
                     .help("Close (\(DockSheet.shortcut(panel)) or Esc)")
                     .accessibilityLabel("Close")
             }

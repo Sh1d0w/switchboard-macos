@@ -153,6 +153,13 @@ struct DockDiffReview: View {
     @State private var selStart: Int? = nil
     @State private var selEnd: Int? = nil
     @State private var cache = DiffCache()
+    /// The keyboard's line cursor (a row), and whether the diff itself has the keys.
+    @State private var cursor: Int? = nil
+    @FocusState private var keysHere: Bool
+    /// Where each shown line is in the "diff" space, for a drag across the line numbers.
+    @State private var frames = RowFrames()
+    @State private var dragging = false
+    @State private var gutterHost = GutterHost()
 
     private var dock: DockStore { DockStore.shared }
     private var path: String { file["path"].string }
@@ -172,22 +179,27 @@ struct DockDiffReview: View {
                             .font(.callout).foregroundStyle(.secondary).padding(14)
                     }
                     ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                        let can = r.commentable && !commit.isEmpty
                         DiffLineView(row: r, selected: isSelected(i), commented: placed.byRow[i] != nil,
-                                     onComment: r.commentable && !commit.isEmpty ? { extend in comment(at: i, extend: extend, rows: rows) } : nil)
+                                     cursor: cursor == i && keysHere,
+                                     onComment: can ? { extend in comment(at: i, extend: extend, rows: rows) } : nil,
+                                     gutterTaken: true)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("diff")) } action: { frames.byRow[i] = $0 }
                             .id(i)
                         if let list = placed.byRow[i] {
-                            ForEach(Array(list.enumerated()), id: \.offset) { _, c in
+                            ForEach(list, id: \.["id"].string) { c in
                                 DockReviewThread(tid: tid, comment: c).padding(.horizontal, 10).padding(.vertical, 4)
+                                    .id("thread " + c["id"].string)
                             }
                         }
                         if boxRow == i, box != nil {
-                            DockReviewComposerView(tid: tid, key: key, moved: false, onDone: clearSelection)
+                            DockReviewComposerView(tid: tid, key: key, moved: false, onDone: { clearSelection(); keysHere = true })
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .id("composer")
                         }
                     }
                     if box != nil && boxRow == nil {
-                        DockReviewComposerView(tid: tid, key: key, moved: true, onDone: clearSelection)
+                        DockReviewComposerView(tid: tid, key: key, moved: true, onDone: { clearSelection(); keysHere = true })
                             .padding(10)
                             .id("composer")
                     }
@@ -209,14 +221,130 @@ struct DockDiffReview: View {
                         .padding(10)
                     }
                 }
+                .overlay(alignment: .topLeading) {
+                    // presses on the line numbers: a click comments, a drag selects lines
+                    GutterInput(host: gutterHost, hits: { p in gutterRow(at: p, rows: rows) != nil }) { from, to, ended in
+                        drag(from, to, ended, rows: rows)
+                    }
+                    .frame(width: 76)
+                }
                 .padding(.bottom, 8)
+                .coordinateSpace(.named("diff"))
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($keysHere)
+            .onKeyPress(phases: .down) { k in
+                key(k, rows: rows, threads: Array(placed.byRow.keys), proxy: proxy)
             }
             .onChange(of: dock.composers[key]?.anchor) { _, a in
                 if a != nil { withAnimation { proxy.scrollTo("composer", anchor: .center) } }
             }
         }
-        .onChange(of: path) { _, _ in clearSelection() }
+        .onChange(of: path) { _, _ in clearSelection(); cursor = nil; frames.byRow = [:] }
+        .onAppear { keysHere = true }  // (the diff has the keys when Changes opens)
+        .onChange(of: holdsEsc, initial: true) { _, v in dock.diffHoldsEsc = v }
+        .onChange(of: dock.diffEsc) { _, _ in escape() }
+        .onDisappear { dock.diffHoldsEsc = false }
     }
+
+    /// The diff's own keys, only while it has them (not a comment box or thread in it), and never
+    /// with Command, Control or Option: ↑/↓ (or K/J) move the line cursor, Shift with them selects
+    /// lines, Return or C comments, N / P go to the next / previous comment, Esc clears.
+    private func key(_ k: KeyPress, rows: [DiffRow], threads: [Int], proxy: ScrollViewProxy) -> KeyPress.Result {
+        // (the diff's own window: the key window is nil while the app isn't active)
+        guard keysHere, !(gutterHost.view?.window?.firstResponder is NSText),
+              k.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        let shift = k.modifiers.contains(.shift)
+        func move(_ d: Int) -> KeyPress.Result {
+            guard let to = DiffParse.step(rows, from: cursor, d) else { return .handled }
+            if shift { if selStart == nil { selStart = cursor ?? to }; selEnd = to } else { clearSelection() }
+            cursor = to
+            proxy.scrollTo(to)
+            return .handled
+        }
+        switch k.key {
+        case .downArrow: return move(1)
+        case .upArrow: return move(-1)
+        case .return: break
+        case .escape:
+            // the comment box first (its Cancel), then the cursor; with neither Esc closes Changes
+            guard dock.composers[key] == nil, cursor != nil || selStart != nil else { return .ignored }
+            clearSelection(); cursor = nil
+            return .handled
+        default:
+            switch k.characters.lowercased() {
+            case "j": return move(1)
+            case "k": return move(-1)
+            case "c": break
+            case "n", "p":
+                if let to = DiffParse.jump(threads, from: cursor, k.characters.lowercased() == "n" ? 1 : -1) {
+                    cursor = to
+                    withAnimation { proxy.scrollTo(to, anchor: .center) }
+                }
+                return .handled
+            default: return .ignored
+            }
+        }
+        // Return or C: a comment on the selected lines, else on the cursor's
+        guard let c = cursor, !commit.isEmpty else { return .ignored }
+        if let a = selStart, let b = selEnd { open(min(a, b), max(a, b), rows: rows) } else { open(c, c, rows: rows) }
+        return .handled
+    }
+
+    /// The commentable line at `p` (the review's space), or nil: a thread or box under a line is no line.
+    private func gutterRow(at p: CGPoint, rows: [DiffRow]) -> Int? {
+        guard !commit.isEmpty, let r = frames.row(at: p.y), rows.indices.contains(r), rows[r].commentable else { return nil }
+        return r
+    }
+
+    /// A press on a line number starts a range there (Shift: from the cursor); dragging across
+    /// the numbers grows it; the release opens the box on it.
+    private func drag(_ from: CGPoint, _ to: CGPoint, _ ended: Bool, rows: [DiffRow]) {
+        if !dragging {
+            guard let i = gutterRow(at: from, rows: rows) else { return }
+            dragging = true
+            keysHere = true
+            let shift = NSEvent.modifierFlags.contains(.shift)
+            selStart = shift ? (selStart ?? cursor ?? i) : i
+            selEnd = i
+        }
+        if let r = gutterRow(at: CGPoint(x: from.x, y: to.y), rows: rows) { selEnd = r }
+        if ended {
+            dragging = false
+            guard let a = selStart, let b = selEnd else { return }
+            open(min(a, b), max(a, b), rows: rows)
+        }
+    }
+
+    /// The box on rows `lo…hi`; the cursor goes to its last line.
+    private func open(_ lo: Int, _ hi: Int, rows: [DiffRow]) {
+        guard let a = DiffParse.anchor(rows, from: lo, to: hi) else { return }
+        guard a.lineEnd - a.lineStart < 500 else { store.toast("A comment covers at most 500 lines.", error: true); return }
+        var box = dock.composers[key] ?? ReviewComposer(repo: repo, path: path, commit: commit, anchor: a)
+        box.anchor = a; box.commit = commit
+        dock.composers[key] = box
+        selStart = lo; selEnd = hi
+        cursor = a.row
+    }
+
+    /// Esc: the comment box first (closed when empty, else asked once: "Discard?"), then the
+    /// cursor and selection.
+    private func escape() {
+        if let box = dock.composers[key] {
+            if box.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dock.armedDiscard.contains(key) {
+                dock.composers[key] = nil
+                dock.armedDiscard.remove(key)
+                clearSelection(); keysHere = true
+            } else {
+                dock.armedDiscard.insert(key)
+            }
+        } else {
+            clearSelection(); cursor = nil
+        }
+    }
+
+    private var holdsEsc: Bool { cursor != nil || selStart != nil || dock.composers[key] != nil }
 
     private func isSelected(_ i: Int) -> Bool {
         guard let a = selStart, let b = selEnd else { return false }
@@ -225,14 +353,10 @@ struct DockDiffReview: View {
 
     private func clearSelection() { selStart = nil; selEnd = nil }
 
+    /// The line's comment button (Shift: from the selection's start, or the cursor).
     private func comment(at i: Int, extend: Bool, rows: [DiffRow]) {
-        if extend, selStart != nil { selEnd = i } else { selStart = i; selEnd = i }
-        guard let s = selStart, let e = selEnd, let a = DiffParse.anchor(rows, from: s, to: e) else { return }
-        // A range keeps to one side and fewer than 500 lines.
-        guard a.lineEnd - a.lineStart < 500 else { store.toast("A comment covers at most 500 lines.", error: true); return }
-        var box = dock.composers[key] ?? ReviewComposer(repo: repo, path: path, commit: commit, anchor: a)
-        box.anchor = a; box.commit = commit
-        dock.composers[key] = box
+        let from = extend ? (selStart ?? cursor ?? i) : i
+        open(min(from, i), max(from, i), rows: rows)
     }
 
     /// Threads under the row of their last line; outdated ones (or lines no longer in the diff) at the end.
@@ -254,6 +378,54 @@ struct DockDiffReview: View {
     }
 }
 
+/// A transparent view over the line numbers that takes the mouse in AppKit (so the first click
+/// on an inactive window counts too): `onDrag(from, to, ended)` in its points from its top-left.
+/// Only where `hits` says there's a line: a press elsewhere goes through to what's under it.
+struct GutterInput: NSViewRepresentable {
+    var host: GutterHost
+    var hits: (CGPoint) -> Bool
+    var onDrag: (CGPoint, CGPoint, Bool) -> Void
+
+    func makeNSView(context: Context) -> InputView { let v = InputView(); host.view = v; return v }
+    func updateNSView(_ v: InputView, context: Context) { v.hits = hits; v.onDrag = onDrag; host.view = v }
+
+    final class InputView: NSView {
+        var hits: (CGPoint) -> Bool = { _ in false }
+        var onDrag: (CGPoint, CGPoint, Bool) -> Void = { _, _, _ in }
+        private var from: CGPoint?
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let s = superview else { return nil }
+            let p = convert(point, from: s)
+            return bounds.contains(p) && hits(p) ? self : nil
+        }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+        private func at(_ e: NSEvent) -> CGPoint { convert(e.locationInWindow, from: nil) }
+        override func mouseDown(with e: NSEvent) { let p = at(e); from = p; onDrag(p, p, false) }
+        override func mouseDragged(with e: NSEvent) {
+            if let f = from { onDrag(f, at(e), false) }
+            autoscroll(with: e)  // (the scroll view follows a drag past its edge)
+        }
+        override func mouseUp(with e: NSEvent) {
+            if let f = from { onDrag(f, at(e), true) }
+            from = nil
+        }
+    }
+}
+
+/// The gutter's view, for the window the diff is in.
+final class GutterHost {
+    weak var view: NSView?
+}
+
+/// The shown lines' frames (kept out of observation: a drag reads them, nothing redraws for them).
+final class RowFrames {
+    var byRow: [Int: CGRect] = [:]
+    /// The line under `y`, or nil (a thread or a box under a line is no line).
+    func row(at y: CGFloat) -> Int? { byRow.first { $0.value.minY <= y && y < $0.value.maxY }?.key }
+}
+
 /// The last patch parsed, so typing in a comment box doesn't parse the diff again.
 final class DiffCache {
     private var patch: String? = nil
@@ -273,7 +445,11 @@ struct DockReviewComposerView: View {
     let onDone: () -> Void
     @State private var busy = false
     @State private var preview = false
-    @State private var armedCancel = false
+    private var armedCancel: Bool {
+        get { dock.armedDiscard.contains(key) }
+        nonmutating set { if newValue { dock.armedDiscard.insert(key) } else { dock.armedDiscard.remove(key) } }
+    }
+    @FocusState private var typing: Bool
 
     private var dock: DockStore { DockStore.shared }
 
@@ -299,6 +475,11 @@ struct DockReviewComposerView: View {
                         get: { dock.composers[key]?.text ?? "" }, set: { dock.composers[key]?.text = $0; armedCancel = false }), axis: .vertical)
                         .lineLimit(3...12)
                         .textFieldStyle(.roundedBorder)
+                        .focused($typing)
+                        // a box opened (by C, Return, a click or a drag) takes the keyboard; moved to
+                        // other lines, it takes it again
+                        .onAppear { typing = true }
+                        .onChange(of: box.anchor) { _, _ in typing = true }
                 }
                 HStack(spacing: 8) {
                     Text("Allow:").font(.caption).foregroundStyle(.secondary)

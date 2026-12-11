@@ -41,6 +41,13 @@ final class DockStore {
     /// Per chat, the newest review read asked for: an older answer landing later is dropped.
     @ObservationIgnored private var reviewSeq: [String: Int] = [:]
     var composers: [String: ReviewComposer] = [:]  // "thread|repo|path"
+    /// The diff shown holds something Esc clears first (a comment box, the line cursor, a selection):
+    /// Esc goes there, not to the panel's Close.
+    var diffHoldsEsc = false
+    /// Each Esc the Changes sheet took while the diff held it: the diff takes one step back.
+    var diffEsc = 0
+    /// Comment boxes whose Cancel was pressed once with text in them ("Discard?").
+    var armedDiscard: Set<String> = []
     var overall: [String: String] = [:]
     /// Per chat: a permission ticked in one chat's review never goes with another's.
     var reviewPush: [String: Bool] = [:]

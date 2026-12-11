@@ -52,8 +52,12 @@ struct DiffLineView: View {
     let row: DiffRow
     var selected = false
     var commented = false
+    /// The keyboard's line cursor is here (a quiet outline).
+    var cursor = false
     /// Comment on this line (shift: extend the selection). Nil: read only.
     var onComment: ((_ extend: Bool) -> Void)? = nil
+    /// The review takes presses on the numbers itself (a drag across them selects lines).
+    var gutterTaken = false
     @State private var hover = false
 
     var body: some View {
@@ -82,6 +86,9 @@ struct DiffLineView: View {
         .overlay(alignment: .leading) {
             if commented { Rectangle().fill(Color.sbYellow).frame(width: 2) }
         }
+        .overlay {
+            if cursor { Rectangle().strokeBorder(Color.sbAccent.opacity(0.7), lineWidth: 1) }
+        }
         .onHover { hover = $0 }
     }
 
@@ -92,7 +99,7 @@ struct DiffLineView: View {
                 Text(row.new > 0 ? "\(row.new)" : "").frame(width: 34, alignment: .trailing)
             }
             .foregroundStyle(.tertiary)
-            if let onComment, hover || selected {
+            if let onComment, hover || selected || cursor {
                 Button {
                     onComment(NSEvent.modifierFlags.contains(.shift))
                 } label: {
@@ -100,7 +107,7 @@ struct DiffLineView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Color.sbAccent)
-                .help("Comment on this line (shift-click another to extend)")
+                .help("Comment on this line (drag for several)")
                 .accessibilityLabel("Comment on line \(row.line(on: row.side))")
                 .padding(.leading, 2)
             }
@@ -109,7 +116,7 @@ struct DiffLineView: View {
         .padding(.trailing, 4)
         .contentShape(Rectangle())
         .onTapGesture {
-            if let onComment { onComment(NSEvent.modifierFlags.contains(.shift)) }
+            if let onComment, !gutterTaken { onComment(NSEvent.modifierFlags.contains(.shift)) }
         }
     }
 

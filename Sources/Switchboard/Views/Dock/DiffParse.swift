@@ -117,6 +117,26 @@ enum DiffParse {
         return DiffAnchor(side: side, lineStart: start, lineEnd: end, snippet: code.joined(separator: "\n"), row: last)
     }
 
+    /// The line cursor's next stop: the next commentable row in `dir` from `from` (nil: from the
+    /// first or the last), or where it was when there is none.
+    static func step(_ rows: [DiffRow], from: Int?, _ dir: Int) -> Int? {
+        var i = from ?? (dir > 0 ? -1 : rows.count)
+        let start = from
+        while true {
+            i += dir
+            guard i >= 0, i < rows.count else { return start }
+            if rows[i].commentable { return i }
+        }
+    }
+
+    /// N / P: the next or previous row with comments after the cursor, wrapping around.
+    static func jump(_ threadRows: [Int], from cursor: Int?, _ dir: Int) -> Int? {
+        let keys = threadRows.sorted()
+        guard !keys.isEmpty else { return nil }
+        let c = cursor ?? (dir > 0 ? -1 : Int.max)
+        return dir > 0 ? (keys.first { $0 > c } ?? keys.first) : (keys.last { $0 < c } ?? keys.last)
+    }
+
     /// The row showing `line` on `side`, or nil.
     static func row(_ rows: [DiffRow], side: String, line: Int) -> Int? {
         guard line > 0 else { return nil }

@@ -85,7 +85,11 @@ struct RootView: View {
         .frame(minWidth: overviewShown ? 300 + Self.chatMinWidth + Self.inspectorMin : nil)
         // a dock view over the window
         .sheet(item: Binding(get: { store.chat != nil && !store.showDashboard ? store.dock.flatMap { $0 == .overview ? nil : $0 } : nil },
-                             set: { if $0 == nil, let d = store.dock, DockStore.shared.editHolds != d { store.dock = nil } })) { p in
+                             set: { v in
+                                 guard v == nil, let d = store.dock, DockStore.shared.editHolds != d else { return }
+                                 // Esc steps back in the diff first (its comment box, then its cursor)
+                                 if DockStore.shared.diffHoldsEsc { DockStore.shared.diffEsc += 1 } else { store.dock = nil }
+                             })) { p in
             DockSheet(panel: p, size: DockSheet.size(p, window: windowSize))
         }
         .toolbar { MainToolbar() }

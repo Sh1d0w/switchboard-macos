@@ -23,6 +23,26 @@ import Testing
         #expect(rows[8].hunk == 1 && rows[1].hunk == 0)
     }
 
+    @Test func theLineCursorStepsOverHunksAndNotes() {
+        let rows = DiffParse.parse(Self.patch)  // hunk 0, lines 1…6, hunk 7, lines 8 9, meta 10
+        #expect(DiffParse.step(rows, from: nil, 1) == 1)
+        #expect(DiffParse.step(rows, from: nil, -1) == 9)
+        #expect(DiffParse.step(rows, from: 6, 1) == 8)   // over the hunk header
+        #expect(DiffParse.step(rows, from: 8, -1) == 6)
+        #expect(DiffParse.step(rows, from: 9, 1) == 9)   // the last line stays (not the note)
+        #expect(DiffParse.step(rows, from: 1, -1) == 1)
+    }
+
+    @Test func nAndPGoToTheNextCommentAroundTheEnds() {
+        #expect(DiffParse.jump([8, 3], from: nil, 1) == 3)
+        #expect(DiffParse.jump([8, 3], from: nil, -1) == 8)
+        #expect(DiffParse.jump([8, 3], from: 3, 1) == 8)
+        #expect(DiffParse.jump([8, 3], from: 8, 1) == 3)
+        #expect(DiffParse.jump([8, 3], from: 3, -1) == 8)
+        #expect(DiffParse.jump([8, 3], from: 5, -1) == 3)
+        #expect(DiffParse.jump([], from: 5, 1) == nil)
+    }
+
     @Test func headersOutsideHunksAreDropped() {
         #expect(DiffParse.parse("").isEmpty)
         #expect(DiffParse.parse("--- a/x\n+++ b/x").isEmpty)

@@ -48,7 +48,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 | Dock row (CHAT-012) | **Done.** Pills under the header in every chat (the coordinator's lean set), each with its live state; a pill or ⇧⌘D/P/A/M/K opens its view over the window as a sheet. Narrow forms drop words, then scroll. **Not done:** the accent flash when Changes' numbers move after a turn. |
 | Tools pill (MCP-017) | **Done.** Count, red or yellow alert, unplugged without network; its list under the pill leads to the project's Network & tools. |
 | Overview (CHAT-017) | **Done.** A column beside orchestrator chats only (⇧⌘O or the toolbar button hides it). No arrow-key navigation. |
-| Changes and review (CHG-001/002) | **Done.** Line comments, threads, drafts, send review, allow push or PR. **Not done:** drag-select, and the C/N/P keys. |
+| Changes and review (CHG-001/002) | **Done.** Line comments, threads, drafts, send review, allow push or PR. A press on the line numbers comments on the line, and a drag across them selects lines (Shift extends from the cursor); the box opens on release and takes the keyboard. The diff has the keys when Changes opens: ↑/↓ or K/J move a line cursor, Shift with them selects lines, Return or C comments, N / P go to the next / previous comment (wrapping). Esc takes one step back each time: the comment box (asking once when it holds text), then the cursor and selection, then Changes. **Adapted:** the files stay above the diff, not in a column beside it. |
 | Memory (MEM-001) | **Done.** |
 | Skills, import (SKILL-002/006) | **Done.** A skill's individual files can't be opened yet. |
 | Pull requests (GIT-010) | **Done.** |
