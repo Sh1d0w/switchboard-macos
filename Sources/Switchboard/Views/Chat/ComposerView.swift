@@ -55,6 +55,7 @@ struct ComposerView: View {
     @Environment(AppStore.self) private var store
     @Bindable var chat: ChatSession
     @State private var model = ComposerModel.shared
+    @State private var pickerHeight: CGFloat = 0
     @State private var highlight = 0
     @FocusState private var focused: Bool
     @State private var selection: TextSelection? = nil
@@ -92,6 +93,16 @@ struct ComposerView: View {
         return .artifact(query: q, at: pos)
     }
 
+    /// The list shown and its query, as a value to follow.
+    private var pickerKey: String {
+        switch picker {
+        case .none: return ""
+        case .slash: return "/" + (slashWord ?? "")
+        case .mention(let q, let at): return "@\(at) " + q
+        case .artifact(let q, let at): return "#\(at) " + q
+        }
+    }
+
     var body: some View {
         VStack(spacing: 6) {
             pickerView
@@ -112,6 +123,9 @@ struct ComposerView: View {
                     .padding(.vertical, 6)
                     .onKeyPress(phases: .down) { press in handleKey(press) }
                     .onChange(of: chat.draft) { old, new in textChanged(old, new) }
+                    // the highlight goes back to its default when the list or its query changes (not
+                    // only the text: the list follows the trigger state, which can change after it)
+                    .onChange(of: pickerKey) { _, _ in highlight = defaultHighlight(pickerItems) }
                     .accessibilityLabel("Message")
                     .popover(isPresented: Binding(get: { colorAt != nil }, set: { if !$0 { colorAt = nil } }), arrowEdge: .top) {
                         ColorPickerPopover(onInsert: insertColor, onCancel: { colorAt = nil })
@@ -233,8 +247,18 @@ struct ComposerView: View {
         guard chat.draft[start...].hasPrefix(c.typed) else { return }
         let end = chat.draft.index(start, offsetBy: c.typed.count)
         let rest = chat.draft[end...]
-        chat.draft = String(chat.draft[..<start]) + hex + (rest.first == " " ? "" : " ") + rest
+        let head = String(chat.draft[..<start]) + hex + (rest.first == " " ? "" : " ")
+        let next = head + rest
+        chat.draft = next
         focused = true
+        // the field selects all its words when it takes the keyboard back: the caret goes after the
+        // colour (and its space), so typing goes on instead of replacing the message
+        let caret = head.count
+        Task { @MainActor in
+            await Task.yield()
+            guard chat.draft == next, let i = next.index(next.startIndex, offsetBy: caret, limitedBy: next.endIndex) else { return }
+            selection = TextSelection(insertionPoint: i)
+        }
     }
 
     // MARK: Keys
@@ -392,6 +416,11 @@ struct ComposerView: View {
     }
 
     private func complete(_ item: Item, tab: Bool) {
+        // the caret goes after what was put in (changed from here, the field keeps the old caret)
+        let before = chat.draft
+        defer {
+            if chat.draft != before { selection = TextSelection(insertionPoint: chat.draft.endIndex) }
+        }
         switch item {
         case .action(let a): chat.draft = "/" + a.name
         case .skill(let s, _): chat.draft = "/" + s.name + " "
@@ -446,8 +475,10 @@ struct ComposerView: View {
                         footer
                     }
                     .padding(6)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pickerHeight = $0 }
                 }
-                .frame(maxHeight: 280)
+                // as tall as its rows, at most 280 (a scroll view alone takes all it's offered)
+                .frame(height: min(max(pickerHeight, 1), 280))
                 .onChange(of: highlight) { proxy.scrollTo(highlight) }
             }
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))

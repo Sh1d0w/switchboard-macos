@@ -100,6 +100,5 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 Four independent reviews (network/store, chat, security, settings/dock) found 51 issues. All are fixed.
 
 Not checked on screen yet:
-- The `/` and `@` pickers and the `@color` popover. Driving them needs typed characters, which can't be sent to the app in the background. ⇧↩ and the arrow keys were checked.
 - The event stream staying up past 10 minutes.
 - The CI workflow on a GitHub `macos-26` runner.
