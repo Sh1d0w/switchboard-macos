@@ -25,6 +25,7 @@ final class VideoViewerModel {
     var volume: Float = 1 { didSet { player.volume = volume } }
     @ObservationIgnored private var observer: Any?
     @ObservationIgnored private var statusWatch: NSKeyValueObservation?
+    @ObservationIgnored private var playWatch: NSKeyValueObservation?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var resumeAt: Double?
 
@@ -56,6 +57,11 @@ final class VideoViewerModel {
         latestVersion = max(latest, doc.version)
         text = VideoNotesStore.shared.typing(doc.id, version: doc.version)
         player.actionAtItemEnd = .pause
+        // playing or not as the player says (it stops by itself at the end)
+        playWatch = player.observe(\.timeControlStatus) { [weak self] p, _ in
+            let on = p.timeControlStatus != .paused
+            Task { @MainActor in self?.playing = on }
+        }
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -71,6 +77,7 @@ final class VideoViewerModel {
         player.replaceCurrentItem(with: nil)
         if let observer { player.removeTimeObserver(observer) }
         observer = nil
+        playWatch = nil
     }
 
     // MARK: Versions
@@ -153,9 +160,10 @@ final class VideoViewerModel {
 
     func togglePlay() {
         if playing { player.pause() } else {
+            // at the last frame (of the manifest, or of a review copy a little shorter): from the start
             let itemEnd = player.currentItem?.duration.seconds
             let end = min(duration, itemEnd.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? duration)
-            if time >= end - 0.5 / fps { seek(0) }
+            if frame >= lastFrame || time >= end - 1 / fps { seek(0) }
             player.playImmediately(atRate: rate)
         }
         playing.toggle()
@@ -165,7 +173,9 @@ final class VideoViewerModel {
 
     /// The frame shown: frame k covers k / fps up to the next (the review copy and the full file
     /// alike). A note and a range take its moment.
-    var frame: Int { Int((time * fps + 1e-6).rounded(.down)) }
+    var frame: Int { min(Int((time * fps + 1e-6).rounded(.down)), lastFrame) }
+    /// The last frame: the one that starts before the end.
+    var lastFrame: Int { max(0, Int((duration * fps - 1e-6).rounded(.up)) - 1) }
     var frameTime: Double { Double(frame) / fps }
 
     func seek(_ t: Double) {
@@ -175,8 +185,7 @@ final class VideoViewerModel {
     }
 
     func seekFrame(_ k: Int) {
-        let last = Int((duration * fps).rounded(.down))
-        seek(Double(min(max(k, 0), max(0, last))) / fps + 0.0001)
+        seek(Double(min(max(k, 0), lastFrame)) / fps + 0.0001)
     }
 
     func step(_ frames: Int) { pause(); seekFrame(frame + frames) }

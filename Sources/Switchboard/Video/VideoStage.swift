@@ -7,7 +7,6 @@ import SwiftUI
 /// is fitted inside, with bars around it.
 struct VideoStage: View {
     @Bindable var model: VideoViewerModel
-    @State private var dragFrom: CGPoint? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -22,26 +21,17 @@ struct VideoStage: View {
                         .offset(x: rect.minX, y: rect.minY)
                 }
                 PlayerLayerView(player: model.player)
+                    .allowsHitTesting(false)  // (clicks go to the marks layer and the tap over it)
                 marks(rect)
-                if model.tool != .none {
-                    // where a click or a drag goes
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .frame(width: rect.width, height: rect.height)
-                        .offset(x: rect.minX, y: rect.minY)
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                            model.pause()
-                            if dragFrom == nil { dragFrom = g.startLocation }
-                            place(from: g.startLocation, to: g.location, in: rect)
-                        }.onEnded { g in
-                            place(from: g.startLocation, to: g.location, in: rect)
-                            dragFrom = nil
-                        })
-                        .onContinuousHover { phase in
-                            if case .active = phase { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
-                        }
-                } else {
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onTapGesture { model.togglePlay() }
+                // clicks and drags on the video, taken in AppKit: the first click counts even when the
+                // window isn't active (SwiftUI's gestures pass it by), and a drag tracks outside the view
+                StageInput(crosshair: model.tool != .none) { from, to, ended in
+                    if model.tool == .none {
+                        if ended && hypot(to.x - from.x, to.y - from.y) < 6 { model.togglePlay() }
+                    } else {
+                        model.pause()
+                        place(from: from, to: to, in: rect)
+                    }
                 }
                 loadingOverlay
             }
@@ -126,6 +116,38 @@ struct VideoStage: View {
         let s = min(box.width / size.width, box.height / size.height)
         let w = size.width * s, h = size.height * s
         return CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)
+    }
+}
+
+/// A transparent view over the video that takes the mouse: `onDrag(from, to, ended)` in its own
+/// points from its top-left, on the press, every move and the release.
+struct StageInput: NSViewRepresentable {
+    var crosshair: Bool
+    var onDrag: (CGPoint, CGPoint, Bool) -> Void
+
+    func makeNSView(context: Context) -> InputView { InputView() }
+    func updateNSView(_ v: InputView, context: Context) {
+        v.onDrag = onDrag
+        if v.crosshair != crosshair { v.crosshair = crosshair; v.window?.invalidateCursorRects(for: v) }
+    }
+
+    final class InputView: NSView {
+        var onDrag: (CGPoint, CGPoint, Bool) -> Void = { _, _, _ in }
+        var crosshair = false
+        private var from: CGPoint?
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { if crosshair { addCursorRect(bounds, cursor: .crosshair) } }
+        private func at(_ e: NSEvent) -> CGPoint { convert(e.locationInWindow, from: nil) }
+        override func mouseDown(with e: NSEvent) {
+            let p = at(e); from = p
+            onDrag(p, p, false)
+        }
+        override func mouseDragged(with e: NSEvent) { if let f = from { onDrag(f, at(e), false) } }
+        override func mouseUp(with e: NSEvent) {
+            if let f = from { onDrag(f, at(e), true) }
+            from = nil
+        }
     }
 }
 
@@ -227,18 +249,24 @@ struct VideoScrubber: View {
                     Circle().fill(n.id == model.selected ? Color.sbYellow : Color.sbOrange)
                         .frame(width: 9, height: 9)
                         .offset(x: x(n.at) - 4.5)
-                        .onTapGesture { model.goTo(n) }
                         .help(VideoReview.clock(n.at) + " · " + n.text)
                 }
                 Circle().fill(.white).shadow(radius: 1).frame(width: 14, height: 14).offset(x: x(model.time) - 7)
                     .allowsHitTesting(false)
+                // the mouse, in AppKit (the first click counts in a window that isn't active): a click on
+                // a note's dot goes to the note, anything else moves the playhead, a drag scrubs
+                StageInput(crosshair: false) { from, to, ended in
+                    if !dragging { dragging = true; model.pause() }
+                    let clicked = hypot(to.x - from.x, to.y - from.y) < 4
+                    if clicked, let n = model.drafts.first(where: { abs(x($0.at) - to.x) <= 6 }) {
+                        if ended { model.goTo(n) }
+                    } else {
+                        model.seek(Double(min(max(to.x / max(w, 1), 0), 1)) * model.duration)
+                    }
+                    if ended { dragging = false }
+                }
             }
             .frame(height: 18)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                if !dragging { dragging = true; model.pause() }
-                model.seek(Double(min(max(g.location.x / max(w, 1), 0), 1)) * model.duration)
-            }.onEnded { _ in dragging = false })
         }
         .frame(height: 18)
         .accessibilityElement()

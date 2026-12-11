@@ -57,7 +57,10 @@ private struct VideoViewerBody: View {
             }
             if !wide {
                 Divider()
-                VideoSidebar(model: model, noteFocused: $noteFocused) { noteFocused = false; stageFocused = true }
+                VideoSidebar(model: model, noteFocused: $noteFocused) {
+                    noteFocused = false
+                    Task { @MainActor in stageFocused = true }  // (after the field has let go: the video's keys again)
+                }
                     .frame(width: 320)
             }
         }
@@ -66,11 +69,6 @@ private struct VideoViewerBody: View {
         .focusEffectDisabled()
         .onAppear { stageFocused = true }  // the keys work as it opens
         .onKeyPress(phases: .down) { k in noteFocused ? .ignored : key(k) }
-        .background {
-            // Ctrl+Enter sends from anywhere, the note field too
-            Button("") { model.send() }.keyboardShortcut(.return, modifiers: .control)
-                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-        }
     }
 
     private var markBar: some View {
@@ -115,6 +113,7 @@ private struct VideoViewerBody: View {
 
     private func key(_ k: KeyPress) -> KeyPress.Result {
         let shift = k.modifiers.contains(.shift), alt = k.modifiers.contains(.option)
+        if k.modifiers.contains(.control) && k.key == .return { model.send(); return .handled }  // Ctrl+Return sends
         if k.modifiers.contains(.command) || k.modifiers.contains(.control) { return .ignored }
         switch k.key {
         case .space: model.togglePlay(); return .handled
@@ -127,7 +126,7 @@ private struct VideoViewerBody: View {
         case .upArrow where model.hasMark: model.nudge(dx: 0, dy: -0.01, resize: shift); return .handled
         case .downArrow where model.hasMark: model.nudge(dx: 0, dy: 0.01, resize: shift); return .handled
         case .home: model.seek(0); return .handled
-        case .end: model.seek(model.duration); return .handled
+        case .end: model.pause(); model.seekFrame(model.lastFrame); return .handled
         case .return where model.canNote: model.markMiddle(); noteFocused = true; return .handled
         case .escape: return model.escape() ? .handled : .ignored
         default: break
@@ -162,6 +161,7 @@ private struct VideoSidebar: View {
     /// Out of the note field, back to the video's keys.
     var leaveField: () -> Void
     @State private var notes = VideoNotesStore.shared
+    @State private var selection: TextSelection?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -287,12 +287,22 @@ private struct VideoSidebar: View {
                     }
                 }
                 .foregroundStyle(.secondary)
-                TextField(model.editing != nil ? "Change the note" : "What should change here?", text: $model.text, axis: .vertical)
+                TextField(model.editing != nil ? "Change the note" : "What should change here?", text: $model.text,
+                          selection: $selection, axis: .vertical)
                     .lineLimit(2...6)
                     .textFieldStyle(.roundedBorder)
                     .focused(noteFocused)
+                    // focused, the caret goes after the words (typing goes on; it never replaces them)
+                    .onChange(of: noteFocused.wrappedValue) { _, on in
+                        if on { Task { @MainActor in selection = TextSelection(insertionPoint: model.text.endIndex) } }
+                    }
                     .onSubmit { model.addNote() }
                     .onKeyPress(.escape) { leaveField(); return .handled }
+                    .onKeyPress(.return, phases: .down) { k in
+                        guard k.modifiers.contains(.control) else { return .ignored }
+                        model.send()  // Ctrl+Return sends from the field too
+                        return .handled
+                    }
                     .accessibilityLabel("Note")
                 HStack {
                     Text("Return adds it · Option-Return for a new line").font(.caption2).foregroundStyle(.tertiary)
