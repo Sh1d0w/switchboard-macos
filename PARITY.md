@@ -100,5 +100,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 Four independent reviews (network/store, chat, security, settings/dock) found 51 issues. All are fixed.
 
 Not checked on screen yet:
+- In the `@` list of a canvas comment or video note, the note shown when the comment goes to a coordinator. The scratch server has no coordinator artifact.
+- A first click with a real pointer on the Changes line numbers while the window is inactive. Only events sent inside the app were used; the pickers and Changes keys were checked the same way.
 - The event stream staying up past 10 minutes.
 - The CI workflow on a GitHub `macos-26` runner.

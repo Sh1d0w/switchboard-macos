@@ -127,8 +127,8 @@ struct ComposerView: View {
                     // only the text: the list follows the trigger state, which can change after it)
                     .onChange(of: pickerKey) { _, _ in highlight = defaultHighlight(pickerItems) }
                     .accessibilityLabel("Message")
-                    .popover(isPresented: Binding(get: { colorAt != nil }, set: { if !$0 { colorAt = nil } }), arrowEdge: .top) {
-                        ColorPickerPopover(onInsert: insertColor, onCancel: { colorAt = nil })
+                    .popover(isPresented: Binding(get: { colorAt != nil }, set: { if !$0 { colorAt = nil; caretToEnd() } }), arrowEdge: .top) {
+                        ColorPickerPopover(onInsert: insertColor, onCancel: { colorAt = nil; caretToEnd() })
                     }
                 sendButton.padding(.bottom, 3)
             }
@@ -236,6 +236,19 @@ struct ComposerView: View {
                     store.toast("The context is cleared when the agent's current turn ends")
                 }
             } catch { store.toast(error.localizedDescription, error: true) }
+        }
+    }
+
+    /// Back in the field after the colour picker closed without a colour (Esc, Cancel, a click
+    /// outside): the field selects all its words when it takes the keyboard back, so the caret goes
+    /// to the end and typing goes on instead of replacing the message.
+    private func caretToEnd() {
+        focused = true
+        let text = chat.draft
+        Task { @MainActor in
+            await Task.yield()
+            guard chat.draft == text else { return }
+            selection = TextSelection(insertionPoint: text.endIndex)
         }
     }
 
@@ -389,7 +402,10 @@ struct ComposerView: View {
         let item = items[min(highlight, items.count - 1)]
         switch item {
         case .action(let a):
-            if chat.draft == "/" + a.name { runAction(a.name) } else { chat.draft = "/" + a.name }
+            if chat.draft == "/" + a.name { runAction(a.name) } else {
+                chat.draft = "/" + a.name
+                selection = TextSelection(insertionPoint: chat.draft.endIndex)  // (the caret after it)
+            }
             return .handled
         case .skill(let s, let byDesc):
             if byDesc || chat.draft == "/" + s.name { return nil }
@@ -461,6 +477,7 @@ struct ComposerView: View {
                         if case .slash = picker {
                             sectionHeader("Actions", "bolt", show: items.contains { if case .action = $0 { return true }; return false })
                         }
+                        if case .artifact = picker { sectionHeader("Artifacts", "number", show: true) }
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                             if case .slash = picker, case .skill = item, i > 0, case .action = items[i - 1] {
                                 sectionHeader("Skills", "wand.and.stars", show: true)
@@ -547,8 +564,9 @@ struct ComposerView: View {
                 Image(systemName: ArtifactKind.symbol(a.kind)).foregroundStyle(.secondary).frame(width: 18)
                 Text(a.title).lineLimit(1)
                 if a.version >= 2 { Text("v\(a.version)").font(.caption).foregroundStyle(.secondary) }
-                Spacer()
+                // when it was updated, at the row's end
                 Text(Date(timeIntervalSince1970: Double(a.updated) / 1000), style: .relative).font(.caption).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             Spacer(minLength: 0)
         }

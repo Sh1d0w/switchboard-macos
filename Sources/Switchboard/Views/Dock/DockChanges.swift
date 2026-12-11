@@ -185,6 +185,7 @@ struct DockDiffReview: View {
                                      onComment: can ? { extend in comment(at: i, extend: extend, rows: rows) } : nil,
                                      gutterTaken: true)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("diff")) } action: { frames.byRow[i] = $0 }
+                            .onDisappear { frames.byRow[i] = nil }  // (a line not built has no place to drag to)
                             .id(i)
                         if let list = placed.byRow[i] {
                             ForEach(list, id: \.["id"].string) { c in
@@ -214,8 +215,8 @@ struct DockDiffReview: View {
                                 Text(n == 1 ? "1 outdated comment" : "\(n) outdated comments").font(.callout.weight(.semibold))
                                 Text("the code changed since").font(.caption).foregroundStyle(.secondary)
                             }
-                            ForEach(Array(placed.outdated.enumerated()), id: \.offset) { _, c in
-                                DockReviewThread(tid: tid, comment: c)
+                            ForEach(placed.outdated, id: \.["id"].string) { c in
+                                DockReviewThread(tid: tid, comment: c).id("thread " + c["id"].string)
                             }
                         }
                         .padding(10)
@@ -393,6 +394,8 @@ struct GutterInput: NSViewRepresentable {
         var hits: (CGPoint) -> Bool = { _ in false }
         var onDrag: (CGPoint, CGPoint, Bool) -> Void = { _, _, _ in }
         private var from: CGPoint?
+        private var last: NSEvent?
+        private var timer: Timer?
         override var isFlipped: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? {
@@ -402,14 +405,26 @@ struct GutterInput: NSViewRepresentable {
         }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
         private func at(_ e: NSEvent) -> CGPoint { convert(e.locationInWindow, from: nil) }
-        override func mouseDown(with e: NSEvent) { let p = at(e); from = p; onDrag(p, p, false) }
+        override func mouseDown(with e: NSEvent) {
+            let p = at(e); from = p; last = e
+            onDrag(p, p, false)
+            // past the scroll view's edge the drag goes on scrolling while the pointer is still
+            timer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let f = self.from, let e = self.last, self.autoscroll(with: e) else { return }
+                    self.onDrag(f, self.at(e), false)
+                }
+            }
+        }
         override func mouseDragged(with e: NSEvent) {
+            last = e
             if let f = from { onDrag(f, at(e), false) }
-            autoscroll(with: e)  // (the scroll view follows a drag past its edge)
+            autoscroll(with: e)
         }
         override func mouseUp(with e: NSEvent) {
+            timer?.invalidate(); timer = nil
             if let f = from { onDrag(f, at(e), true) }
-            from = nil
+            from = nil; last = nil
         }
     }
 }
