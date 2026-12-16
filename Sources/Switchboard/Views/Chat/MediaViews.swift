@@ -56,6 +56,8 @@ struct AttachmentGrid: View {
     var maxColumns = 3
     var alignTrailing = false
     var captions = false
+    /// An agent's videos play in place with their poster (TRANS-005); a video you sent stays a file.
+    var videos = false
     /// The message's text: a video review's notes file shows as "3 changes · version 3" (VideoReview.chip).
     var messageText = ""
 
@@ -89,6 +91,8 @@ struct AttachmentGrid: View {
                     }
                     .buttonStyle(.plain)
                     .help("Open the video at version \(r.version)")
+                } else if videos, f["mime"].string.hasPrefix("video/"), APIClient.validSha(f["sha"].string) {
+                    InlineVideo(media: f)
                 } else if DocumentCard.isDocument(f, previews: chat?.previews ?? [:]) {
                     DocumentCard(file: f, chat: chat)
                 } else {
@@ -213,7 +217,7 @@ struct AgentFilesRow: View {
                 }
             }
             .buttonStyle(.plain)
-            AttachmentGrid(files: row.files, chat: chat, maxColumns: 2, captions: true)
+            AttachmentGrid(files: row.files, chat: chat, maxColumns: 2, captions: true, videos: true)
                 .frame(maxWidth: 520, alignment: .leading)
         }
     }

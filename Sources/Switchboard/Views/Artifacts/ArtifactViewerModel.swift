@@ -39,8 +39,11 @@ import UniformTypeIdentifiers
     var pickMissing = ""
     var drafts: [String: String] = [:]
     var keptDrafts: [String: [String: String]] = [:]
-    /// Why a kept comment wasn't sent, by canvas and part: it comes back with the pop-up.
-    var keptWhy: [String: [String: String]] = [:]
+    /// Why a kept comment wasn't sent and the version it was picked on, by canvas and part: it
+    /// comes back with the pop-up, on that version.
+    struct Why: Equatable { var text: String; var version: Int }
+    var keptWhy: [String: [String: Why]] = [:]
+    @ObservationIgnored private var lastReopened = ""
     /// The `@model` tokens picked into each part's draft (ART-014), by canvas and part: they go
     /// with the draft, away and back, and are sent as the message's `mentions`.
     var draftMentions: [String: [ModelMention.Token]] = [:]
@@ -464,7 +467,7 @@ import UniformTypeIdentifiers
     func closeComposer(byUser: Bool) {
         guard let p = pick else { return }
         if byUser { pickGated = true }
-        if !commentError.isEmpty, drafts[p.id] != nil { keptWhy[canvasOf, default: [:]][p.id] = commentError }
+        if !commentError.isEmpty, drafts[p.id] != nil { keptWhy[canvasOf, default: [:]][p.id] = Why(text: commentError, version: p.version) }
         pick = nil
         commentError = ""
         commentSent = false
@@ -533,22 +536,31 @@ import UniformTypeIdentifiers
 
     var history: [Sent] { pick.flatMap { sentByID[$0.id] } ?? [] }
 
-    /// The parts of the open canvas whose comment waits unsent (kept by Esc, a failed send, or
-    /// another artifact meanwhile), failed ones first.
+    /// The parts of the open canvas whose comment wasn't sent (its send failed) and still waits
+    /// there; none while a comment is being sent.
     var waitingParts: [String] {
+        guard !commentBusy else { return [] }
         let why = keptWhy[canvasOf] ?? [:]
-        return drafts.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.keys
-            .sorted { (why[$0] != nil ? 0 : 1, $0) < (why[$1] != nil ? 0 : 1, $1) }
+        return drafts.filter { why[$0.key] != nil && !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .keys.sorted()
     }
-    var waitingFailed: Bool { waitingParts.contains { keptWhy[canvasOf]?[$0] != nil } }
 
-    /// The cue's click: the pop-up again on the first waiting part, with its comment, why it
-    /// wasn't sent and Retry.
+    private func dropWhy(_ of: String, _ part: String) {
+        keptWhy[of]?[part] = nil
+        if keptWhy[of]?.isEmpty == true { keptWhy[of] = nil }
+    }
+
+    /// The cue's click: the pop-up again with the comment, why it wasn't sent and Retry, on the
+    /// version it was picked on; each click the one after the last opened, round again.
     func reopenWaiting() {
-        guard canvas, pick == nil, let id = waitingParts.first else { return }
+        let parts = waitingParts
+        guard canvas, pick == nil, !parts.isEmpty else { return }
+        let id = parts.first { $0 > lastReopened } ?? parts[0]
+        lastReopened = id
+        let why = keptWhy[canvasOf]?[id]
         pickGated = false
         openComposer(id, CanvasLine.partLabel(id: id, label: "", boards: boards), nil, nil)
-        commentError = keptWhy[canvasOf]?[id] ?? ""
+        if let why { pick?.version = why.version; commentError = why.text }
         fire("pick", [.string(id)])
     }
 
@@ -580,9 +592,9 @@ import UniformTypeIdentifiers
                     var k = keptDrafts[of] ?? [:]
                     if k[p.id] == nil { k[p.id] = note }
                     keptDrafts[of] = k
-                    keptWhy[of, default: [:]][p.id] = "Not sent: " + err
+                    keptWhy[of, default: [:]][p.id] = Why(text: "Not sent: " + err, version: p.version)
                     store.toast("Comment on \(p.id) not sent: \(err)", error: true)
-                } else { keptDrafts[of]?[p.id] = nil; keptWhy[of]?[p.id] = nil }
+                } else { keptDrafts[of]?[p.id] = nil; dropWhy(of, p.id) }
                 return
             }
             if let err {
@@ -595,7 +607,7 @@ import UniformTypeIdentifiers
                 return
             }
             draftMentions[mkey] = nil
-            keptWhy[of]?[p.id] = nil
+            dropWhy(of, p.id)
             if sentByID[p.id] == nil { sentOrder.append(p.id) }
             sentByID[p.id, default: []].append(Sent(text: note, version: p.version))
             drafts[p.id] = nil

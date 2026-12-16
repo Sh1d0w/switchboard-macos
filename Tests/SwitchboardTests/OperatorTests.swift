@@ -93,6 +93,33 @@ struct OperatorTests {
         #expect(r.filter { $0.kind == .reasoning }.count == 1)
     }
 
+    /// The desktop's sequence (5d11bae5): the stored reasoning of a step comes while its text
+    /// still streams. One thought row above the text, its text not doubled, and the same rows
+    /// history gives.
+    @Test func lateReasoningWhileTextStreams() {
+        let stored = [
+            Self.ev(1, "user_message", ["text": "Is anything stuck?"]),
+            Self.ev(2, "run_started", [:]),
+            Self.ev(3, "reasoning", ["message_id": "om_1", "text": "I should look."]),
+            Self.ev(4, "assistant_text", ["message_id": "om_1", "text": "Let me look at the chats."]),
+            Self.ev(5, "tool_call", ["id": "c1", "kind": "operator", "title": "List chats", "status": "completed"]),
+            Self.ev(6, "reasoning", ["message_id": "om_2", "text": "Nothing is."]),
+            Self.ev(7, "assistant_text", ["message_id": "om_2", "text": "Nothing is stuck."]),
+            Self.ev(8, "run_finished", ["reason": "done"]),
+        ]
+        let live = [Self.ev(0, "reasoning_delta", ["message_id": "om_2", "text": "Nothing"]),
+                    Self.ev(0, "assistant_delta", ["message_id": "om_2", "text": "Nothing is stuck"])]
+        let mid = OperatorTranscript.build(Array(stored.prefix(6)), live: live, running: true)
+        #expect(mid.filter { $0.kind == .reasoning && $0.id == "rom_2" }.count == 1)
+        #expect(mid.first { $0.id == "rom_2" }?.text == "Nothing is.")
+        #expect(mid.last?.kind == .assistant)
+        #expect(mid.last?.text == "Nothing is stuck")
+        let done = OperatorTranscript.build(stored, live: live, running: false)
+        let history = OperatorTranscript.build(stored)
+        #expect(done.map(\.kind) == history.map(\.kind))
+        #expect(done.last { $0.kind == .assistant }?.text == "Nothing is stuck.")
+    }
+
     @Test func stream() {
         let op = OperatorStore()
         op.openForTests("oc_1", conversations: [["id": "oc_1", "updated": 10, "waiting": 0], ["id": "oc_2", "updated": 5, "waiting": 1]])

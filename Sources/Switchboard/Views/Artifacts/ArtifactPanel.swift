@@ -239,12 +239,13 @@ private struct ArtifactContent: View {
                     VStack {
                         Spacer()
                         Button { model.reopenWaiting() } label: {
-                            Label(n == 1 ? "1 comment not sent · on \(model.waitingParts[0])" : "\(n) comments not sent",
-                                  systemImage: model.waitingFailed ? "exclamationmark.bubble" : "bubble.left")
+                            Label(n == 1 ? "A comment on \(model.waitingParts[0]) wasn't sent: click to open it"
+                                         : "\(n) comments weren't sent: click to open them",
+                                  systemImage: "exclamationmark.bubble")
                                 .font(.callout)
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                                 .background(.regularMaterial, in: Capsule())
-                                .overlay(Capsule().strokeBorder(model.waitingFailed ? Color.sbYellow.opacity(0.6) : Color.primary.opacity(0.12)))
+                                .overlay(Capsule().strokeBorder(Color.sbYellow.opacity(0.6)))
                         }
                         .buttonStyle(.plain)
                         .help("Open the comment again")

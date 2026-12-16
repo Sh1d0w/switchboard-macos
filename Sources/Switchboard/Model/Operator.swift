@@ -152,6 +152,7 @@ enum OperatorTranscript {
         var rows: [OpRow] = []
         var proposals: [String: Int] = [:]
         var texts: Set<String> = []
+        var thoughts: Set<String> = []  // reasoning stored: its live deltas are in it already
         func lastSteps() -> Int? {
             guard let i = rows.indices.last, rows[i].kind == .steps else { return nil }
             return i
@@ -189,10 +190,12 @@ enum OperatorTranscript {
                 }
             case "reasoning_delta":
                 let mid = p["message_id"].string
+                if thoughts.contains(mid) { break }
                 if let i = rows.lastIndex(where: { $0.kind == .reasoning && $0.id == "r" + mid }) { rows[i].text += p["text"].string }
                 else { rows.append(OpRow(id: "r" + mid, kind: .reasoning, text: p["text"].string, streaming: true)) }
             case "reasoning":
                 let mid = p["message_id"].string
+                if !mid.isEmpty { thoughts.insert(mid) }
                 if let i = rows.lastIndex(where: { $0.kind == .reasoning && $0.id == "r" + mid }) { rows[i].text = p["text"].string; rows[i].streaming = false }
                 else {
                     // the server stores a step's reasoning at the step's end, after its text: it goes

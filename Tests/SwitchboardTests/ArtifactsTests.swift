@@ -321,12 +321,16 @@ import WebKit
         m.closeComposer(byUser: true)
         #expect(m.pick == nil)
         #expect(m.waitingParts == ["A3"])
-        #expect(m.waitingFailed)
+        #expect(m.keptWhy[m.canvasOf]?["A3"]?.version == v)
         m.reopenWaiting()
         #expect(m.pick?.id == "A3")
+        #expect(m.pick?.version == v)
         #expect(m.drafts["A3"] == "Make the headline warmer")
         #expect(m.commentError.hasPrefix("Not sent: "))
-        _ = v
+        // a comment put away with Esc (not a failed send) makes no cue
+        m.closeComposer(byUser: true)
+        m.keptWhy = [:]
+        #expect(m.waitingParts.isEmpty)
         m.close(clearStore: false)
     }
 }
