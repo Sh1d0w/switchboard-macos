@@ -165,30 +165,41 @@ struct OperatorView: View {
     // MARK: Composer
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 6) {
             TextField(op.running ? "Queued until Operator's turn ends" : "Ask Operator about your server, agents or settings",
                       text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
+                .font(.body)
                 .lineLimit(1...8)
                 .focused($focused)
                 .onKeyPress(.return, phases: .down) { k in
                     if k.modifiers.contains(.shift) { return .ignored }
                     send(); return .handled
                 }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+                .padding(.leading, 6)
+                .padding(.vertical, ComposerBox.textInset)
+                .frame(minHeight: ComposerBox.row)
             if op.running {
-                Button { op.stop() } label: { Image(systemName: "stop.fill") }
-                    .buttonStyle(.bordered).controlSize(.large)
-                    .help("Stop Operator's turn")
+                Button { op.stop() } label: {
+                    Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.sbRed)
+                        .frame(width: ComposerBox.row, height: ComposerBox.row)
+                }
+                .buttonStyle(.plain)
+                .help("Stop Operator's turn").accessibilityLabel("Stop")
             }
-            Button { send() } label: { Image(systemName: "arrow.up") }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || op.creating || !op.blocker.isEmpty)
-                .help("Send (Return)")
+            let can = !empty && !op.creating && op.blocker.isEmpty
+            Button { send() } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
+                    .foregroundStyle(can ? Color.sbAccent : Color.secondary.opacity(0.45))
+                    .frame(width: ComposerBox.row, height: ComposerBox.row)
+            }
+            .buttonStyle(.plain)
+            .disabled(!can)
+            .help("Send (Return)").accessibilityLabel("Send")
         }
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .composerBox(focused: focused)
+        .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 14)
         .frame(maxWidth: 900)
         .frame(maxWidth: .infinity)
     }

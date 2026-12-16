@@ -109,7 +109,7 @@ struct PictureTile: View {
     @State private var hover = false
 
     var body: some View {
-        let w = file["width"].int, h = file["height"].int
+        let w = file["w"].int > 0 ? file["w"].int : file["width"].int, h = file["h"].int > 0 ? file["h"].int : file["height"].int
         let ratio: CGFloat = (w > 0 && h > 0) ? min(3, max(0.4, CGFloat(h) / CGFloat(w))) : 0.75
         BlobImage(sha: file["sha"].string)
             .frame(width: single ? (ratio > 1 ? 240 / ratio : 240) : nil, height: single ? (ratio > 1 ? 240 : 240 * ratio) : nil)
@@ -126,14 +126,17 @@ struct PictureTile: View {
             }
             .contentShape(Rectangle())
             .onHover { hover = $0 }
-            .onTapGesture {
-                let lb = LightboxModel.shared
-                lb.items = all.map { LightboxItem(sha: $0["sha"].string, name: $0["name"].string, mime: $0["mime"].string, caption: $0["caption"].string) }
-                lb.index = index
-                lb.shown = true
-            }
+            .onTapGesture { open() }
             .accessibilityLabel("Picture \(file["name"].string)")
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open() }  // (VoiceOver's press opens it too, not only a click)
+    }
+
+    private func open() {
+        let lb = LightboxModel.shared
+        lb.items = all.map { LightboxItem(sha: $0["sha"].string, name: $0["name"].string, mime: $0["mime"].string, caption: $0["caption"].string) }
+        lb.index = index
+        lb.shown = true
     }
 }
 
@@ -171,27 +174,13 @@ struct FileChip: View {
 struct MediaRow: View {
     let row: Row
     let chat: ChatSession
-    @State private var play = false
-    @State private var videoURL: URL? = nil
 
     var body: some View {
         let p = row.payload
         let mime = p["mime"].string
         VStack(alignment: .leading, spacing: 6) {
             if mime.hasPrefix("video/") {
-                ZStack {
-                    if let u = videoURL { VideoPlayer(player: AVPlayer(url: u)) } else {
-                        Rectangle().fill(.black.opacity(0.85))
-                        Button { play = true } label: { Image(systemName: "play.circle.fill").font(.system(size: 54)).foregroundStyle(.white) }
-                            .buttonStyle(.plain).accessibilityLabel("Play \(p["name"].string)")
-                    }
-                }
-                .aspectRatio(16 / 9, contentMode: .fit).frame(maxWidth: 520)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .task(id: play) {
-                    guard play, let c = AppStore.shared.client else { return }
-                    videoURL = try? await BlobCache.shared.file(sha: p["sha"].string, name: p["name"].string, client: c)
-                }
+                InlineVideo(media: p)
             } else if mime.hasPrefix("image/") && APIClient.validSha(p["sha"].string) {
                 PictureTile(file: p, all: [p], index: 0, single: true)
             } else if DocumentCard.isDocument(p, previews: chat.previews) {
@@ -451,6 +440,7 @@ struct LightboxView: View {
     @State private var zoom: CGFloat = 1
     @State private var offset: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
+    @State private var folded = false  // a tap on the picture folds the bars away, and back
 
     var body: some View {
         if model.shown, model.items.indices.contains(model.index) {
@@ -464,6 +454,8 @@ struct LightboxView: View {
                     .simultaneousGesture(DragGesture().updating($drag) { v, s, _ in if zoom > 1 { s = v.translation } }
                         .onEnded { v in if zoom > 1 { offset.width += v.translation.width; offset.height += v.translation.height } })
                     .onTapGesture(count: 2) { withAnimation { zoom = zoom > 1 ? 1 : 2.5; offset = .zero } }
+                    .onTapGesture(count: 1) { withAnimation(.easeInOut(duration: 0.18)) { folded.toggle() } }
+                    .accessibilityAction(named: folded ? "Show the bars" : "Hide the bars") { folded.toggle() }
                     .padding(60)
                 VStack {
                     HStack {
@@ -490,6 +482,8 @@ struct LightboxView: View {
                     }
                     .font(.largeTitle).buttonStyle(.plain).foregroundStyle(.white).padding(20)
                 }
+                .opacity(folded ? 0 : 1)
+                .allowsHitTesting(!folded)  // (a folded button doesn't take the click meant for the viewer)
             }
             .transition(.opacity)
         }
@@ -498,5 +492,5 @@ struct LightboxView: View {
     private func step(_ d: Int) {
         model.index = max(0, min(model.items.count - 1, model.index + d)); zoom = 1; offset = .zero
     }
-    private func close() { model.shown = false; zoom = 1; offset = .zero }
+    private func close() { model.shown = false; zoom = 1; offset = .zero; folded = false }
 }

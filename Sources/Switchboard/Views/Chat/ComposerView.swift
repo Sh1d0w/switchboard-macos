@@ -109,18 +109,22 @@ struct ComposerView: View {
             pill
             if !chat.files.isEmpty { AttachmentStrip(chat: chat) }
             if chat.showGrants { grants }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button { showFileImporter = true } label: { Image(systemName: "paperclip").font(.title3) }
-                    .buttonStyle(.borderless)
+            HStack(alignment: .bottom, spacing: 6) {
+                Button { showFileImporter = true } label: {
+                    Image(systemName: "paperclip").font(.system(size: 15, weight: .medium))
+                        .frame(width: ComposerBox.row, height: ComposerBox.row).contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
                     .help("Attach files")
                     .accessibilityLabel("Attach files")
-                    .padding(.bottom, 6)
                 TextField(placeholder, text: $chat.draft, selection: $selection, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .font(.body)
                     .lineLimit(1...12)
                     .focused($focused)
                     .disabled(chat.sendQueued)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, ComposerBox.textInset)
+                    .frame(minHeight: ComposerBox.row)
                     .onKeyPress(phases: .down) { press in handleKey(press) }
                     .onChange(of: chat.draft) { old, new in textChanged(old, new) }
                     // the highlight goes back to its default when the list or its query changes (not
@@ -130,18 +134,12 @@ struct ComposerView: View {
                     .popover(isPresented: Binding(get: { colorAt != nil }, set: { if !$0 { colorAt = nil; caretToEnd() } }), arrowEdge: .top) {
                         ColorPickerPopover(onInsert: insertColor, onCancel: { colorAt = nil; caretToEnd() })
                     }
-                sendButton.padding(.bottom, 3)
+                sendButton
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.sbAccent.opacity(focused ? 0.45 : 0), lineWidth: 1.5)
-                .allowsHitTesting(false).accessibilityHidden(true))
-            .shadow(color: Color.sbAccent.opacity(focused ? 0.15 : 0), radius: 10, y: 2)
-            .animation(.easeOut(duration: 0.2), value: focused)
+            .composerBox(focused: focused)
             hint
         }
-        .padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 4)
+        .padding(.horizontal, 16).padding(.bottom, 14).padding(.top, 6)
         .frame(maxWidth: TranscriptView.column + 32)
         .frame(maxWidth: .infinity)
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
@@ -183,13 +181,15 @@ struct ComposerView: View {
             if chat.working && chat.draft.isEmpty && chat.files.isEmpty {
                 Button { chat.stop(tree: true) } label: {
                     Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.sbRed)
+                        .frame(width: ComposerBox.row, height: ComposerBox.row)
                 }
                 .help("Stop this chat and its agents")
                 .accessibilityLabel("Stop")
             } else {
                 Button { submit(now: false) } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
-                        .foregroundStyle(canSend ? Color.sbAccent : Color.secondary)
+                        .foregroundStyle(canSend ? Color.sbAccent : Color.secondary.opacity(0.45))
+                        .frame(width: ComposerBox.row, height: ComposerBox.row)
                 }
                 .disabled(!canSend)
                 .help(chat.working ? "Queue (Return) · Send now (⌘Return)" : "Send (Return)")
@@ -667,4 +667,25 @@ struct AttachmentStrip: View {
 
 extension Notification.Name {
     static let skillsChanged = Notification.Name("sb.skillsChanged")
+}
+
+/// The composers' box: a card of the page's own colour with a hairline edge and a soft shadow,
+/// the accent's ring while it has the keyboard. Its row is 28 pt: one line of text sits centred
+/// between the buttons, and more lines grow upward with the buttons on the last one.
+enum ComposerBox {
+    static let row: CGFloat = 28
+    static let textInset: CGFloat = 5
+}
+
+extension View {
+    func composerBox(focused: Bool) -> some View {
+        padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(focused ? Color.sbAccent.opacity(0.5) : Color.primary.opacity(0.12), lineWidth: focused ? 1.5 : 1)
+                .allowsHitTesting(false).accessibilityHidden(true))
+            .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
+            .shadow(color: Color.sbAccent.opacity(focused ? 0.12 : 0), radius: 10, y: 2)
+            .animation(.easeOut(duration: 0.15), value: focused)
+    }
 }

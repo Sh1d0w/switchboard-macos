@@ -39,6 +39,7 @@ struct RootView: View {
         }
         .environment(\.openURL, OpenURLAction { url in store.openLink(url); return .handled })
         .overlay { LightboxView() }
+        .overlay { VideoEnlargeView() }
         .overlay(alignment: .bottom) { ToastStack() }
         .onAppear { SettingsOpener.action = { openSettings() } }
         .sheet(isPresented: $store.showHelp) { HelpView() }

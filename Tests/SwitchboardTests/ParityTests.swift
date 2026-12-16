@@ -4,6 +4,15 @@ import Testing
 
 /// What the desktop added in December, on the Mac.
 @MainActor struct ParityTests {
+    /// A chat's video takes its poster's shape before it loads (a phone recording is tall), else 16:10.
+    @Test func videoPosterShape() {
+        func r(_ j: JSON) -> Double { Double(InlineVideo.posterRatio(j)) }
+        #expect(abs(r(["poster": ["sha": "a", "w": 360, "h": 640]]) - 0.5625) < 1e-9)
+        #expect(abs(r(["poster": ["sha": "a", "w": 1920, "h": 1080]]) - 1920.0 / 1080.0) < 1e-9)
+        #expect(r(["sha": "a"]) == 1.6)
+        #expect(abs(r(["poster": ["w": 10, "h": 1000]]) - 0.33) < 1e-9)  // clamped
+    }
+
     @Test func machinesThatCantUseRegistryLogins() {
         let ms: [JSON] = [
             ["machine": "old vm", "capability": ["docker": ["tier": "vm"]]],

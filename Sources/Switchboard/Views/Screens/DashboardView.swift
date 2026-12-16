@@ -73,7 +73,14 @@ struct DashboardView: View {
             }
             .padding(.horizontal, 28).padding(.vertical, 24)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // The page asks the split view for no width of its own, and a new width changes the layout
+        // after the window's layout pass, not inside it: changing the split view's minimum while
+        // AppKit updates constraints (the window leaving full screen, from the wide layout's fixed
+        // column) raised an exception that ended the app.
+        .frame(minWidth: 0, maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+            DispatchQueue.main.async { if width != w { width = w } }
+        }
         .accentBackdrop()
         .background {
             Button("Leave the Dashboard") { store.showDashboard = false }
