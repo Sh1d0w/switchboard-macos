@@ -108,6 +108,9 @@ final class AppStore {
     var showDashboard = true { didSet { if showDashboard { showOperator = false } } }  // the desktop opens on the Dashboard
     var showInbox = false
     /// Operator's page in place of the chat (⇧⌘O)
+    /// Advice cards shown whole ("chat:event"), kept while the app runs: reopening a chat or a
+    /// page of older history joining rebuilds the rows, and the card stays as it was.
+    var openAdvice: Set<String> = []
     var showOperator = false { didSet { if showOperator { showDashboard = false } } }
     var showAutomations = false
     var showArtifactsBrowser = false

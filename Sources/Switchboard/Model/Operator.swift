@@ -194,7 +194,13 @@ enum OperatorTranscript {
             case "reasoning":
                 let mid = p["message_id"].string
                 if let i = rows.lastIndex(where: { $0.kind == .reasoning && $0.id == "r" + mid }) { rows[i].text = p["text"].string; rows[i].streaming = false }
-                else { rows.append(OpRow(id: "r" + (mid.isEmpty ? "\(e.id)" : mid), kind: .reasoning, text: p["text"].string)) }
+                else {
+                    // the server stores a step's reasoning at the step's end, after its text: it goes
+                    // above that text, where its thinking showed, not as a row under the answer
+                    let r = OpRow(id: "r" + (mid.isEmpty ? "\(e.id)" : mid), kind: .reasoning, text: p["text"].string)
+                    if !mid.isEmpty, let i = rows.lastIndex(where: { $0.kind == .assistant && $0.id == "a" + mid }) { rows.insert(r, at: i) }
+                    else { rows.append(r) }
+                }
             case "tool_progress": step(p, done: false)
             case "tool_call": step(p, done: true)
             case "run_finished":

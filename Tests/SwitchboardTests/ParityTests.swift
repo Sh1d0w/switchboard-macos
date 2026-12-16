@@ -4,6 +4,21 @@ import Testing
 
 /// What the desktop added in December, on the Mac.
 @MainActor struct ParityTests {
+    /// The Changes header lists what the chat changed, a repository it couldn't read, and the one picked.
+    @Test func changesRepositories() {
+        let repos: [JSON] = [
+            ["repo": "web", "files": [["path": "a"], ["path": "b"]], "error": ""],
+            ["repo": "api", "files": [], "error": "git fetch failed"],
+            ["repo": "docs", "files": [], "error": "Nothing committed yet."],
+            ["repo": "infra", "files": [], "error": ""],
+        ]
+        #expect(DockChanges.shownRepos(repos, selected: "web").map { $0["repo"].string } == ["web", "api"])
+        #expect(DockChanges.shownRepos(repos, selected: "infra").map { $0["repo"].string } == ["web", "api", "infra"])
+        #expect(DockChanges.menuTitle(repos, selected: "web") == "web · 2 files")
+        #expect(DockChanges.menuTitle(repos, selected: "api") == "api")
+        #expect(DockChanges.menuTitle(repos, selected: "") == "4 repositories")
+    }
+
     /// A chat's video takes its poster's shape before it loads (a phone recording is tall), else 16:10.
     @Test func videoPosterShape() {
         func r(_ j: JSON) -> Double { Double(InlineVideo.posterRatio(j)) }

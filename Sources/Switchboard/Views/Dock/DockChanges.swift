@@ -8,6 +8,7 @@ struct DockChanges: View {
     let tid: String
     @State private var repoName = ""
     @State private var filePath: String? = nil
+    @State private var chipsTall = false  // the repositories past two rows of chips: a dropdown
 
     private var dock: DockStore { DockStore.shared }
     private var lean: Bool { store.threads[tid]?.isCoordinator ?? false }
@@ -42,7 +43,8 @@ struct DockChanges: View {
                     Task { await dock.loadReview(store, tid) }
                 }
             }
-            if st.repos.count > 1 { repoChips(st.repos, selected: repo?["repo"].string ?? "") }
+            let shown = Self.shownRepos(st.repos, selected: repo?["repo"].string ?? "")
+            if shown.count > 1 || (shown.count == 1 && st.repos.count > 1) { repoChips(shown, selected: repo?["repo"].string ?? "") }
             if let repo, repo["error"].string.isEmpty {
                 let n = repo["commits"].array.count
                 Text("\(repo["branch"].string) → \(repo["base"].string.isEmpty ? "start" : repo["base"].string) · \(n == 1 ? "1 commit" : "\(n) commits")")
@@ -58,7 +60,11 @@ struct DockChanges: View {
                 if st.loading && !st.known {
                     ProgressView().padding(30)
                 } else {
-                    DockEmpty(symbol: "plus.forwardslash.minus", title: "No changes", detail: emptyText(st, repo))
+                    let err = repo?["error"].string ?? ""
+                    let failed = !err.isEmpty && err != "Nothing committed yet."
+                    DockEmpty(symbol: failed ? "exclamationmark.triangle" : "plus.forwardslash.minus",
+                              title: failed ? "Couldn't read \(repo?["repo"].string ?? "this repository")" : "No changes",
+                              detail: emptyText(st, repo))
                 }
                 Spacer()
             } else if let repo, let file {
@@ -103,29 +109,75 @@ struct DockChanges: View {
         return "No changes compared with \(repo["base"].string.isEmpty ? "the default branch" : repo["base"].string)."
     }
 
-    private func repoChips(_ repos: [JSON], selected: String) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Array(repos.enumerated()), id: \.offset) { _, r in
-                    let n = r["files"].array.count
-                    let on = r["repo"].string == selected
-                    Button {
-                        repoName = r["repo"].string; filePath = nil
-                    } label: {
-                        Text(r["repo"].string + (n > 0 ? "  \(n)" : ""))
-                            .font(.caption.weight(on ? .semibold : .regular))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background((on ? Color.sbAccent : Color.secondary).opacity(on ? 0.2 : 0.1), in: .capsule)
-                            .foregroundStyle(on ? Color.sbAccent : Color.primary)
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(n > 0 || on ? 1 : 0.6)
-                    .help(n == 1 ? "1 file changed" : n > 0 ? "\(n) files changed" : (r["error"].string.isEmpty ? "No changes here" : r["error"].string))
-                }
-            }
-            .padding(.horizontal, 14)
+    /// The repositories worth a chip: those the chat changed, one whose read failed (its error
+    /// stays a click away) and the one picked; "Nothing committed yet." reads as unchanged.
+    static func shownRepos(_ repos: [JSON], selected: String) -> [JSON] {
+        repos.filter { r in
+            let err = r["error"].string
+            return !r["files"].array.isEmpty || (!err.isEmpty && err != "Nothing committed yet.") || r["repo"].string == selected
         }
+    }
+
+    /// The dropdown's closed box: the repository on screen with its files, else how many there are.
+    static func menuTitle(_ repos: [JSON], selected: String) -> String {
+        guard let r = repos.first(where: { $0["repo"].string == selected }) else { return "\(repos.count) repositories" }
+        let n = r["files"].array.count
+        return r["repo"].string + (n > 0 ? " · \(n) \(n == 1 ? "file" : "files")" : "")
+    }
+
+    /// Chips while they fit two rows; past that, a dropdown (the chips measured out of sight).
+    private func repoChips(_ repos: [JSON], selected: String) -> some View {
+        let flow = FlowChips(spacing: 6) {
+            ForEach(Array(repos.enumerated()), id: \.offset) { _, r in chip(r, on: r["repo"].string == selected) }
+        }
+        return Group {
+            if chipsTall {
+                Menu {
+                    ForEach(Array(repos.enumerated()), id: \.offset) { _, r in
+                        let n = r["files"].array.count
+                        Button(r["repo"].string + (n > 0 ? "  \(n)" : (r["error"].string.isEmpty ? "" : "  ⚠︎"))) {
+                            repoName = r["repo"].string; filePath = nil
+                        }
+                    }
+                } label: {
+                    Text(Self.menuTitle(repos, selected: selected)).lineLimit(1).truncationMode(.middle)
+                }
+                .menuStyle(.borderlessButton).fixedSize().font(.caption)
+                .accessibilityLabel("Repository")
+            } else {
+                flow
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .topLeading) {
+            flow.hidden().accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                    let tall = h > 50  // more than two rows
+                    if tall != chipsTall { DispatchQueue.main.async { chipsTall = tall } }
+                }
+        }
+        .padding(.horizontal, 14)
         .padding(.bottom, 6)
+    }
+
+    private func chip(_ r: JSON, on: Bool) -> some View {
+        let n = r["files"].array.count
+        let failed = !r["error"].string.isEmpty && n == 0 && r["error"].string != "Nothing committed yet."
+        return Button {
+            repoName = r["repo"].string; filePath = nil
+        } label: {
+            HStack(spacing: 4) {
+                if failed { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.sbYellow) }
+                Text(r["repo"].string).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                if n > 0 { Text("\(n)").monospacedDigit().foregroundStyle(on ? Color.sbAccent : .secondary) }
+            }
+            .font(.caption.weight(on ? .semibold : .regular))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background((on ? Color.sbAccent : Color.secondary).opacity(on ? 0.2 : 0.1), in: .capsule)
+            .foregroundStyle(on ? Color.sbAccent : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .help(n == 1 ? "1 file changed" : n > 0 ? "\(n) files changed" : (r["error"].string.isEmpty ? "No changes here" : r["error"].string))
     }
 
     private func fileList(_ files: [JSON], repo: String, selected: String) -> some View {

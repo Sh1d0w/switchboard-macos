@@ -22,7 +22,7 @@ struct RowView: View {
         case .approval: ApprovalCard(row: row, chat: chat)
         case .media: MediaRow(row: row, chat: chat)
         case .agentFiles: AgentFilesRow(row: row, chat: chat)
-        case .advice: AdviceCard(row: row)
+        case .advice: AdviceCard(row: row, chat: chat)
         case .compaction: CompactionLine(row: row)
         case .review: ReviewMessageCard(row: row)
         case .reviewReply: ReviewReplyCard(row: row)
@@ -822,9 +822,11 @@ struct ConsultCard: View {
 struct AdviceCard: View {
     @Environment(AppStore.self) private var store
     let row: Row
-    @State private var all = false
+    let chat: ChatSession
     var body: some View {
         let p = row.payload
+        let key = "\(chat.threadID):\(row.eventID)"
+        let all = store.openAdvice.contains(key)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(.sbPurple)
@@ -835,7 +837,9 @@ struct AdviceCard: View {
             }
             if !p["question"].string.isEmpty { Text(p["question"].string).italic().lineLimit(all ? nil : 2).foregroundStyle(.secondary) }
             MarkdownView(text: row.text).frame(maxHeight: all ? nil : 96, alignment: .top).clipped()
-            if row.text.count > 300 { Button(all ? "Show less" : "Show all advice") { all.toggle() }.buttonStyle(.link).font(.caption) }
+            if row.text.count > 300 { Button(all ? "Show less" : "Show all advice") {
+                if all { store.openAdvice.remove(key) } else { store.openAdvice.insert(key) }
+            }.buttonStyle(.link).font(.caption) }
         }
         .padding(12)
         .background(Color.sbPurple.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))

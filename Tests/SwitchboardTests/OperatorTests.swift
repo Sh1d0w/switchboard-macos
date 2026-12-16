@@ -83,6 +83,16 @@ struct OperatorTests {
         #expect(OperatorChangeCard.value(.null) == "")
     }
 
+    /// A step's reasoning stored after its text sits above it, where its thinking showed, not under the answer.
+    @Test func reasoningStoredAfterText() {
+        let evs = [Self.ev(1, "user_message", ["text": "Hi"]),
+                   Self.ev(2, "assistant_text", ["message_id": "m1", "text": "Here it is."]),
+                   Self.ev(3, "reasoning", ["message_id": "m1", "text": "Thinking about it"])]
+        let r = OperatorTranscript.build(evs)
+        #expect(r.map(\.kind) == [.user, .reasoning, .assistant])
+        #expect(r.filter { $0.kind == .reasoning }.count == 1)
+    }
+
     @Test func stream() {
         let op = OperatorStore()
         op.openForTests("oc_1", conversations: [["id": "oc_1", "updated": 10, "waiting": 0], ["id": "oc_2", "updated": 5, "waiting": 1]])
