@@ -398,7 +398,7 @@ struct OperatorChangeCard: View {
                     .font(.callout).foregroundStyle(.sbRed)
             }
             if !proposal["note"].string.isEmpty {
-                Text("Operator: \(proposal["note"].string)").font(.callout).foregroundStyle(.secondary).opacity(0.85)
+                Text(verbatim: "Operator: " + proposal["note"].string).font(.callout).foregroundStyle(.secondary).opacity(0.85)
             }
             if waiting {
                 HStack(spacing: 8) {
@@ -430,7 +430,7 @@ struct OperatorChangeCard: View {
     }
 
     private func diff(_ sign: String, _ v: String, _ tint: Color) -> some View {
-        Text("\(sign) \(v.isEmpty ? "(none)" : v)")
+        Text(verbatim: sign + " " + (v.isEmpty ? "(none)" : v))
             .font(.callout.monospaced())
             .foregroundStyle(tint)
             .textSelection(.enabled)

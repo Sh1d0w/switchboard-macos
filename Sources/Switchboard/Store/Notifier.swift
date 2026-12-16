@@ -57,7 +57,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         for it in new { seen.insert(it.id) }
         updateBadge(store)
         guard Prefs.notifyNeedsYou, mode != "off" else { return }
-        let front = NSApp.isActive && !store.showDashboard ? store.openThreadID : nil
+        let front = NSApp.isActive && !store.showDashboard && !store.showOperator ? store.openThreadID : nil
         let tell = new.filter { $0.threadID.isEmpty || $0.threadID != front }
         guard !tell.isEmpty else { return }
         queuedNeeds += tell
@@ -98,7 +98,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard let t = store.threads[e.threadID], t.parentID.isEmpty else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         guard now - e.ts < 10 * 60 * 1000 else { return }
-        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard { return }
+        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard && !store.showOperator { return }
         queuedDone.append(t.id)
         scheduleFlush()
     }
@@ -109,7 +109,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         self.store = store
         modelWaiting.remove(id)
         guard Prefs.notifyFinished, mode != "off", let t = store.threads[id], t.parentID.isEmpty, !t.archived else { return }
-        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard { return }
+        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard && !store.showOperator { return }
         waitFailed.insert(id)
         queuedDone.append(id)
         scheduleFlush()

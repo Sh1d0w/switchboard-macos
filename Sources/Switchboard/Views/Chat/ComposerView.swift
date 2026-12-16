@@ -152,7 +152,22 @@ struct ComposerView: View {
         }
         .task(id: store.currentProjectID) { await model.loadSkills(store) }
         .onReceive(NotificationCenter.default.publisher(for: .skillsChanged)) { _ in Task { await model.loadSkills(store) } }
-        .onAppear { focused = true; model.typedTrigger = false }
+        .onAppear {
+            model.typedTrigger = false
+            // (a draft kept, or one Operator wrote: the caret after it, not all of it selected)
+            focused = true
+            if !chat.draft.isEmpty {
+                let text = chat.draft
+                Task { @MainActor in
+                    // (after the field has taken the keyboard, which selects all of it)
+                    for _ in 0..<3 {
+                        try? await Task.sleep(for: .milliseconds(60))
+                        guard chat.draft == text else { return }
+                        selection = TextSelection(insertionPoint: text.endIndex)
+                    }
+                }
+            }
+        }
     }
 
     private var placeholder: String {

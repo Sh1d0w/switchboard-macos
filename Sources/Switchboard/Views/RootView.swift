@@ -183,7 +183,7 @@ struct MainToolbar: ToolbarContent {
             Button { store.showAutomations = true } label: { Label("Automations", systemImage: "calendar.badge.clock") }
                 .help("Automations (⇧⌘T)")
         }
-        if store.chat?.thread?.kind == "orchestrator" && !store.showDashboard {
+        if store.chat?.thread?.kind == "orchestrator" && !store.showDashboard && !store.showOperator {
             ToolbarItem(placement: .primaryAction) {
                 Button { store.showOverview.toggle() } label: { Label("Overview", systemImage: "sidebar.right") }
                     .help(store.showOverview ? "Hide the Overview (⇧⌘L)" : "Show the Overview (⇧⌘L)")

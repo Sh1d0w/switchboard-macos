@@ -394,16 +394,16 @@ final class OperatorStore {
             store.showAutomations = true
         case .chat, .draft:
             guard has(store.threads[d.id] != nil, "That chat is gone") else { return }
+            if d.kind == .draft && !d.text.isEmpty {
+                // (in the chat's composer before it opens; what the user had typed stays, the draft after it)
+                let c = store.composers[d.id] ?? ComposerState()
+                store.composers[d.id] = c
+                let had = c.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                c.draft = had.isEmpty ? d.text : c.draft + "\n\n" + d.text
+            }
             store.showOperator = false
             store.showDashboard = false
             store.openChat(d.id)
-            if d.kind == .draft {
-                let text = d.text
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(300))
-                    if let c = store.chat, c.threadID == d.id { c.draft = text }
-                }
-            }
         }
     }
 }
