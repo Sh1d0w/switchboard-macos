@@ -354,11 +354,27 @@ struct DashboardView: View {
         }
     }
 
+    private var pullsFailedText: String {
+        let names = model.pullsFailed.map { projectName($0) }
+        return "Couldn't read the pull requests of " + (names.count <= 2 ? names.joined(separator: " and ") : "\(names.count) projects")
+    }
+    private var pullsEmptyText: String {
+        if !model.pullsKnown { return "Loading pull requests…" }
+        if !model.pullsFailed.isEmpty { return pullsFailedText }
+        return "No pull requests"
+    }
+
     private var pullsCard: some View {
         let sorted = ScreensLogic.sortPulls(model.pulls, state: { $0.pr.state }, number: { $0.pr.number })
         return DashCard(title: "Pull requests", symbol: "arrow.triangle.pull", tint: .sbGreen,
                         count: model.pulls.filter { $0.pr.state == "open" }.count,
-                        empty: model.pulls.isEmpty, emptyText: "No pull requests", emptySymbol: "arrow.triangle.pull") {
+                        empty: model.pulls.isEmpty, emptyText: pullsEmptyText,
+                        emptySymbol: !model.pullsFailed.isEmpty ? "exclamationmark.triangle" : "arrow.triangle.pull") {
+            if !model.pullsFailed.isEmpty && !model.pulls.isEmpty {
+                Label(pullsFailedText, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.sbYellow).lineLimit(2)
+                    .padding(.horizontal, 14).padding(.vertical, 4)
+            }
             ForEach(sorted.prefix(6)) { p in
                 let look = ScreensLogic.prLook(state: p.pr.state, draft: p.pr.draft)
                 let checks = ScreensLogic.checksShort(p.pr.checks)

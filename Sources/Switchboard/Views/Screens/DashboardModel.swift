@@ -15,6 +15,8 @@ struct DashPull: Identifiable, Hashable {
     var now = Date()
     var usage: [JSON] = []
     var pulls: [DashPull] = []
+    var pullsKnown = false        // the first read came back
+    var pullsFailed: [String] = []  // projects whose pull requests couldn't be read (their ids)
     var machUsage: [String: JSON] = [:]
     @ObservationIgnored private var gen = 0
     @ObservationIgnored private var todosInFlight: Set<String> = []
@@ -42,17 +44,17 @@ struct DashPull: Identifiable, Hashable {
 
     private func loadPulls(_ store: AppStore, _ c: APIClient, _ mine: Int) async {
         let ps = scope.isEmpty ? store.projects : store.projects.filter { $0.id == scope }
-        var acc: [DashPull] = []
-        await withTaskGroup(of: [DashPull].self) { group in
+        var acc: [DashPull] = [], failed: [String] = []
+        await withTaskGroup(of: (String, [DashPull]?).self) { group in
             for p in ps {
                 group.addTask { @MainActor in
-                    guard let j = try? await c.get("/projects/\(p.id)/pulls") else { return [] }
-                    return j.array.map { DashPull(projectID: p.id, pr: PullRequest($0)) }
+                    guard let j = try? await c.get("/projects/\(p.id)/pulls") else { return (p.id, nil) }
+                    return (p.id, j.array.map { DashPull(projectID: p.id, pr: PullRequest($0)) })
                 }
             }
-            for await part in group { acc += part }
+            for await (pid, part) in group { if let part { acc += part } else { failed.append(pid) } }
         }
-        if mine == gen { pulls = acc }  // (a newer refresh counts its own replies)
+        if mine == gen { pulls = acc; pullsFailed = failed; pullsKnown = true }  // (a newer refresh counts its own replies)
     }
 
     private func loadMachines(_ store: AppStore, _ c: APIClient, _ mine: Int) async {
