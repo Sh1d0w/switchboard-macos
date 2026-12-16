@@ -42,6 +42,7 @@ struct DockOverview: View {
                     }
                     ForEach(agents.prefix(allAgents ? agents.count : 5)) { a in agentRow(a) }
                 }
+                if lean && ResourceStore.supported(store.machines) { resourcesSection }
                 section("Pull requests", symbol: "arrow.triangle.pull", tint: .sbGreen, count: prs.count,
                         link: "All", linkHelp: elsewhere == 0 ? "Pull requests (⇧⌘P)" : (elsewhere == 1 ? "1 open elsewhere in the project" : "\(elsewhere) open elsewhere in the project"),
                         action: { store.dock = .pulls }) {
@@ -227,6 +228,7 @@ struct DockOverview: View {
 
     private func whose(_ item: InboxItem) -> String {
         if item.kind == "mcp_auth" { return "Connected tools" }
+        if item.kind == "resource" { return store.machines.first { $0.id == item.body["machine_id"].string }?.name ?? "A machine" }
         if item.kind == "automation" { return "Automations" }
         guard let t = store.threads[item.threadID] else { return "a chat" }
         if t.isCoordinator { return "Coordinator" }
@@ -242,6 +244,8 @@ struct DockOverview: View {
             }
             let what = b["branch"].stringOrNil ?? b["name"].stringOrNil ?? b["repo"].string
             return ("checkmark.shield", "Approval · \(b["action"].string.replacingOccurrences(of: "_", with: " "))" + (what.isEmpty ? "" : " \(what)"), "Review")
+        case "resource":
+            return ("exclamationmark.triangle", item.body["title"].string.isEmpty ? "A machine needs you" : item.body["title"].string, "Open")
         case "mcp_auth":
             let name = item.body["name"].stringOrNil ?? item.body["server"].string
             return ("key", "\(name.isEmpty ? "A connected tool" : name) needs you to sign in again", "Sign in")
@@ -283,7 +287,7 @@ struct DockOverview: View {
             switch r.state {
             case .needs: return 0
             case .working, .starting: return 1
-            case .queued: return 2
+            case .queued, .waiting: return 2
             case .error: return 5
             case .stopped: return 6
             case .idle: return 7
@@ -315,7 +319,17 @@ struct DockOverview: View {
                 HStack(spacing: 8) {
                     StateGlyph(state: a.state)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(t.label).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(t.label).lineLimit(1)
+                            // what runs beside it (RES-008), from its chat's summary
+                            ForEach(Res.kinds(t.resources), id: \.self) { k in
+                                let s = t.resources.filter { $0["kind"].string == k }
+                                Image(systemName: Res.kindIcon(k)).font(.caption2)
+                                    .foregroundStyle(s.contains { $0["state"].string == "failed" } ? Color.orange
+                                                     : s.contains(where: Res.busy) ? Color.sbAccent : Color.secondary)
+                            }
+                            .help(Res.summaryTip(t.resources))
+                        }
                         Text(agentDetail(t, state: a.state, todos: todos)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
@@ -333,6 +347,45 @@ struct DockOverview: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(t.label), \(a.state.word)")
+        }
+    }
+
+    // MARK: Resources
+
+    /// What the coordinator's tree runs (RES-008): worst first, three shown; a row opens that chat
+    /// with its list open; All opens Project settings → Docker & devices.
+    @ViewBuilder private var resourcesSection: some View {
+        let list = store.res.chat(tid, tree: true, store: store).filter { $0["state"].string != "stopped" }.sorted(by: Res.byWorst)
+        section("Resources", symbol: "shippingbox", tint: list.contains { $0["state"].string == "failed" } ? .orange : .sbAccent,
+                count: list.count, link: "All",
+                linkHelp: "Everything the project's agents run and keep: Project settings → Docker & devices",
+                action: { if let p = store.project(pid) { store.projectSettingsSection = .resources; store.projectSettingsFor = p } }) {
+            if list.isEmpty { quiet("Nothing extra is running.") }
+            ForEach(list.prefix(3), id: \.["id"].string) { r in
+                let rt = r["thread_id"].string
+                let title = rt == tid ? "Coordinator" : (store.threads[rt]?.title).flatMap { $0.isEmpty ? nil : $0 } ?? "an agent"
+                let word = ["preparing": "Getting ready", "starting": "Starting", "running": "Running", "stopping": "Stopping",
+                            "failed": "Couldn't start"][r["state"].string] ?? r["state"].string
+                Button {
+                    store.openChat(rt)
+                    Task { try? await Task.sleep(for: .milliseconds(300)); store.showResources = true }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: Res.kindIcon(r["kind"].string))
+                            .foregroundStyle(r["state"].string == "failed" ? Color.orange : Color.sbAccent).frame(width: 18)
+                        Text(title).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text([word, Res.memUsed(r) > 0 ? Res.bytes(Res.memUsed(r)) : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(r["state"].string == "failed" ? Color.orange : Color.secondary)
+                    }
+                    .modifier(RowStyle())
+                }
+                .buttonStyle(.plain)
+                .help([Res.kindName(r["kind"].string) + " · " + title, Res.holdLine(r), Res.stopLine(r, serverNow: store.res.serverNow)]
+                        .filter { !$0.isEmpty }.joined(separator: "\n"))
+                .accessibilityLabel("\(Res.kindName(r["kind"].string)), \(title), \(word)")
+            }
         }
     }
 

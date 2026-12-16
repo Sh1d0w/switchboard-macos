@@ -49,6 +49,10 @@ final class ChatSession {
     var askSent: [String: Date] = [:]
     var doneBanner: JSON? = nil
     var previews: [String: JSON] = [:]  // attachment_preview by sha
+    /// Shell commands running now (CHAT-019), by call id: from `tool_progress` with `since`, or the record.
+    var commands: [String: (title: String, since: Int64)] = [:]
+    private var commandsEnded: Set<String> = []
+    private var commandGen = 0
 
     // Composer: kept per chat in the store, so a chat's draft and files survive switching away.
     let composer: ComposerState
@@ -153,6 +157,7 @@ final class ChatSession {
 
     func loadRecord() async {
         guard let c = store.client else { return }
+        let cgen = commandGen
         do {
             let j = try await c.get("/threads/\(threadID)")
             var t = ChatThread(j["thread"])
@@ -161,6 +166,7 @@ final class ChatSession {
             store.todos[threadID] = j["todos"].array.enumerated().map { TodoItem($1, index: $0) }
             if j["stats"].exists { stats = ChatStats(j["stats"]) }
             placement = j["placement"]
+            seedCommand(j["command"], status: t.status, gen: cgen)
             if j["start"].exists {
                 let sp = StartPhase(j["start"])
                 if start == nil || sp.now >= (start?.now ?? 0) { setStart(sp) }
@@ -174,6 +180,66 @@ final class ChatSession {
                 store.openMainChat()
             }
         }
+    }
+
+    // MARK: - The running command (CHAT-019)
+
+    /// The command shown: of those running, the one running longest, with its stage and subject.
+    var command: (id: String, stage: String, subject: String, since: Int64)? {
+        guard let (id, c) = commands.min(by: { $0.value.since != $1.value.since ? $0.value.since < $1.value.since : $0.key < $1.key }) else { return nil }
+        return (id, Steps.stage(kind: "execute", title: c.title, input: .null, mcpNames: [:]),
+                Steps.subject(kind: "execute", title: c.title, input: .null), c.since)
+    }
+
+    /// "2m 10s" from the command's start to now, on the server's clock (a since ahead of it is now).
+    func commandTime(now: Date = Date()) -> String {
+        guard let c = command else { return "" }
+        let n = Int64(now.timeIntervalSince1970 * 1000) + (store.clockOffset ?? 0)
+        return Self.runTime(n - c.since)
+    }
+
+    /// "Running bin/test · 2m 10s".
+    func commandLine(now: Date = Date()) -> String {
+        guard let c = command else { return "" }
+        return c.subject.isEmpty ? "\(c.stage) · \(commandTime(now: now))" : "\(c.stage) \(c.subject) · \(commandTime(now: now))"
+    }
+
+    nonisolated static func runTime(_ ms: Int64) -> String {
+        let sec = max(0, ms / 1000)
+        if sec < 60 { return "\(sec)s" }
+        if sec < 3600 { return "\(sec / 60)m \(sec % 60)s" }
+        return "\(sec / 3600)h \(sec / 60 % 60)m"
+    }
+
+    /// A running shell call's progress with since sets one (a pending one may still wait for the
+    /// user's permission: not yet; its since stays as first said, its title as last said); its call
+    /// or finished progress ends it; a status but running/starting, a turn's start and end end all.
+    func commandEvent(_ type: String, _ p: JSON) {
+        let id = p["id"].string
+        if type == "tool_progress", p["kind"].string == "execute", p["status"].string == "in_progress", !id.isEmpty, p["since"].int64 > 0 {
+            var c = commands[id] ?? (title: "", since: p["since"].int64)
+            if !p["title"].string.trimmingCharacters(in: .whitespaces).isEmpty { c.title = p["title"].string }
+            commandsEnded.remove(id)
+            commands[id] = c
+        } else if type == "tool_call" || type == "tool_progress" {
+            let st = p["status"].string
+            if !id.isEmpty, type == "tool_call" || st == "completed" || st == "failed" {
+                commandsEnded.insert(id)  // (also one not known here: its record may be on its way)
+                commands[id] = nil
+            }
+        } else if type == "run_finished" || type == "run_started"
+                    || (type == "status" && !["running", "starting"].contains(p["status"].string)) {
+            commandGen += 1; commands = [:]; commandsEnded = []
+        }
+    }
+
+    /// The record's command: taken unless the turn ended or began meanwhile, or its call ended;
+    /// one known already keeps what the stream said of it.
+    private func seedCommand(_ c: JSON, status: String, gen: Int) {
+        let id = c["id"].string
+        guard gen == commandGen, !id.isEmpty, c["since"].int64 > 0, !commandsEnded.contains(id), commands[id] == nil,
+              status == "running" || status == "starting" else { return }
+        commands[id] = (c["title"].string, c["since"].int64)
     }
 
     private func setStart(_ sp: StartPhase) {
@@ -304,6 +370,7 @@ final class ChatSession {
         let p = e.payload
         let s = { (k: String) in p[k].string }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if ["tool_progress", "tool_call", "run_started", "run_finished", "status"].contains(e.type) { commandEvent(e.type, p) }
 
         switch e.type {
         case "assistant_delta":
@@ -468,7 +535,7 @@ final class ChatSession {
             "text": .string(text), "grant": ["push": .bool(grantPush || grantPR), "pr": .bool(grantPR)],
             "attachments": .array(refs), "client_id": .string(UUID().uuidString),
         ]
-        if now { body["now"] = true }
+        if now { body["now"] = true; body["defer"] = true }
         if !mentions.isEmpty { body["mentions"] = .array(mentions) }
         if override == nil { draft = "" }
         files = []; grantPush = false; grantPR = false
@@ -486,12 +553,15 @@ final class ChatSession {
         }
     }
 
-    func sendNow() {
+    /// Send now: the step stops for the waiting messages, unless a shell command runs (CHAT-014):
+    /// then the messages go with its result (`defer`), and Interrupt anyway (`anyway`) ends it too.
+    func sendNow(anyway: Bool = false) {
         Task {
             do {
-                let j = try await store.client?.call("POST", "/threads/\(threadID)/interrupt")
-                if j?["interrupted"].bool == false { await loadRecord() }
-            } catch { store.toast(error.localizedDescription, error: true) }
+                let j = try await store.client?.call("POST", "/threads/\(threadID)/interrupt", body: anyway ? nil : ["defer": true])
+                // (deferred: the interrupt_deferred line says so; neither: the agent took them meanwhile)
+                if j?["interrupted"].bool != true && j?["deferred"].bool != true { await loadRecord() }
+            } catch { store.toast("Couldn't interrupt the agent: " + error.localizedDescription, error: true) }
         }
     }
 

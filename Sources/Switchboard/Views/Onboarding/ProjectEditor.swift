@@ -98,6 +98,7 @@ struct ProjectEditor: View {
                 Item(section: .network, name: "Network & tools", symbol: "globe"),
             ]),
             ("Running", [Item(section: .machines, name: "Machines", symbol: "desktopcomputer")]
+                + (editing && ResourceStore.supported(store.machines) ? [Item(section: .resources, name: "Docker & devices", symbol: "shippingbox.and.arrow.backward")] : [])
                 + (editing ? [Item(section: .automations, name: "Automations", symbol: "calendar.badge.clock")] : [])),
         ]
         if editing { out.append(("", [Item(section: .danger, name: "Danger zone", symbol: "trash")])) }
@@ -115,6 +116,7 @@ struct ProjectEditor: View {
         case .permissions: return "What agents may do without asking you first."
         case .network: return "What chat containers can reach, and the outside tools its agents may use."
         case .machines: return "Which machines run its chats."
+        case .resources: return "What its agents may run beside their chats: Docker, Android devices and a browser."
         case .automations: return "Recurring work for this project, on a timetable."
         case .danger: return "What can't be undone."
         }
@@ -129,6 +131,7 @@ struct ProjectEditor: View {
         case .permissions: return .sbGreen
         case .network: return .sbCyan
         case .machines: return .sbIndigo
+        case .resources: return .sbTeal
         case .automations: return .sbOrange
         case .danger: return .sbRed
         }
@@ -199,6 +202,7 @@ struct ProjectEditor: View {
         case .permissions: permissionsSection
         case .network: networkSection
         case .machines: machinesSection
+        case .resources: ProjectResourcesSection(projectID: projectID, reload: { await reloadDetails() })
         case .automations: automationsSection
         case .danger: dangerSection
         }

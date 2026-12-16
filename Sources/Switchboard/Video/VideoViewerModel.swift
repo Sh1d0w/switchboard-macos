@@ -456,15 +456,8 @@ final class VideoViewerModel {
 @MainActor extension AppStore {
     /// How an `@` mention names a model in a message ("@Sonnet 4.5", with its name or provider when two read alike).
     func mentionLabel(_ m: LLMModel) -> String {
-        var label = m.caps.label
-        if let r = label.range(of: ": ", options: .backwards) { label = String(label[r.upperBound...]) }
-        label = label.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        if label.isEmpty { label = m.name }
-        func lab(_ x: LLMModel) -> String {
-            var l = x.caps.label
-            if let r = l.range(of: ": ", options: .backwards) { l = String(l[r.upperBound...]) }
-            return (l.isEmpty ? x.name : l).lowercased()
-        }
+        let label = m.mentionBase
+        func lab(_ x: LLMModel) -> String { x.mentionBase.lowercased() }
         var out = label
         if models.contains(where: { $0.id != m.id && $0.providerID == m.providerID && lab($0) == label.lowercased() }) { out += " (\(m.name))" }
         if models.contains(where: { $0.providerID != m.providerID && lab($0) == label.lowercased() }) { out += " · " + providerName(m.providerID) }

@@ -142,7 +142,9 @@ struct ModelsPane: View {
     }
 
     private func modelRow(_ m: LLMModel, provider p: Provider) -> some View {
-        let title = p.kind == "openrouter" && !m.caps.label.isEmpty ? (m.caps.label.components(separatedBy: ": ").last ?? m.caps.label) : m.name
+        // (the user's display name first; OpenRouter's ids say less than its names)
+        let title = !m.caps.labelUser.isEmpty ? m.caps.labelUser
+            : p.kind == "openrouter" && !m.caps.label.isEmpty ? (m.caps.label.components(separatedBy: ": ").last ?? m.caps.label) : m.name
         let priced = m.caps.priceIn + m.caps.priceOut > 0
         return HStack(spacing: 8) {
             Circle().fill(m.tested > 0 ? Color.sbGreen : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
@@ -356,10 +358,23 @@ private struct PricesSheet: View {
     @State private var pin = ""
     @State private var pcached = ""
     @State private var pout = ""
+    @State private var label = ""
     @State private var local = ""
+
+    /// A server with Operator also takes display names (they came at the same API level).
+    private var labels: Bool { store.whoami["operator"].bool }
 
     var body: some View {
         Form {
+            if labels {
+                Section {
+                    TextField("Display name", text: $label, prompt: Text(model.caps.label.isEmpty ? model.name : model.caps.label))
+                        .accessibilityIdentifier("modelDisplayName")
+                } footer: {
+                    Text("Shown wherever this model is named: the pickers, a chat's header, @ mentions and the agents' list of models. Empty uses the vendor's name.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 TextField("Context (tokens)", text: $ctx, prompt: Text(model.caps.context > 0 ? "\(model.caps.context)" : "as reported"))
                     .help("Context size in tokens; empty uses what the endpoint reports. Agents summarise the conversation before reaching it.")
@@ -385,13 +400,18 @@ private struct PricesSheet: View {
             pin = model.caps.priceIn > 0 ? "\(model.caps.priceIn)" : ""
             pcached = model.caps.priceCached > 0 ? "\(model.caps.priceCached)" : ""
             pout = model.caps.priceOut > 0 ? "\(model.caps.priceOut)" : ""
+            label = model.caps.labelUser
         }
     }
 
     private func save() {
         guard let c = store.client else { return }
-        let body: JSON = ["price_in": .number(Fmt.number(pin)), "price_out": .number(Fmt.number(pout)),
+        var body: JSON = ["price_in": .number(Fmt.number(pin)), "price_out": .number(Fmt.number(pout)),
                           "price_cached": .number(Fmt.number(pcached)), "context": .num(Int(Fmt.number(ctx).rounded()))]
+        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)  // ("" clears it)
+        if labels && name != model.caps.labelUser {
+            var o = body.object; o["label"] = .string(name); body = .object(o)
+        }
         Task {
             do {
                 _ = try await c.call("PATCH", "/models/\(model.id)", body: body)

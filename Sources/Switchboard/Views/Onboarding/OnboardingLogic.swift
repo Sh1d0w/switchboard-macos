@@ -476,7 +476,7 @@ struct ProjectDraft: Equatable {
     }
 
     enum Section: String, CaseIterable, Identifiable {
-        case general, image, environment, models, permissions, network, machines, automations, danger
+        case general, image, environment, models, permissions, network, machines, resources, automations, danger
         var id: String { rawValue }
     }
 

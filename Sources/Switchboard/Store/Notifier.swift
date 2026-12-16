@@ -14,13 +14,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var flushTask: Task<Void, Never>?
     private var lastChime = Date.distantPast
     private var lastFinished: Int64 = 0
+    /// Chats whose turn failed on their model (CHAT-018): they wait for it, not finished.
+    private var modelWaiting: Set<String> = []
+    /// Chats whose wait was given up: told once as failed.
+    private var waitFailed: Set<String> = []
     private var available: Bool { Bundle.main.bundleIdentifier != nil }
     weak var store: AppStore?
 
     /// A different server: its ids and event numbers mean nothing here.
     func reset() {
         seen = []; left = []; firstLoad = true; queuedNeeds = []; queuedDone = []
-        flushTask?.cancel(); flushTask = nil; lastFinished = 0
+        flushTask?.cancel(); flushTask = nil; lastFinished = 0; modelWaiting = []; waitFailed = []
     }
 
     func setup() async {
@@ -78,6 +82,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func streamEvent(_ e: StreamEvent, store: AppStore) {
         self.store = store
+        if e.type == "run_started" || (e.type == "status" && e.payload["status"].string != "error") {
+            modelWaiting.remove(e.threadID); waitFailed.remove(e.threadID)
+        }
+        if e.type == "error" && e.payload["kind"].string == "model_unreachable" {
+            modelWaiting.insert(e.threadID)
+            queuedDone.removeAll { $0 == e.threadID }
+            return
+        }
+        // (the failed turn's end comes after its error)
+        if e.type == "run_finished" && modelWaiting.contains(e.threadID) { return }
         guard e.type == "run_finished", e.id > lastFinished, !e.payload["compact"].bool else { return }
         lastFinished = e.id
         guard Prefs.notifyFinished, mode != "off" else { return }
@@ -86,6 +100,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard now - e.ts < 10 * 60 * 1000 else { return }
         if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard { return }
         queuedDone.append(t.id)
+        scheduleFlush()
+    }
+
+    /// A chat's wait for its model was given up (6 hours, or woken too often for nothing): it
+    /// failed after all, and is told once as such. A wait ended by archiving isn't told.
+    func modelWaitEnded(_ id: String, store: AppStore) {
+        self.store = store
+        modelWaiting.remove(id)
+        guard Prefs.notifyFinished, mode != "off", let t = store.threads[id], t.parentID.isEmpty, !t.archived else { return }
+        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard { return }
+        waitFailed.insert(id)
+        queuedDone.append(id)
         scheduleFlush()
     }
 
@@ -105,7 +131,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // a finished chat is checked again: skipped when it needs you or its agents still work
         let done = Array(Set(queuedDone)).filter { id in
             guard let t = store.threads[id] else { return false }
-            if t.isWorking || store.inbox.contains(where: { $0.threadID == id }) { return false }
+            if t.isWorking || t.waitsForModel || store.inbox.contains(where: { $0.threadID == id }) { return false }
             return !store.descendants(of: id).contains { !$0.archived && $0.isWorking }
         }
         queuedDone = []
@@ -123,8 +149,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 let last = store.chat?.threadID == t.id
                     ? store.chat?.rows.last(where: { $0.kind == .assistant })?.text ?? "" : ""
                 let pname = store.project(t.projectID)?.name ?? ""
-                post(id: "done:" + t.id, title: "\(store.chatLabel(t)) finished",
-                     body: oneLine(pname + " · " + (last.isEmpty ? "Waiting for you" : last), 280), info: ["chat": t.id])
+                let failed = waitFailed.remove(t.id) != nil
+                let text = failed ? "Its model couldn't be reached" : (last.isEmpty ? "Waiting for you" : last)
+                post(id: "done:" + t.id, title: "\(store.chatLabel(t)) " + (failed ? "failed" : "finished"),
+                     body: oneLine(pname.isEmpty || pname == store.chatLabel(t) ? text : pname + " · " + text, 280), info: ["chat": t.id])
             } else if done.count > 1 {
                 post(id: "done:many", title: "\(done.count) chats finished", body: "", info: ["chat": done.last!])
             }
@@ -146,6 +174,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             return ("\(chat) asks", body(it.bodyText))
         case "mcp_auth":
             return ("\(b["server_name"].string) needs you to sign in again", body(b["reason"].string))
+        case "resource":
+            return (b["title"].string.isEmpty ? "A machine needs you" : b["title"].string, oneLine(b["text"].string, 280))
         case "automation":
             if b["error"].string.contains("restore") { return ("Automations paused after a restore", b["error"].string) }
             return ("Automation couldn't start: \(b["name"].string)", b["error"].string)
@@ -244,6 +274,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 else if let it = store.inboxItem(ib) {
                     if it.kind == "mcp_auth" { store.settingsPane = "connections"; SettingsOpener.open() }
                     else if it.kind == "automation" { store.showAutomations = true }
+                    else if it.kind == "resource" { store.openMachine(it.body["machine_id"].string) }
                     else if !it.threadID.isEmpty { store.openChat(it.threadID) }
                 }
             }

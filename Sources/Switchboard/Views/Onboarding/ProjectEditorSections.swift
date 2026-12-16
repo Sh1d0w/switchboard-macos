@@ -109,9 +109,15 @@ extension ProjectEditor {
                     }
                     .frame(width: 22)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(st == "ready" ? "Image ready" : st == "building" ? "Building…" : st == "failed" ? "Last build failed" : "Not built yet")
+                        Text(st == "ready" ? "Image ready" : st == "building" ? Self.buildingWords(live?.raw ?? .null)
+                             : st == "failed" ? "Last build failed" : "Not built yet")
                         if st == "ready", let img = live?.image, !img.isEmpty {
                             Text(img).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                        if st == "ready", let built = Self.builtOn(live?.raw ?? .null) {
+                            Text(built).font(.caption).foregroundStyle(.secondary)
+                        } else if st == "none", live?.raw["build_reason"].string == "no_machine" {
+                            Text("No machine is online. It's built as soon as one is.").font(.caption).foregroundStyle(.secondary)
                         } else if st == "failed" {
                             Text("The log says what went wrong.").font(.caption).foregroundStyle(.secondary)
                         }
@@ -175,6 +181,29 @@ extension ProjectEditor {
         }
     }
 
+    /// Where the image was built and how long it took (PROJ-003): "Built on GMKtec M3 · 2 min";
+    /// nil from a server that doesn't say.
+    static func builtOn(_ p: JSON) -> String? {
+        let m = p["build_machine"].string, name = p["build_machine_name"].string
+        guard !m.isEmpty || !name.isEmpty else { return nil }
+        let place = m == "local" ? "the server" : (name.isEmpty ? m : name)
+        let secs = p["build_seconds"].int
+        return secs > 0 ? "Built on \(place) · \(duration(secs))" : "Built on \(place)"
+    }
+
+    static func buildingWords(_ p: JSON) -> String {
+        let m = p["build_machine"].string, name = p["build_machine_name"].string
+        if m == "local" { return "Building on the server…" }
+        return name.isEmpty ? "Building…" : "Building on \(name)…"
+    }
+
+    static func duration(_ s: Int) -> String {
+        if s < 60 { return "\(s) s" }
+        if s < 3600 { return "\((s + 30) / 60) min" }
+        let h = s / 3600, m = (s % 3600 + 30) / 60
+        return m == 0 ? "\(h) h" : "\(h) h \(m) min"
+    }
+
     /// The build log follows the open project only (the store keeps one log).
     var showLog: Bool { projectID == store.currentProjectID && !store.buildLog.isEmpty }
 
@@ -185,6 +214,10 @@ extension ProjectEditor {
             do {
                 let r = try await c.call("POST", "/projects/\(projectID)/build", query: ["force": "1"])
                 if r["status"].string == "ready" { store.toast("The image is up to date") }
+                if r["status"].string == "none", r["reason"].string == "no_machine" {
+                    logOpen = false
+                    store.toast("No machine is online: the image is built as soon as one is")
+                }
                 await store.loadProjects()
             } catch {
                 err = error.localizedDescription
@@ -235,6 +268,10 @@ extension ProjectEditor {
             }
         }
         secretsSection
+        if editing {
+            RegistryLoginsSection(projectID: projectID, details: details,
+                                  reload: { await reloadDetails() }, failed: { err = $0 })
+        }
     }
 
     static let scopeWords = [

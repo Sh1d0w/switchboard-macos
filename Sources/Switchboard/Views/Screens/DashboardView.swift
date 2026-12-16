@@ -36,18 +36,35 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header(board)
                 tiles(board)
-                if width >= 900 {
+                // the feed | on it now | needs you, tasks, machines: one fixed height, each scrolling
+                // inside itself, so the row never grows with what they hold (stacked when narrow)
+                if width >= 1200 {
                     HStack(alignment: .top, spacing: 12) {
+                        feedCard.frame(maxWidth: .infinity)
                         onItNow.frame(maxWidth: .infinity)
-                        rightColumn.frame(width: min(400, width * 0.38))
+                        ScrollView { rightColumn }.scrollIndicators(.never).frame(width: 360)
                     }
+                    .frame(height: Self.rowH)
+                    HStack(alignment: .top, spacing: 12) {
+                        automationsCard.frame(maxWidth: .infinity)
+                        pullsCard.frame(maxWidth: .infinity)
+                        todayCard.frame(maxWidth: .infinity)
+                    }
+                } else if width >= 900 {
+                    HStack(alignment: .top, spacing: 12) {
+                        feedCard.frame(maxWidth: .infinity)
+                        onItNow.frame(maxWidth: .infinity)
+                    }
+                    .frame(height: Self.rowH)
+                    rightColumn
                     HStack(alignment: .top, spacing: 12) {
                         automationsCard.frame(maxWidth: .infinity)
                         pullsCard.frame(maxWidth: .infinity)
                         todayCard.frame(maxWidth: .infinity)
                     }
                 } else {
-                    onItNow
+                    feedCard.frame(height: Self.rowH)
+                    onItNow.frame(height: Self.rowH)
                     rightColumn
                     automationsCard
                     pullsCard
@@ -65,6 +82,10 @@ struct DashboardView: View {
         }
         // (again once the store connects or the projects change: the page may show before either)
         .task(id: "\(store.connected)|" + store.projects.map(\.id).joined(separator: ",")) { await model.refresh(store) }
+        // the feed's page for the scope: again on a reconnect (which reloads rather than replays)
+        .task(id: "\(store.connected)|\(store.whoami["feed"].bool)|\(model.scope)") {
+            if store.connected { await store.feed.load(store, scope: model.scope) }
+        }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
@@ -143,12 +164,18 @@ struct DashboardView: View {
         }
     }
 
+    static let rowH: CGFloat = 440
+
+    private var feedCard: some View {
+        FeedCard(scope: model.scope, now: model.now, projectName: projectName)
+    }
+
     // MARK: On it now
 
     private var onItNow: some View {
         let active = activeChats
         let finished = active.count < 8 ? Array(ScreensLogic.finishedToday(everyScoped, dayStart: dayStart).prefix(8 - active.count)) : []
-        return DashCard(title: "On it now", symbol: "waveform.path.ecg", count: active.count,
+        return DashCard(title: "On it now", symbol: "waveform.path.ecg", count: active.count, scrolls: true,
                         more: active.isEmpty ? nil : "Open chat", onMore: { if let f = active.first { store.openChat(f.id) } },
                         empty: active.isEmpty && finished.isEmpty, emptyText: "No agent at work", emptySymbol: "cpu") {
             ForEach(active.prefix(8)) { t in
@@ -467,14 +494,16 @@ private struct DashCard<Content: View>: View {
     var empty = false
     var emptyText = "Nothing here yet"
     var emptySymbol = "circle.dashed"
+    /// It fills the height it's given and its rows scroll inside it.
+    var scrolls = false
     @ViewBuilder var content: Content
 
-    init(title: String, symbol: String, tint: Color = .sbAccent, count: Int? = nil, countText: String? = nil,
+    init(title: String, symbol: String, tint: Color = .sbAccent, count: Int? = nil, scrolls: Bool = false, countText: String? = nil,
          more: String? = nil, onMore: @escaping () -> Void = {}, empty: Bool = false,
          emptyText: String = "Nothing here yet", emptySymbol: String = "circle.dashed", @ViewBuilder content: () -> Content) {
         self.title = title; self.symbol = symbol; self.tint = tint
         self.countText = countText ?? count.flatMap { $0 > 0 ? "\($0)" : nil }
-        self.more = more; self.onMore = onMore; self.empty = empty
+        self.more = more; self.onMore = onMore; self.empty = empty; self.scrolls = scrolls
         self.emptyText = emptyText; self.emptySymbol = emptySymbol; self.content = content()
     }
 
@@ -504,9 +533,14 @@ private struct DashCard<Content: View>: View {
                     Text(emptyText).font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
+            } else if scrolls {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) { content }.padding(8)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 2) { content }.padding(8)
             }
+            if scrolls { Spacer(minLength: 0) }
         }
         .cardSurface()
     }

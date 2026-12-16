@@ -8,7 +8,7 @@ enum Compat: String {
 }
 
 enum AgentState: String {
-    case needs, working, starting, queued, idle, done, stopped, error
+    case needs, working, starting, queued, idle, done, stopped, error, waiting
     var word: String {
         switch self {
         case .needs: return "needs you"
@@ -19,6 +19,7 @@ enum AgentState: String {
         case .done: return "done"
         case .stopped: return "stopped"
         case .error: return "error"
+        case .waiting: return "waiting for the model"
         }
     }
 }
@@ -69,6 +70,10 @@ final class AppStore {
     var compat: Compat = .unknown
     var compatMessage = ""
     var whoami: JSON = .null
+    /// The Dashboard's feed (CHAT-021), when /whoami says `"feed": true`.
+    let feed = FeedModel()
+    /// What runs beside the chats (RES-002..): every machine's resources and shared items.
+    let res = ResourceStore()
     /// What the server takes in uploads (`GET /uploads/limits`), asked with /whoami and after a reconnect.
     var uploadLimits = UploadLimits.older
     var health: JSON = .null
@@ -112,6 +117,8 @@ final class AppStore {
     var projectSettingsSection: ProjectDraft.Section? = nil
     var showHelp = false
     var showModelPicker = false
+    /// The open chat's Resources list (its header chip, or the ••• menu's row).
+    var showResources = false
     var openArtifactID: String? = nil
     /// The open artifact's kind, known as it opens (a video's sheet is sized for it from the start).
     var openArtifactKind = ""
@@ -134,6 +141,14 @@ final class AppStore {
     @ObservationIgnored private var inboxAgain = false
     @ObservationIgnored private var machinesLoading = false
     @ObservationIgnored private var machinesAgain = false
+    /// Chats whose record is read for whether they wait for their model, once for a burst (CHAT-018).
+    @ObservationIgnored private var modelWaitAsk: Set<String> = []
+    @ObservationIgnored var modelWaitSeq: [String: Int] = [:]
+    @ObservationIgnored private var modelWaitTask: Task<Void, Never>?
+    /// The server's clock against this Mac's (ms): the largest `ts - now` a live event showed, a
+    /// lower bound of the offset (each came after it was stamped). Nil until one came.
+    var clockOffset: Int64? = nil
+    var serverNow: Int64 { Int64(Date().timeIntervalSince1970 * 1000) + (clockOffset ?? 0) }
     private var readyCount = 0
     var chatCache = ChatCache()
     @ObservationIgnored var composers: [String: ComposerState] = [:]
@@ -294,6 +309,9 @@ final class AppStore {
         async let mc: Void = loadMcpServers()
         async let au: Void = loadAutomations()
         _ = await (p, m, pr, ma, ib, co, mc, au)
+        // chat resources, once machines show the server has them (and after every reconnect)
+        await res.load(self)
+        if let id = openThreadID { Task { await loadChatResources(id) } }
         // the chat list, from the newest stored event on
         do {
             if lastEventID == 0 {
@@ -430,7 +448,7 @@ final class AppStore {
             if let local = threads[t.id] {
                 t.unread = local.unread
                 if local.updated > t.updated {
-                    t.status = local.status; t.updated = local.updated; t.pending = local.pending
+                    t.status = local.status; t.updated = local.updated; t.pending = local.pending; t.modelWait = local.modelWait
                 }
             }
             next[t.id] = t
@@ -441,6 +459,41 @@ final class AppStore {
         }
         threads = next
         if let open = openThreadID, threads[open] == nil, !threads.isEmpty { openMainChat() }
+    }
+
+    /// A chat that went to status error (or whose wait may have ended): its record says whether it
+    /// waits for its model. Read once for a burst; an answer older than the last ask is dropped.
+    func askModelWait(_ id: String) {
+        modelWaitAsk.insert(id)
+        guard modelWaitTask == nil else { return }
+        modelWaitTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            modelWaitTask = nil
+            let ids = modelWaitAsk; modelWaitAsk = []
+            for id in ids where threads[id]?.status == "error" {
+                let seq = (modelWaitSeq[id] ?? 0) + 1
+                modelWaitSeq[id] = seq
+                Task {
+                    guard let c = client, let j = try? await c.get("/threads/\(id)") else { return }
+                    guard modelWaitSeq[id] == seq, var t = threads[id], t.status == "error" else { return }
+                    modelWaitSeq[id] = nil
+                    let waited = t.waitsForModel
+                    let w = j["thread"]["model_wait"]
+                    t.modelWait = w.object.isEmpty ? .null : w
+                    guard t.modelWait != threads[id]?.modelWait else { return }
+                    threads[id] = t
+                    if waited && !t.waitsForModel { notifier.modelWaitEnded(id, store: self) }
+                }
+            }
+        }
+    }
+
+    /// The stream's or a stored answer's server time, against this Mac's clock.
+    func serverClock(_ ms: Int64) {
+        guard ms > 0 else { return }
+        let off = ms - Int64(Date().timeIntervalSince1970 * 1000)
+        if let o = clockOffset, off <= o { return }
+        clockOffset = off
     }
 
     func mainChat(of projectID: String) -> ChatThread? {
@@ -466,6 +519,7 @@ final class AppStore {
         if t.status == "starting" { return .starting }
         if t.status == "running" { return .working }
         if t.pending > 0 && (t.status == "idle" || t.status == "stopped" || t.status.isEmpty) { return .queued }
+        if t.waitsForModel { return .waiting }
         return AgentState(rawValue: t.status) ?? .idle
     }
 
@@ -541,6 +595,28 @@ final class AppStore {
         chat = ChatSession(store: self, threadID: id)
         chat?.open()
         notifier.chatOpened(id, store: self)
+        Task { await loadChatResources(id) }
+    }
+
+    /// Settings → Machines with that machine's view open (a resource notice's Open).
+    var openMachineID: String? = nil
+    func openMachine(_ id: String) {
+        openMachineID = id
+        settingsPane = "machines"
+        SettingsOpener.open()
+    }
+
+    /// Whether a running resource of this kind can be watched here (its viewer).
+    func canWatch(_ kind: String) -> Bool { kind == "browser" }
+    func watchScreen(threadID: String, kind: String) {
+        guard canWatch(kind) else { return }
+        ScreenViewerWindows.show(threadID: threadID, kind: kind, store: self)
+    }
+
+    /// A chat's resources (a coordinator's: its tree's), asked when it opens.
+    func loadChatResources(_ id: String) async {
+        guard let t = threads[id] else { return }
+        await res.loadChat(self, id, tree: t.isCoordinator)
     }
 
     func noteError(_ error: Error) {
@@ -663,6 +739,7 @@ final class AppStore {
         connected = false; connectionError = ""; compat = .unknown; whoami = .null; everLoaded = false
         chatCache = ChatCache()
         composers = [:]
+        res.reset()
     }
 }
 

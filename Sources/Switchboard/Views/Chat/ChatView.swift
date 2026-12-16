@@ -42,154 +42,150 @@ struct ChatView: View {
 
 // MARK: - Header
 
+/// The chat header (CHAT-020; client contract §4, "The chat header"): one strip over the dock with
+/// the crumb, the compact status pill and the speed readout, the automation chip, then at its end
+/// the model-untested and consult chips, the timers chip, the model chip with the effort in effect,
+/// Stop, the gear and •••. **Adapted:** the title is the window's (the toolbar shows it), not a
+/// second copy in the strip.
 struct ChatHeader: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
+    /// Roomy until the strip doesn't fit with the pill at its narrowest word and the speed at three
+    /// figures: what they say now never flips the form.
+    @State private var tight = false
 
     var body: some View {
         if let t = chat.thread {
-            // The fullest bar that fits: a narrow column (the panels open beside an agent's chat)
-            // drops the branch and machine first, then the controls' words, keeping their icons.
-            ViewThatFits(in: .horizontal) {
-                bar(t, level: 0)
-                bar(t, level: 1)
-                bar(t, level: 2)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            // never ask the window for more room than there is: with the inspector open the
-            // chat column can be narrower than all the header's controls, and a minimum width
-            // the split view can't meet makes AppKit re-run layout until it gives up (a crash)
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .background(.bar)
+            bar(t, tight: tight, measuring: false)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                // never ask the window for more room than there is (the split view re-runs layout
+                // until it gives up when a minimum width can't be met)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .leading) {
+                    // the form, measured at the widest words the measure counts, never shown
+                    ViewThatFits(in: .horizontal) {
+                        bar(t, tight: false, measuring: true).preference(key: TightKey.self, value: false)
+                        bar(t, tight: true, measuring: true).preference(key: TightKey.self, value: true)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .onPreferenceChange(TightKey.self) { v in if v != tight { tight = v } }
+                .clipped()
+                .background(.bar)
         }
     }
 
-    /// Level 0 is everything; 1 leaves out the branch, machine and coordinator line; 2 also
-    /// shortens the controls to their icons.
+    private struct TightKey: PreferenceKey {
+        static let defaultValue = false
+        static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() }
+    }
+
     @ViewBuilder
-    private func bar(_ t: ChatThread, level: Int) -> some View {
-            HStack(spacing: 10) {
-                if !chat.isMain, let p = store.project(t.projectID) {
-                    Button { store.openMainChat() } label: {
-                        HStack(spacing: 2) {
-                            if level < 2 { Text(p.name).lineLimit(1) } else { Image(systemName: "chevron.left").font(.caption) }
-                            if level < 2 { Image(systemName: "chevron.right").font(.caption2) }
-                        }
-                        .fixedSize()
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("Open \(p.name)'s coordinator")
-                }
-                if level < 2, t.role == "consult" || !t.consult.isEmpty, let asker = store.threads[t.parentID] {
-                    Button { store.openChat(asker.id) } label: {
-                        HStack(spacing: 2) { Text(store.chatLabel(asker)).lineLimit(1); Image(systemName: "chevron.right").font(.caption2) }
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("Open the chat that asked it")
-                }
-                StatusPill(chat: chat, compact: level == 2)
-                if !t.consult.isEmpty {
-                    Label(t.consult == "ended" ? "Consult agent · ended" : "Consult agent",
-                          systemImage: t.consult == "ended" ? "lock" : "bubble.left.and.bubble.right")
-                        .font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.quaternary, in: .capsule)
-                    if t.consult != "ended" {
-                        Button("End") {
-                            Task {
-                                do { _ = try await store.api().call("POST", "/threads/\(t.id)/end-consult") }
-                                catch { store.toast(error.localizedDescription, error: true) }
-                            }
-                        }
-                        .controlSize(.small)
-                        .help("End this consult agent: it reports back and everything of it is freed")
-                    }
-                }
-                if level > 0 {
-                    EmptyView()
-                } else if chat.isMain {
-                    Text("plans and delegates · base sb/main").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        .layoutPriority(-1)
-                } else if !t.branch.isEmpty {
-                    Text(t.branch).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .layoutPriority(-1)
-                }
-                if level == 0, let m = store.machines.first(where: { $0.id == t.machineID }), !t.machineID.isEmpty, m.name != "" {
-                    Text("on \(m.name)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        .layoutPriority(-1)
-                }
-                if level < 2, let s = chat.stats, s.limit > 0 { ContextGauge(stats: s) }
-                TimersChip(chat: chat)
-                Spacer(minLength: 8)
-                PlanPanel(chat: chat, compact: level == 2)
-                if let m = store.models.first(where: { $0.id == t.modelID }), m.untested || m.testing {
-                    Button { store.testModel(m.id) } label: {
-                        Label(m.testing ? "testing model" : "model untested", systemImage: m.testing ? "hourglass" : "exclamationmark.circle")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.bordered).tint(.sbYellow).controlSize(.small)
-                    .disabled(m.testing)
-                    .help("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
-                }
-                EffortChip(chat: chat, compact: level == 2)
-                Button { store.showModelPicker = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "cpu")
-                        if level < 2 { Text(store.modelLabel(t.modelID)).lineLimit(1) }
+    private func bar(_ t: ChatThread, tight: Bool, measuring: Bool) -> some View {
+        HStack(spacing: 10) {
+            if !chat.isMain, let p = store.project(t.projectID) {
+                Button { store.openMainChat() } label: {
+                    HStack(spacing: 2) {
+                        Text(p.name).lineLimit(1).frame(maxWidth: 120, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                        Image(systemName: "chevron.right").font(.caption2)
                     }
                     .fixedSize()
                 }
-                .buttonStyle(.bordered).controlSize(.small)
-                .help("\(store.modelLabel(t.modelID)): switch model (⌘K)")
-                if !t.parentID.isEmpty && !t.isWorking && t.doneBy.isEmpty && !chat.isMain && t.consult.isEmpty {
-                    Button { chat.markDone() } label: {
-                        if level < 2 { Text("Mark Done") } else { Image(systemName: "checkmark.circle") }
-                    }
-                        .controlSize(.small)
-                        .help("Archive this agent with its agents and free their containers and files. Its transcript, artifacts and committed branch stay.")
-                }
-                if t.isWorking {
-                    Button { chat.stop(tree: chat.isMain) } label: {
-                        if level < 2 { Label("Stop", systemImage: "stop.fill") } else { Image(systemName: "stop.fill") }
-                    }
-                        .controlSize(.small)
-                        .help(chat.isMain ? "Stop this chat and its agents (⇧⌘.)" : "Stop this chat (⌘.)")
-                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Open \(p.name)'s coordinator")
             }
+            if t.role == "consult" || !t.consult.isEmpty, let asker = store.threads[t.parentID] {
+                Button { store.openChat(asker.id) } label: {
+                    HStack(spacing: 2) { Text(store.chatLabel(asker)).lineLimit(1); Image(systemName: "chevron.right").font(.caption2) }
+                        .fixedSize()
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Open the chat that asked it")
+            }
+            StatusPill(chat: chat, measuring: measuring)
+            if chat.stats != nil || measuring { SpeedReadout(stats: chat.stats, measuring: measuring) }
+            if !t.automation.isEmpty { AutomationChip(id: t.automation, tight: tight) }
+            if !measuring { ResourceChipSlot(chat: chat, tight: tight) }
+            // the room left over: everything else is laid out first (the model's name elides only
+            // under a real shortage)
+            Spacer(minLength: 8).layoutPriority(-1)
+            PlanPanel(chat: chat, compact: tight)
+            if let m = store.models.first(where: { $0.id == t.modelID }), m.untested || m.testing {
+                Button { store.testModel(m.id) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: m.testing ? "hourglass" : "exclamationmark.circle")
+                        if !tight { Text(m.testing ? "testing model" : "model untested") }
+                    }
+                    .font(.caption).fixedSize()
+                }
+                .buttonStyle(.bordered).tint(.sbYellow).controlSize(.small)
+                .disabled(m.testing)
+                .help("This model hasn't been tested yet, so this chat can't see images. Switchboard tests it on its own; click to test it now.")
+                .accessibilityLabel(m.testing ? "Testing model" : "Model untested")
+            }
+            if !t.consult.isEmpty {
+                Label(t.consult == "ended" ? "Consult agent · ended" : "Consult agent",
+                      systemImage: t.consult == "ended" ? "lock" : "bubble.left.and.bubble.right")
+                    .font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.quaternary, in: .capsule)
+                    .fixedSize()
+            }
+            if !tight { TimersChip(chat: chat) }
+            ModelChip(chat: chat, tight: tight)
+            if t.isWorking && t.consult != "ended" {
+                Button { chat.stop(tree: !(t.parentID.isEmpty == false)) } label: {
+                    Image(systemName: "stop.fill").foregroundStyle(.sbRed)
+                }
+                .controlSize(.small)
+                .help(t.parentID.isEmpty ? "Stop this chat and its agents (⇧⌘.)" : "Stop this agent (⌘.)")
+                .accessibilityLabel(t.parentID.isEmpty ? "Stop chat and its agents" : "Stop")
+            }
+            if t.parentID.isEmpty, let p = store.project(t.projectID) {
+                Button { store.projectSettingsFor = p } label: { Image(systemName: "gearshape") }
+                    .buttonStyle(.borderless).controlSize(.small)
+                    .help("Project settings (⌥⌘,)")
+                    .accessibilityLabel("Project settings")
+            }
+            OverflowMenu(chat: chat, tight: tight)
+        }
     }
 }
 
+/// The compact status pill: the state's word alone, the sidebar's mark; its tooltip and its name
+/// to a screen reader say what it doesn't (the start's step, what it's doing now).
 struct StatusPill: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
-    var compact = false
+    /// Laid out at its narrowest word ("Idle"), for the header's measure.
+    var measuring = false
 
     var body: some View {
         if let t = chat.thread {
-            let st = store.stateOf(t)
-            let words = text(st, t)
+            let st = measuring ? AgentState.idle : store.stateOf(t)
+            let word = Self.word(st)
+            let full = measuring ? word : text(st, t)
             HStack(spacing: 6) {
                 StateGlyph(state: st)
-                Text(compact ? String(words.prefix(while: { $0 != " " || words.hasPrefix("Needs") })) : words)
+                Text(word)
                     .font(.callout.weight(st == .needs ? .semibold : .regular))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .truncationMode(.tail)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .frame(maxWidth: compact ? 140 : 280, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-            .background(tint(st).opacity(0.12), in: .capsule)
-            .foregroundStyle(tint(st) == .secondary ? Color.primary : tint(st))
-            .help(words)
+            .fixedSize()
+            .background(Self.tint(st).opacity(0.12), in: .capsule)
+            .foregroundStyle(Self.tint(st) == .secondary ? Color.primary : Self.tint(st))
+            .help(full)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Status: \(words)")
+            .accessibilityLabel("Status: \(full)")
         }
     }
 
-    private func tint(_ s: AgentState) -> Color {
+    static func tint(_ s: AgentState) -> Color {
         switch s {
         case .needs, .error: return .sbRed
         case .queued: return .sbYellow
@@ -199,6 +195,20 @@ struct StatusPill: View {
         }
     }
 
+    static func word(_ st: AgentState) -> String {
+        switch st {
+        case .needs: return "Needs you"
+        case .starting, .working: return "Working"
+        case .queued: return "Queued"
+        case .idle: return "Idle"
+        case .done: return "Done"
+        case .stopped: return "Stopped"
+        case .error: return "Error"
+        case .waiting: return "Waiting"
+        }
+    }
+
+    /// The whole of it: the start's step, or what it's doing now.
     private func text(_ st: AgentState, _ t: ChatThread) -> String {
         switch st {
         case .needs: return "Needs you"
@@ -206,15 +216,271 @@ struct StatusPill: View {
             if let s = chat.start { return StartWords.pill(s) }
             return "Starting"
         case .working:
+            if t.status == "starting" { return chat.start.map(StartWords.pill) ?? "Starting" }
+            if chat.command != nil { return chat.commandLine() }
             let a = store.activity[t.id]
             if let a, !a.stage.isEmpty { return a.subject.isEmpty ? a.stage : "\(a.stage) \(a.subject)" }
             return "Working"
-        case .queued: return "Queued"
-        case .idle: return "Idle"
-        case .done: return "Done"
-        case .stopped: return "Stopped"
-        case .error: return "Error"
+        case .waiting: return "Waiting for the model"
+        default: return Self.word(st)
         }
+    }
+}
+
+/// The speed readout: a gauge tinted by how full the context is, and "58 tok/s" ("–" while there
+/// is none); hovering it shows the context panel.
+struct SpeedReadout: View {
+    let stats: ChatStats?
+    var measuring = false
+    @State private var hover = false
+
+    var body: some View {
+        let used = stats.map { min(1, Double($0.context) / Double(max(1, $0.limit))) } ?? 0
+        let tint: Color = used > 0.85 ? .sbRed : used > 0.6 ? .sbYellow : .sbAccent
+        HStack(spacing: 4) {
+            Image(systemName: "gauge.with.dots.needle.50percent").font(.system(size: 12)).foregroundStyle(tint)
+            Text(measuring ? "120 tok/s" : label).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .fixedSize()
+        .contentShape(Rectangle())
+        .onHover { hover = $0 && stats?.limit ?? 0 > 0 }
+        .popover(isPresented: $hover, arrowEdge: .bottom) {
+            if let stats { ContextPanel(stats: stats, tint: tint, used: used) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Context \(Int((used * 100).rounded())) percent full, " + (label == "–" ? "no speed yet" : label.replacingOccurrences(of: "tok/s", with: "tokens per second")))
+    }
+
+    private var label: String {
+        guard let s = stats, s.tps > 0 else { return "–" }
+        return "\(Int(s.tps.rounded())) tok/s"
+    }
+}
+
+/// For a chat an automation started: opens it.
+struct AutomationChip: View {
+    @Environment(AppStore.self) private var store
+    let id: String
+    let tight: Bool
+    var body: some View {
+        let name = store.automations.first { $0.id == id }?.name ?? "Automation"
+        Button {
+            OnbAutomationsFocus.shared.selectID = id
+            store.showAutomations = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "calendar.badge.clock")
+                if !tight { Text(name).lineLimit(1) }
+            }
+            .font(.caption).fixedSize()
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+        .help("Started by the automation \(name): open it")
+        .accessibilityLabel("Automation: \(name)")
+    }
+}
+
+/// The model and the effort in effect (a divider, five bars and the level); opens the model picker.
+/// At the tight form the effort leaves it (the ••• menu says it). A consult agent's is static.
+struct ModelChip: View {
+    @Environment(AppStore.self) private var store
+    let chat: ChatSession
+    let tight: Bool
+
+    var body: some View {
+        if let t = chat.thread {
+            let model = store.modelLabel(t.modelID)
+            let eff = ModelChip.effort(store, t)
+            let content = HStack(spacing: 6) {
+                Image(systemName: "cpu")
+                Text(model).lineLimit(1).truncationMode(.tail)
+                if let eff, !tight {
+                    Rectangle().fill(.separator).frame(width: 1, height: 12)
+                    EffortBars(level: eff.level, own: eff.own, levels: eff.levels)
+                    Text(eff.level.isEmpty ? "Default" : Steps.effortName(eff.level).capitalized)
+                        .foregroundStyle(eff.own ? Color.sbAccent : .secondary)
+                }
+            }
+            .font(.callout)
+            let name = "Model: \(store.providerName(store.models.first { $0.id == t.modelID }?.providerID ?? "")) · \(model)"
+                + (eff.map { ", reasoning effort: " + ($0.level.isEmpty ? "Default" : Steps.effortName($0.level).capitalized) } ?? "")
+            if !t.consult.isEmpty {
+                content.padding(.horizontal, 6).foregroundStyle(.secondary)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(name)
+            } else {
+                Button { store.showModelPicker = true } label: { content }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .help(eff == nil ? "Switch model (⌘K)" : "Switch model or effort (⌘K)")
+                    .accessibilityLabel(name)
+            }
+        }
+    }
+
+    /// The level in effect: the chat's own when the model takes it, else the project's default
+    /// when it takes that, else "" (Default). Nil for a model without levels.
+    static func effort(_ store: AppStore, _ t: ChatThread) -> (level: String, own: Bool, levels: [String])? {
+        guard let m = store.models.first(where: { $0.id == t.modelID }), let levels = m.caps.efforts, !levels.isEmpty else { return nil }
+        if !t.effort.isEmpty, levels.contains(t.effort) { return (t.effort, true, levels) }
+        let proj = store.project(t.projectID)?.defaultEffort ?? ""
+        if !proj.isEmpty, levels.contains(proj) { return (proj, false, levels) }
+        return ("", false, levels)
+    }
+}
+
+/// Five bars, filled to the level's place among the model's levels.
+struct EffortBars: View {
+    let level: String
+    let own: Bool
+    let levels: [String]
+    var body: some View {
+        let i = levels.firstIndex(of: level).map { $0 + 1 } ?? 0
+        let filled = levels.isEmpty || i == 0 ? 0 : max(1, Int((Double(i) / Double(levels.count) * 5).rounded()))
+        HStack(alignment: .bottom, spacing: 1.5) {
+            ForEach(0..<5, id: \.self) { b in
+                RoundedRectangle(cornerRadius: 0.75)
+                    .fill(b < filled ? (own ? Color.sbAccent : Color.secondary) : Color.secondary.opacity(0.3))
+                    .frame(width: 2.5, height: 4 + CGFloat(b) * 2)
+            }
+        }
+        .frame(height: 12, alignment: .bottom)
+        .accessibilityHidden(true)
+    }
+}
+
+/// ••• : the dock's views with their counts, this chat's actions, and where it runs.
+struct OverflowMenu: View {
+    @Environment(AppStore.self) private var store
+    let chat: ChatSession
+    let tight: Bool
+    @State private var showTimers = false
+
+    var body: some View {
+        if let t = chat.thread {
+            let pid = t.projectID
+            let lean = t.isCoordinator
+            let wholeProject = t.parentID.isEmpty && (lean || chat.isMain)
+            let data = DockData.shared
+            let tree = DockRules.tree(chat.threadID, parents: store.threads.mapValues(\.parentID))
+            let prs = store.pulls
+            let pulls = DockPills.pulls(tree: prs.filter { tree.contains($0.threadID) }, others: prs.filter { !tree.contains($0.threadID) }, lean: lean)
+            let arts = data.artifactCount(pid: pid, tid: chat.threadID, wholeProject: wholeProject)
+            let tools = DockPills.tools(servers: data.toolsProject == pid ? data.servers : [],
+                                        network: data.toolsProject == pid ? data.network : store.project(pid)?.network ?? "")
+            let liveTimers = chat.timers.filter { $0["active"].boolOrNil != false }
+            Menu {
+                Section("Views") {
+                    Button { open(.pulls) } label: {
+                        Label(title("Pull requests", pulls.number.isEmpty ? nil : pulls.number), systemImage: pulls.glyph?.symbol ?? "arrow.triangle.pull")
+                    }
+                    Button { open(.artifacts) } label: { Label(title("Artifacts", (arts ?? 0) > 0 ? "\(arts!)" : nil), systemImage: "square.stack.3d.up") }
+                    Button { open(.memory) } label: { Label("Memory", systemImage: "book") }
+                    Button { open(.skills) } label: { Label("Skills", systemImage: "wand.and.stars") }
+                    Button {
+                        if let p = store.project(pid) { store.projectSettingsSection = .network; store.projectSettingsFor = p }
+                    } label: {
+                        Label(title("Connected tools", tools.offline ? "no network" : (tools.count > 0 ? "\(tools.count)" : nil)),
+                              systemImage: tools.offline ? "cable.connector.slash" : (tools.alert == .none ? "powerplug" : "exclamationmark.triangle"))
+                    }
+                }
+                Section("This chat") {
+                    if t.consult.isEmpty {
+                        let eff = ModelChip.effort(store, t)
+                        Button { store.showModelPicker = true } label: {
+                            Label(eff == nil ? "Model…" : title("Model & effort…", eff!.level.isEmpty ? "Default" : Steps.effortName(eff!.level).capitalized), systemImage: "cpu")
+                        }
+                    }
+                    if t.parentID.isEmpty, let p = store.project(pid) {
+                        Button { store.projectSettingsFor = p } label: { Label("Project settings…", systemImage: "gearshape") }
+                    }
+                    if let r = resourcesRow(t) {
+                        Button { store.showResources = true } label: {
+                            Label(title(r.tree ? "Agents' resources" : "Resources", r.detail), systemImage: r.failed ? "exclamationmark.triangle" : "shippingbox")
+                        }
+                    }
+                    if tight && !liveTimers.isEmpty {
+                        Button { showTimers = true } label: { Label(title("Timers", "\(liveTimers.count)"), systemImage: "alarm") }
+                    }
+                    if t.isWorking && t.consult != "ended" {
+                        Button(role: .destructive) { chat.stop(tree: t.parentID.isEmpty) } label: {
+                            Label(t.parentID.isEmpty ? "Stop chat and its agents" : "Stop", systemImage: "stop.fill")
+                        }
+                    }
+                    if !t.parentID.isEmpty && !t.isWorking && t.doneBy.isEmpty && !chat.isMain && t.consult.isEmpty {
+                        Button { chat.markDone() } label: { Label("Mark done", systemImage: "checkmark.circle") }
+                            .help("Archive this agent with its agents and free their containers and files. Its transcript, artifacts and committed branch stay.")
+                    }
+                    if !t.consult.isEmpty && t.consult != "ended" {
+                        Button {
+                            Task {
+                                do { _ = try await store.api().call("POST", "/threads/\(t.id)/end-consult") }
+                                catch { store.toast(error.localizedDescription, error: true) }
+                            }
+                        } label: { Label("End", systemImage: "xmark.circle") }
+                            .help("End this consult agent now: it reports back and everything of it is freed")
+                    }
+                }
+                let place = placeLine(t)
+                if place != nil || !branchLine(t).isEmpty {
+                    Section("Where it runs") {
+                        if let place {
+                            Label(place.text, systemImage: place.warning ? "exclamationmark.triangle" : "desktopcomputer")
+                                .help(place.tip)
+                        }
+                        if !branchLine(t).isEmpty {
+                            Label(branchLine(t), systemImage: "arrow.triangle.branch")
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("More: views, this chat, where it runs")
+            .accessibilityLabel("More")
+            .popover(isPresented: $showTimers, arrowEdge: .bottom) { TimersList(chat: chat) }
+            .onChange(of: store.openThreadID) { _, _ in showTimers = false }
+        }
+    }
+
+    private func title(_ s: String, _ detail: String?) -> String { detail.map { "\(s)  ·  \($0)" } ?? s }
+
+    /// The Resources row (RES-002): on a server with chat resources, in a project where something
+    /// may run beside its chats (or something is kept); "2 running", or what the stopped keep.
+    private func resourcesRow(_ t: ChatThread) -> (tree: Bool, detail: String?, failed: Bool)? {
+        guard ResourceStore.supported(store.machines) else { return nil }
+        let tree = t.isCoordinator
+        let list = store.res.chat(t.id, tree: tree, store: store)
+        let p = store.project(t.projectID)?.raw ?? .null
+        let browserOn = p["browser"].string == "on" && ResourceStore.kindSupported(store.machines, "browser")
+        guard p["docker"].string != "off" || p["android"].string == "on" || browserOn || !list.isEmpty else { return nil }
+        let on = list.filter { $0["state"].string != "stopped" }.count
+        let kept = list.reduce(Int64(0)) { $0 + $1["disk"]["own"].int64 }
+        let detail = on > 0 ? "\(on) running" : kept > 0 ? "\(Res.bytes(kept)) kept" : nil
+        return (tree, detail, list.contains { $0["state"].string == "failed" })
+    }
+
+    private func open(_ p: DockPanel) {
+        if let held = DockStore.shared.editHolds, held != p, store.dock == held { store.toast("Save or cancel the edit first."); return }
+        store.dock = p
+    }
+
+    /// "on MACHINE" when it runs on a pool machine, or "on the server" when the server chose its
+    /// own among several; its tip the placement's reason (and warning) only when the server chose.
+    private func placeLine(_ t: ChatThread) -> (text: String, tip: String, warning: Bool)? {
+        let pl = chat.placement
+        // the server chose the place: the placement names where it runs now
+        let here = pl["machine"].exists && pl["machine"].string == (t.machineID.isEmpty ? "local" : t.machineID)
+        let warn = here ? pl["warning"].string : ""
+        let tip = here ? (["Started here: " + pl["reason"].string, warn].filter { !$0.isEmpty }.joined(separator: "\n")) : ""
+        let name = t.machineID.isEmpty ? "" : store.machines.first(where: { $0.id == t.machineID })?.name ?? ""
+        if !name.isEmpty { return ("on \(name)", tip, !warn.isEmpty) }
+        if here && store.machines.count > 1 { return ("on the server", tip, !warn.isEmpty) }
+        return nil
+    }
+
+    /// The agent's own branch; a coordinator has no checkout of its own.
+    private func branchLine(_ t: ChatThread) -> String {
+        t.isCoordinator ? "plans and delegates · base sb/main" : t.branch
     }
 }
 
@@ -227,7 +493,7 @@ enum StartWords {
         case "repos": return "Fetching repositories"
         case "pulling": return s.total > 0 ? "Downloading image \(s.done)/\(s.total)" : "Downloading image"
         case "building": return "Building image"
-        case "workspace": return "Preparing workspace"
+        case "workspace": return s.total > 0 ? "Copying repositories \(s.done)/\(s.total)" : "Preparing workspace"
         case "agent": return "Starting agent"
         default: return "Starting"
         }
@@ -242,7 +508,7 @@ enum StartWords {
         case "repos": return "Fetching the repositories"
         case "pulling": return "Downloading the image"
         case "building": return "Building the image on \(m)"
-        case "workspace": return "Preparing the workspace"
+        case "workspace": return phase == s.phase && s.copying ? "Copying the repositories to \(m)" : "Preparing the workspace"
         case "agent": return "Starting the agent"
         default: return phase
         }
@@ -365,38 +631,6 @@ struct ContextPanel: View {
     }
 }
 
-struct EffortChip: View {
-    @Environment(AppStore.self) private var store
-    let chat: ChatSession
-    var compact = false
-
-    var body: some View {
-        if let t = chat.thread, let m = store.models.first(where: { $0.id == t.modelID }), let levels = m.caps.efforts, !levels.isEmpty {
-            let proj = store.project(t.projectID)?.defaultEffort ?? ""
-            let inEffect = !t.effort.isEmpty && levels.contains(t.effort) ? t.effort : (!proj.isEmpty && levels.contains(proj) ? proj : "")
-            Menu {
-                Section("Reasoning effort") {
-                    Toggle(isOn: Binding(get: { t.effort.isEmpty }, set: { _ in chat.setEffort("") })) {
-                        Text("Default") + Text(proj.isEmpty || !levels.contains(proj) ? "  the model's own" : "  project's: \(Steps.effortName(proj))").foregroundStyle(.secondary)
-                    }
-                    ForEach(levels, id: \.self) { l in
-                        Toggle(Steps.effortName(l).capitalized, isOn: Binding(get: { t.effort == l }, set: { _ in chat.setEffort(l) }))
-                    }
-                }
-                Text("Changing it re-reads the conversation once.")
-            } label: {
-                if compact {
-                    Image(systemName: "gauge.with.dots.needle.50percent")
-                } else {
-                    Label(inEffect.isEmpty ? "Default" : Steps.effortName(inEffect), systemImage: "gauge.with.dots.needle.50percent")
-                }
-            }
-            .menuStyle(.button).buttonStyle(.bordered).controlSize(.small).fixedSize()
-            .help("Reasoning effort")
-        }
-    }
-}
-
 struct TimersChip: View {
     let chat: ChatSession
     @State private var show = false
@@ -404,37 +638,47 @@ struct TimersChip: View {
         let live = chat.timers.filter { $0["active"].boolOrNil != false }
         if !live.isEmpty {
             Button { show.toggle() } label: {
-                Label("\(live.count)", systemImage: "alarm").font(.caption)
+                Label("\(live.count)", systemImage: "alarm").font(.caption).fixedSize()
             }
             .buttonStyle(.bordered).controlSize(.small)
             .help(live.count == 1 ? "1 timer" : "\(live.count) timers")
-            .popover(isPresented: $show) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Timers").font(.headline)
-                    ForEach(Array(live.enumerated()), id: \.offset) { _, tm in
-                        let due = tm["due"].int64 - Int64(Date().timeIntervalSince1970 * 1000)
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(tm["note"].string.isEmpty ? "Timer" : "«\(oneLine(tm["note"].string, 80))»").lineLimit(2)
-                                Text("in " + Steps.timeSpan(due) + (tm["every_s"].int64 > 0 ? ", then every " + Steps.timeSpan(tm["every_s"].int64 * 1000) : ""))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Cancel") {
-                                Task {
-                                    try? await AppStore.shared.client?.call("DELETE", "/threads/\(chat.threadID)/timers/\(tm["id"].string)")
-                                    await chat.loadTimers()
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(16).frame(width: 340)
-            }
+            .popover(isPresented: $show) { TimersList(chat: chat) }
+            .onChange(of: AppStore.shared.openThreadID) { _, _ in show = false }
         }
     }
 }
 
+/// The chat's timers, each with Cancel (the chip's list, and the ••• menu's at the tight form).
+struct TimersList: View {
+    let chat: ChatSession
+    var body: some View {
+        let live = chat.timers.filter { $0["active"].boolOrNil != false }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Timers").font(.headline)
+            if live.isEmpty { Text("No timers").foregroundStyle(.secondary) }
+            ForEach(Array(live.enumerated()), id: \.offset) { _, tm in
+                let due = tm["due"].int64 - Int64(Date().timeIntervalSince1970 * 1000)
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(tm["note"].string.isEmpty ? "Timer" : "«\(oneLine(tm["note"].string, 80))»").lineLimit(2)
+                        Text("in " + Steps.timeSpan(due) + (tm["every_s"].int64 > 0 ? ", then every " + Steps.timeSpan(tm["every_s"].int64 * 1000) : ""))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Cancel") {
+                        Task {
+                            try? await AppStore.shared.client?.call("DELETE", "/threads/\(chat.threadID)/timers/\(tm["id"].string)")
+                            await chat.loadTimers()
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16).frame(width: 340)
+    }
+}
+
+/// Where the Resources chip goes (RES-002): nothing until the server has chat resources.
 struct DoneBanner: View {
     let chat: ChatSession
     let banner: JSON

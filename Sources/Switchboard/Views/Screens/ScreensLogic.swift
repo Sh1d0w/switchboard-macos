@@ -69,6 +69,7 @@ enum ScreensLogic {
         case "question": return ("questionmark.circle", "Answer")
         case "mcp_auth": return ("person.badge.key", "Sign in")
         case "automation": return ("calendar.badge.clock", "Open")
+        case "resource": return ("shippingbox", "Open")
         default: return ("checkmark.shield", "Review")
         }
     }
@@ -82,6 +83,7 @@ enum ScreensLogic {
             let n = body["server_name"].string
             return "\(n.isEmpty ? "A connected tool" : n) needs you to sign in again"
         }
+        if kind == "resource" { return body["title"].string.isEmpty ? "A machine needs you" : body["title"].string }
         if kind == "automation" {
             return body["action"].string == "automations_paused" ? "Automations paused after a restore"
                 : "Automation couldn't start: \(body["name"].string)"
@@ -109,16 +111,18 @@ enum ScreensLogic {
     static func kindWord(kind: String, action: String) -> String {
         if kind == "automation" || action == "automation_save" { return "Automation" }
         if kind == "mcp_auth" { return "Sign-in" }
+        if kind == "resource" { return "Machine" }
         return kind == "approval" ? "Approval" : "Question"
     }
 
     /// How Needs you answers an item: which card or row it gets.
-    enum InboxForm: Equatable { case question, git, mcp, skill, automationSave, bootstrap, automationNotice, signIn }
+    enum InboxForm: Equatable { case question, git, mcp, skill, automationSave, bootstrap, automationNotice, signIn, resourceNotice }
 
     static func inboxForm(kind: String, action: String) -> InboxForm {
         switch kind {
         case "question": return .question
         case "mcp_auth": return .signIn
+        case "resource": return .resourceNotice
         case "automation": return action == "automation_save" ? .automationSave : .automationNotice
         default:
             switch action {

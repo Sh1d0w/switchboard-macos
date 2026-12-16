@@ -6,6 +6,7 @@ import Foundation
         if e.id > 0 {
             if e.id <= lastEventID { return }
             lastEventID = e.id
+            serverClock(e.ts)  // (a replay's older ts only gives a smaller bound: kept is the largest)
         }
         let p = e.payload
         let s = { (k: String) in p[k].string }
@@ -18,6 +19,9 @@ import Foundation
                 t.unread = local.unread
                 t.pending = local.pending
                 if local.updated > t.updated { t.status = local.status }
+                // (not on thread events: as the record said, until it's read again; archiving it or
+                // marking it done ends the wait with no status of its own)
+                if t.status == "error", local.modelWait.exists { t.modelWait = local.modelWait; askModelWait(t.id) }
             }
             threads[t.id] = t
         case "status":
@@ -27,6 +31,15 @@ import Foundation
                 if e.ts > 0 { t.updated = e.ts }
                 if st == "running" { t.pending = 0 } else if p["pending"].exists && st != "starting" { t.pending = p["pending"].int }
                 if p["queued"].exists { t.queued = p["queued"].array.map { $0.int64 } }
+                // waiting for its model (CHAT-018): any status but error ends the wait; an error
+                // without model_wait may be an older server's (the record says it), or the wait's end
+                if st == "error", !p["model_wait"].object.isEmpty {
+                    t.modelWait = p["model_wait"]; modelWaitSeq[e.threadID] = nil
+                } else if st == "error" {
+                    askModelWait(e.threadID)
+                } else {
+                    t.modelWait = .null; modelWaitSeq[e.threadID] = nil
+                }
                 threads[e.threadID] = t
                 if st != "running" && st != "starting" { activity[e.threadID] = nil }
             }
@@ -52,7 +65,11 @@ import Foundation
             projects.removeAll { $0.id == id }
             if currentProjectID == id { currentProjectID = nil; openThreadID = nil; chat?.close(); chat = nil }
             Task { await loadAll() }
-        case "question", "answer", "approval", "approval_resolved", "mcp_auth", "automation_notice":
+        case "error":
+            // an error row on a chat that waits for its model: a server that says the wait's end
+            // (6 hours) with nothing but that row; its record says whether it still waits
+            if p["kind"].string != "model_unreachable", threads[e.threadID]?.modelWait.exists == true { askModelWait(e.threadID) }
+        case "question", "answer", "approval", "approval_resolved", "mcp_auth", "automation_notice", "resource_notice":
             Task { await loadInbox() }
             if e.type == "mcp_auth" { NotificationCenter.default.post(name: .dockData, object: "tools") }
         case "project_mcp":
@@ -60,7 +77,13 @@ import Foundation
         case "inbox_resolved":
             Task { await loadInbox(); await loadMcpServers() }
         case "machines":
-            Task { await loadMachines() }
+            Task {
+                await loadMachines()
+                // (a server that shows resources only now: a machine just reported its capability)
+                if !res.loaded, ResourceStore.supported(machines) { await res.load(self) }
+            }
+        case "resource", "resource_gone", "resource_shared":
+            res.event(e.type, p)
         case "models", "provider":
             Task { await loadModels(); await loadProviders() }
         case "connection":
@@ -91,6 +114,8 @@ import Foundation
             if e.type == "artifacts_deleted" { VideoManifests.shared.markGone(p["ids"].strings) }
         case "build":
             Task { await loadProjects() }
+        case "feed":
+            feed.event(e.payload, store: self)
         case "build_log":
             if isOpenProject {
                 buildLog += s("text") + "\n"

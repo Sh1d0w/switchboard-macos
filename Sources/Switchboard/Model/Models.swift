@@ -16,7 +16,7 @@ struct Repo: Hashable, Sendable {
     }
     var json: JSON {
         var o: [String: JSON] = ["name": .string(name), "url": .string(url)]
-        if !branch.isEmpty { o["branch"] = .string(branch) }
+        o["branch"] = .string(branch)   // empty clears it (the default branch)
         if !conn.isEmpty { o["conn"] = .string(conn) }
         return .object(o)
     }
@@ -80,6 +80,12 @@ struct ChatThread: Identifiable, Hashable, Sendable {
     var automation: String
     var effort: String
     var consult: String
+    /// Waiting for its model (CHAT-018): `{since, error}` while its status is `error`; on the
+    /// record and on newer servers' `status` events, never on `thread` events.
+    var modelWait: JSON
+    /// What runs beside it (RES-002): `[{kind, state}]`, the kinds not stopped; empty when none
+    /// (absent on the record: a `thread` event without it clears it).
+    var resources: [JSON]
 
     // Local only.
     var unread = false
@@ -92,10 +98,14 @@ struct ChatThread: Identifiable, Hashable, Sendable {
         machineID = j["machine_id"].string; doneBy = j["done_by"].string; disk = j["disk"].string
         pending = j["pending"].int; queued = j["queued"].array.map { $0.int64 }
         automation = j["automation"].string; effort = j["effort"].string; consult = j["consult"].string
+        modelWait = j["model_wait"].object.isEmpty ? .null : j["model_wait"]
+        resources = j["resources"].array
     }
 
     var isWorking: Bool { status == "running" || status == "starting" }
     var isCoordinator: Bool { kind == "orchestrator" && parentID.isEmpty }
+    /// Its turn failed on its model and it carries on by itself when the model answers: not failed.
+    var waitsForModel: Bool { status == "error" && modelWait.exists && !archived && doneBy.isEmpty }
     var label: String { title.isEmpty ? (role.isEmpty ? "Chat" : role) : title }
     /// May hold unsaved work: deleting it loses that.
     var unsaved: Bool { disk == "kept" || (!machineID.isEmpty && disk != "freed") }
@@ -112,6 +122,8 @@ struct Caps: Hashable, Sendable {
     var priceOut: Double
     var priceCached: Double
     var label: String
+    /// The user's own name for the model (MODEL-010): first wherever a model is named.
+    var labelUser: String
     var priced: Bool
     var efforts: [String]?
     var defaultEffort: String
@@ -119,7 +131,8 @@ struct Caps: Hashable, Sendable {
         tools = j["tools"].boolOrNil; vision = j["vision"].boolOrNil; reasoning = j["reasoning"].boolOrNil
         context = j["context"].int; contextUser = j["context_user"].int; note = j["note"].string
         priceIn = j["price_in"].double; priceOut = j["price_out"].double; priceCached = j["price_cached"].double
-        label = j["label"].string; priced = j["priced"].bool
+        label = j["label"].string; labelUser = j["label_user"].string.trimmingCharacters(in: .whitespaces)
+        priced = j["priced"].bool
         efforts = j["efforts"].exists ? j["efforts"].strings : nil
         defaultEffort = j["default_effort"].string
     }
@@ -138,8 +151,17 @@ struct LLMModel: Identifiable, Hashable, Sendable {
         id = j["id"].string; providerID = j["provider_id"].string; name = j["name"].string
         caps = Caps(j["caps"]); tested = j["tested"].int64; untested = j["untested"].bool; testing = j["testing"].bool
     }
-    var label: String { caps.label.isEmpty ? name : caps.label }
+    var label: String { !caps.labelUser.isEmpty ? caps.labelUser : caps.label.isEmpty ? name : caps.label }
     var shortName: String { id.split(separator: "/").last.map(String.init) ?? id }
+    /// An @-token's name: the user's display name whole and as kept (a ": " in it is theirs), else
+    /// the vendor's label without its "Vendor: " prefix, else the model's name.
+    var mentionBase: String {
+        if !caps.labelUser.isEmpty { return caps.labelUser }
+        var l = caps.label
+        if let r = l.range(of: ": ", options: .backwards) { l = String(l[r.upperBound...]) }
+        l = l.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return l.isEmpty ? name : l
+    }
 }
 
 struct Provider: Identifiable, Hashable, Sendable {
@@ -361,6 +383,9 @@ struct ChatStats: Hashable, Sendable {
 
 /// The step of a chat's start under way (section 4, "Start steps").
 struct StartPhase: Hashable, Sendable {
+    /// The workspace step on a machine copying the project's repositories (its first chat of the
+    /// project there: they come over whole).
+    var copying: Bool { phase == "workspace" && total > 0 }
     var phase: String
     var since: Int64
     var began: Int64
@@ -370,12 +395,14 @@ struct StartPhase: Hashable, Sendable {
     var done: Int
     var total: Int
     var imageBuilt: Bool
+    /// Bytes of the project's repositories a machine received so far (the `workspace` step with `total`).
+    var bytes: Int64
     var took: [String: Int64]
     var now: Int64
     init(_ j: JSON) {
         phase = j["phase"].string; since = j["since"].int64; began = j["began"].int64; remote = j["remote"].bool
         machine = j["machine"].string; built = j["built"].bool; done = j["done"].int; total = j["total"].int
-        imageBuilt = j["image_built"].bool; took = j["took"].object.mapValues { $0.int64 }; now = j["now"].int64
+        imageBuilt = j["image_built"].bool; bytes = j["bytes"].int64; took = j["took"].object.mapValues { $0.int64 }; now = j["now"].int64
     }
 }
 

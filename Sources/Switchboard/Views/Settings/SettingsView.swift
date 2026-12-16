@@ -23,6 +23,7 @@ struct SettingsView: View {
     static let server: [Section] = [
         Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version.", color: .gray),
         Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on.", color: .sbIndigo),
+        Section(id: "resources", name: "Docker & devices", symbol: "shippingbox", blurb: "What agents run beside their chats: Docker, Android devices and a browser, set up ahead.", color: .sbTeal),
         Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own.", color: .sbOrange),
         Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model.", color: .sbPink),
         Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did.", color: .sbCyan),
@@ -41,7 +42,8 @@ struct SettingsView: View {
                     ForEach(Self.agents) { s in row(s) }
                 }
                 SwiftUI.Section("Server") {
-                    ForEach(Self.server) { s in row(s) }
+                    // (Docker & devices: a server with chat resources)
+                    ForEach(Self.server.filter { $0.id != "resources" || ResourceStore.supported(store.machines) }) { s in row(s) }
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
@@ -79,6 +81,7 @@ struct SettingsView: View {
         case "notifications": NotificationsPane()
         case "server": ServerPane()
         case "machines": MachinesPane()
+        case "resources": ResourcesPane()
         case "backups": BackupsPane()
         case "usage": UsagePane()
         case "export": ExportPane()

@@ -431,6 +431,7 @@ struct StateGlyph: View {
             case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .sbGreen)
             case .stopped: RoundedRectangle(cornerRadius: 1.5).fill(.secondary).frame(width: 7, height: 7)
             case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.white, .sbRed)
+            case .waiting: Image(systemName: "cable.connector.slash").foregroundStyle(.secondary)
             }
         }
         .font(.system(size: 12))

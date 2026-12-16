@@ -181,13 +181,19 @@ struct WorkRowView: View {
     }
 
     private func liveLine(_ w: Row.Work) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 if w.caption.isEmpty {
-                    Text(w.liveStage.isEmpty ? "Working" : w.liveStage).fontWeight(.medium).foregroundStyle(.tint)
+                    // a shell command running now shows what it runs and for how long (CHAT-019)
+                    let cmd = chat.command
+                    Text(cmd?.stage ?? (w.liveStage.isEmpty ? "Working" : w.liveStage)).fontWeight(.medium).foregroundStyle(.tint)
                         .phaseAnimator([0.55, 1]) { c, o in c.opacity(o) } animation: { _ in .easeInOut(duration: 0.9) }
-                    Text(w.liveSubject).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(cmd?.subject ?? w.liveSubject).font(.callout.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    if cmd != nil {
+                        Text("·  " + chat.commandTime(now: ctx.date)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            .fixedSize().accessibilityIdentifier("commandTime")
+                    }
                     Spacer(minLength: 8)
                     Text(stepsTime(w)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 } else {
@@ -401,6 +407,12 @@ struct SystemLine: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
+            if row.icon == "deferred", let chat = store.chat, interruptible(chat) {
+                // its messages still wait for the command while the chat works: end the step anyway
+                Button("Interrupt anyway") { chat.sendNow(anyway: true) }
+                    .buttonStyle(.link).font(.caption)
+                    .help("Stop the command now: the agent reads your message at once")
+            }
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
@@ -408,8 +420,15 @@ struct SystemLine: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func interruptible(_ chat: ChatSession) -> Bool {
+        guard chat.working, let q = chat.thread?.queued, !q.isEmpty else { return false }
+        return row.payload["events"].array.contains { q.contains($0.int64) }
+    }
+
     private var icon: String {
         switch row.icon {
+        case "deferred": return "clock"
+        case let k where k.hasPrefix("res:"): return Res.kindIcon(String(k.dropFirst(4)))
         case "spawn": return "plus"
         case "done": return "checkmark.circle"
         case "memory": return "pencil"
@@ -422,6 +441,7 @@ struct SystemLine: View {
         case "refresh": return "arrow.clockwise"
         case "zap": return "bolt.fill"
         case "plug": return "powerplug"
+        case "unplug": return "cable.connector.slash"
         case "timer": return "alarm"
         case "clock": return "clock"
         case "skill": return "wand.and.stars"
@@ -628,6 +648,7 @@ struct AgentCard: View {
                     case .working, .starting: StatusCapsule(text: st.word, color: .sbAccent, symbol: "circle.dotted")
                     case .done: StatusCapsule(text: st.word, color: .sbGreen, symbol: "checkmark")
                     case .error: StatusCapsule(text: st.word, color: .sbRed, symbol: "xmark")
+                    case .waiting: StatusCapsule(text: "waiting", color: .secondary, symbol: "cable.connector.slash")
                     default: StatusCapsule(text: st.word, color: .secondary)
                     }
                 }

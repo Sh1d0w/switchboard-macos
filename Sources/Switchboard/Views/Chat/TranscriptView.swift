@@ -43,6 +43,8 @@ struct TranscriptView: View {
                     WorkingIndicator(chat: chat)
                         .transition(.opacity)
                 }
+                BrowserCantCard(threadID: chat.threadID)
+                ResourceCard(threadID: chat.threadID)
                 if chat.rows.isEmpty && !chat.historyLoading && chat.isMain && chat.thread?.isWorking == false {
                     Suggestions(chat: chat)
                 }
@@ -149,9 +151,19 @@ struct WorkingIndicator: View {
         HStack(spacing: 8) {
             PulseDots()
             let a = store.activity[chat.threadID]
-            Text(chat.thread?.status == "starting" ? (chat.start.map(StartWords.pill) ?? "Starting") : (a?.stage.isEmpty == false ? a!.stage : "Working"))
-                .foregroundStyle(.secondary)
-            if let s = a?.subject, !s.isEmpty { Text(s).font(.callout.monospaced()).foregroundStyle(.tertiary).lineLimit(1) }
+            if chat.thread?.status == "starting" {
+                Text(chat.start.map(StartWords.pill) ?? "Starting").foregroundStyle(.secondary)
+            } else if let c = chat.command {
+                // a shell command running now: "Running bin/test · 2m 10s", ticking (CHAT-019)
+                Text(c.stage).foregroundStyle(.secondary)
+                if !c.subject.isEmpty { Text(c.subject).font(.callout.monospaced()).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle) }
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text("· " + chat.commandTime(now: ctx.date)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(a?.stage.isEmpty == false ? a!.stage : "Working").foregroundStyle(.secondary)
+                if let s = a?.subject, !s.isEmpty { Text(s).font(.callout.monospaced()).foregroundStyle(.tertiary).lineLimit(1) }
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -201,7 +213,7 @@ struct StartCard: View {
     let chat: ChatSession
 
     static func shows(_ s: StartPhase, now: Int64) -> Bool {
-        if ["sending", "pulling", "building", "machine"].contains(s.phase) || (s.phase == "image" && s.built) { return true }
+        if ["sending", "pulling", "building", "machine"].contains(s.phase) || (s.phase == "image" && s.built) || s.copying { return true }
         return s.began > 0 && now - s.began > 4000
     }
 
@@ -227,14 +239,16 @@ struct StartCard: View {
                             Text(StartWords.line(ph, s)).foregroundStyle(i == cur ? .primary : .secondary)
                             Spacer()
                             if i == cur {
-                                Text(ph == "pulling" && s.total > 0 ? "\(s.done) of \(s.total) layers · \(mmss(now - s.since))" : mmss(now - s.since))
+                                Text(ph == "pulling" && s.total > 0 ? "\(s.done) of \(s.total) layers · \(mmss(now - s.since))"
+                                     : ph == "workspace" && s.copying ? "\(s.done) of \(s.total) repositories · \(UploadText.fileSize(s.bytes)) · \(mmss(now - s.since))"
+                                     : mmss(now - s.since))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             } else if i < cur, let took = s.took[ph], took >= 1000 {
                                 Text(mmss(took)).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                             }
                         }
                     }
-                    if s.phase == "pulling" && s.total > 0 {
+                    if (s.phase == "pulling" || s.copying) && s.total > 0 {
                         ProgressView(value: Double(s.done), total: Double(s.total))
                     }
                 }
@@ -264,6 +278,8 @@ struct StartCard: View {
         case "image" where s.built:
             return "The project's image changed (a Switchboard update or a new bootstrap script), so it is built again. This happens once; later starts reuse it."
         case "sending", "pulling": return "\(m) gets the new image once; its later starts reuse it."
+        case "workspace" where s.copying:
+            return "\(m.isEmpty ? "The machine" : m) gets the project's repositories once; its later starts fetch only what's new."
         case "building": return "\(m) can't run this computer's images (another kind of CPU), so it builds its own. This happens once; later starts reuse it."
         case "machine":
             return m.isEmpty ? "No machine that can run this chat is online. It starts as soon as one is." : "\(m) is offline. The chat starts as soon as it is back."

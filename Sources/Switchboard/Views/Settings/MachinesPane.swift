@@ -29,6 +29,10 @@ struct MachinesPane: View {
         }
         .formStyle(.grouped)
         .task { await store.loadMachines() }
+        .task(id: store.openMachineID) {
+            // (a resource notice's Open: that machine's view)
+            if let id = store.openMachineID, let m = store.machines.first(where: { $0.id == id }) { inspecting = m; store.openMachineID = nil }
+        }
         .sheet(item: $editing) { m in MachineEditSheet(machine: m) }
         .sheet(item: $inspecting) { m in MachineInspectSheet(machine: m) }
     }
@@ -72,6 +76,12 @@ struct MachinesPane: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(m.name).fontWeight(.medium)
                     Text(Self.detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    // what runs beside its chats: "2 Docker · 9.4 GB" (RES-004)
+                    let runs = Res.machineLine(totals: m.raw["resources"], known: store.res.machine(m.id))
+                    if !runs.isEmpty {
+                        Label(runs, systemImage: "shippingbox").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("machineRuns")
+                    }
                     if o.exists {
                         Text(o["self_update"].bool ? "runs \(o["build"].string): updating itself to the server's"
                              : "runs \(o["build"].string) on \(o["arch"].string): update it by hand (swbctl setup machine)")
@@ -239,6 +249,7 @@ private struct MachineEditSheet: View {
                 TextField("Name", text: $name)
                 TextField("Labels", text: $labels, prompt: Text("Separated by commas"))
                 Stepper("Chats at once: \(capacity)", value: $capacity, in: 1...256)
+                if Res.capOf(machine.raw["capability"], "browser").exists { BrowserLimitField(machine: machine) }
                 TextField("Price an hour", text: $price, prompt: Text("Free"))
                     .help("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
                 if let why = Fmt.priceProblem(price) {
@@ -308,6 +319,7 @@ private struct MachineInspectSheet: View {
             Text(machine.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
             Form {
                 usageSection
+                if ResourceStore.supported(store.machines) { MachineResourcesSection(machine: machine) }
                 storageSection
                 ErrorLine(text: $err)
             }
@@ -398,6 +410,12 @@ private struct MachineInspectSheet: View {
                          sub: "project · \(Fmt.bytes(p["size"].int64))", clean: p["clean"], kind: "project", id: p["id"].string,
                          extra: p["clean_cache"]["ok"].bool ? ("Clear package cache", "project_cache") : nil)
                 }
+                // chats' Docker, devices and browsers, and what the machine keeps for them (RES-004)
+                ForEach(storage["resources"].array, id: \.self) { r in
+                    item(title: (r["title"].string.isEmpty ? r["thread_id"].string : r["title"].string) + " · " + (r["clean"].string == "resource_shared" ? Res.sharedName(r["kind"].string) : Res.kindName(r["kind"].string)),
+                         sub: [r["project"].string, r["state"].string, Fmt.bytes(r["size"].int64)].filter { !$0.isEmpty }.joined(separator: " · "),
+                         clean: r["clean_option"], kind: r["clean"].string, id: r["id"].string, about: r)
+                }
                 ForEach(storage["chats"].array, id: \.self) { ch in
                     item(title: ch["title"].string.isEmpty ? ch["id"].string : ch["title"].string,
                          sub: "chat · \(ch["state"].string) · \(Fmt.bytes(ch["size"].int64))", clean: ch["clean_cache"], kind: "chat_cache", id: ch["id"].string)
@@ -453,6 +471,8 @@ private struct MachineInspectSheet: View {
         case "chat_cache": return "Clear? Made again when needed"
         case "build_cache": return "Clear? Builds redo their steps"
         case "tidy": return "Tidy now?"
+        case "resource_disk": return Res.freeConfirm(["kind": item["kind"], "disk": ["own": item["size"]]])
+        case "resource_shared": return "Remove? Built again when needed"
         default: return "Confirm"
         }
     }

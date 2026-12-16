@@ -272,8 +272,8 @@ struct TranscriptBuilder {
         switch e.type {
         case "user_message", "subagent_started", "advice", "media", "error", "egress_blocked", "context_compacted",
              "context_cleared", "context_refreshed", "approval", "pushed", "pull_request", "artifact", "artifacts_deleted",
-             "memory_write", "skill_saved", "skill_deleted", "timer", "warning", "handoff", "interrupted", "rate_limited",
-             "review_reply", "automation_ran", "schedule_ran", "consult", "consult_freed", "memory_tidied", "effort":
+             "memory_write", "skill_saved", "skill_deleted", "timer", "warning", "handoff", "interrupted", "interrupt_deferred", "rate_limited",
+             "review_reply", "automation_ran", "schedule_ran", "consult", "consult_freed", "memory_tidied", "effort", "resource_note":
             return true
         case "start_hook": return !e.payload["ok"].bool
         case "runner": return ["ready", "fresh_session"].contains(e.payload["state"].string)
@@ -520,11 +520,20 @@ struct TranscriptBuilder {
             r.payload = p; r.text = s("advice")
             append(r)
         case "error":
+            // its model couldn't be reached: it waits for it, a muted line, not a red row (CHAT-018)
+            if s("kind") == "model_unreachable" { system(e, s("message"), icon: "unplug"); return }
             var r = Row(id: "e\(e.id)", kind: .error, eventID: e.id, ts: e.ts)
             r.text = s("message"); append(r)
         case "egress_blocked":
             var r = Row(id: "e\(e.id)", kind: .error, eventID: e.id, ts: e.ts)
-            r.text = "Network blocked: \(s("host")) (\(s("reason")))"; append(r)
+            // (the chat's Android device or browser asked: marked so)
+            let what = s("via") == "device" ? " for the Android device" : s("via") == "browser" ? " for the browser" : ""
+            r.text = "Network blocked\(what): \(s("host")) (\(s("reason")))"; append(r)
+        case "resource_note":
+            // what ran beside the chat stopped, failed or was prepared (RES-002), with its kind's icon
+            let t = oneLine(s("text"), 500)
+            if t.isEmpty { return }
+            system(e, Res.cap(t), icon: "res:" + s("kind"))
         case "start_hook":
             if !p["ok"].bool {
                 var r = Row(id: "e\(e.id)", kind: .error, eventID: e.id, ts: e.ts)
@@ -564,6 +573,12 @@ struct TranscriptBuilder {
                 : "Context refreshed: the coordinator continues from the project's current state and your recent messages", icon: "refresh")
         case "interrupted":
             system(e, "Interrupted: the agent reads your message now", icon: "zap")
+        case "interrupt_deferred":
+            // the user's Send now while a shell command runs: the messages wait for it (CHAT-014)
+            var r = Row(id: "e\(e.id)", kind: .system, eventID: e.id, ts: e.ts)
+            r.title = "Your message reaches the agent when its command ends: " + oneLine(p["command"]["title"].string, 200)
+            r.icon = "deferred"; r.payload = p
+            append(r)
         case "handoff":
             let from = s("from").split(separator: "/").last.map(String.init) ?? s("from")
             let to = s("to").split(separator: "/").last.map(String.init) ?? s("to")

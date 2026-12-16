@@ -2,6 +2,20 @@ import SwiftUI
 
 // MARK: - Questions (client contract §4, "Ask cards")
 
+/// The host a network access request is about (NOTIF-006), above its question: the server's own
+/// record of the refusal, never the agent's words.
+struct NetworkHostLine: View {
+    let ask: JSON
+    var body: some View {
+        let host = ask["network"]["host"].string
+        if !host.isEmpty {
+            Label { Text(host).font(.body.weight(.semibold)).textSelection(.enabled) }
+                icon: { Image(systemName: "globe") }
+                .accessibilityIdentifier("networkHost")
+        }
+    }
+}
+
 struct QuestionCard: View {
     @Environment(AppStore.self) private var store
     let row: Row
@@ -11,6 +25,7 @@ struct QuestionCard: View {
         let id = row.payload["id"].string
         let pending = row.status == "pending" && store.inbox.contains { $0.id == id }
         VStack(alignment: .leading, spacing: 10) {
+            NetworkHostLine(ask: row.payload["ask"])
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "questionmark.bubble.fill").foregroundStyle(.tint)
                 Text(row.text).fontWeight(.medium).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

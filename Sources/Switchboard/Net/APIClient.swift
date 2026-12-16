@@ -306,6 +306,37 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         }
     }
 
+    /// Opens a live screen (`GET …/resources/{kind}/screen`), yielding its records as they complete.
+    /// A refusal before the stream throws AppError.http with the server's words; a stream that
+    /// breaks (a record past 16 MB) ends with an error. 30 s of silence ends it (keep-alives come every 5 s).
+    func screen(_ path: String) -> AsyncThrowingStream<ScreenRecords.Record, Error> {
+        AsyncThrowingStream { cont in
+            let task = Task {
+                do {
+                    try self.routeCheck()
+                    let r = self.makeRequest("GET", path, timeout: 30)
+                    let (bytes, resp) = try await self.streamSession.bytes(for: r)
+                    guard let http = resp as? HTTPURLResponse else { throw AppError.message("No answer") }
+                    guard http.statusCode == 200 else {
+                        var d = Data()
+                        for try await b in bytes { d.append(b); if d.count > 65536 { break } }
+                        _ = try self.decode(d, http)
+                        throw AppError.http(http.statusCode, "HTTP \(http.statusCode)", .null)
+                    }
+                    var rec = ScreenRecords()
+                    for try await b in bytes {
+                        if let r = rec.push(b) { cont.yield(r) }
+                        if rec.broken { throw AppError.message("broken") }
+                    }
+                    cont.finish()
+                } catch {
+                    cont.finish(throwing: self.mapError(error))
+                }
+            }
+            cont.onTermination = { _ in task.cancel() }
+        }
+    }
+
     static func parseBlock(_ bytes: [UInt8]) -> Frame? {
         let text = String(decoding: bytes, as: UTF8.self)
         var event = "", data: [Substring] = []

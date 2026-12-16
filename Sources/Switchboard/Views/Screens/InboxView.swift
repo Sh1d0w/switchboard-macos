@@ -87,6 +87,7 @@ private struct InboxEntry: View {
         switch form {
         case .question:
             VStack(alignment: .leading, spacing: 10) {
+                NetworkHostLine(ask: item.ask)
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "questionmark.bubble.fill").foregroundStyle(.tint)
                     Text(item.bodyText).fontWeight(.medium).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -130,6 +131,19 @@ private struct InboxEntry: View {
                 Button(paused ? "Open Automations" : "Open Automation") {
                     store.showInbox = false
                     store.showAutomations = true
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Dismiss") { answer("dismiss") }
+            }
+        case .resourceNotice:
+            // a machine lost what it runs for a cause only the user can fix (RES-006)
+            let m = store.machines.first { $0.id == b["machine_id"].string }
+            Notice(tint: .sbOrange, symbol: "exclamationmark.triangle",
+                   title: b["title"].string.isEmpty ? "\(m?.name ?? "A machine") needs you" : b["title"].string,
+                   detail: b["text"].string) {
+                Button("Open") {
+                    store.showInbox = false
+                    store.openMachine(b["machine_id"].string)
                 }
                 .buttonStyle(.borderedProminent)
                 Button("Dismiss") { answer("dismiss") }
