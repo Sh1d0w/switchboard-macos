@@ -300,23 +300,29 @@ struct CacheSizeField: View {
     }
 }
 
-/// "Browsers at once" (RES-017): the machine's limit, 0 to 64 (0: no limit).
+/// "Browsers at once" (RES-017) / "Android devices at once" (RES-013): the machine's limit, 0 to 64 (0: no limit).
 struct BrowserLimitField: View {
     @Environment(AppStore.self) private var store
     let machine: Machine
+    var kind = "browser"
     @State private var limit = 0
     @State private var busy = false
 
+    private var browser: Bool { kind == "browser" }
+
     var body: some View {
-        let bc = Res.capOf(machine.raw["capability"], "browser")
+        let bc = Res.capOf(machine.raw["capability"], kind)
+        let ok = bc["tier"].string == (browser ? "browser" : "device")
+        let why = bc["reason"].string.isEmpty ? "not supported" : bc["reason"].string
         VStack(alignment: .leading, spacing: 2) {
-            Text(bc["tier"].string == "browser" ? "Can run agents' browsers." : "Can't run a browser: " + (bc["reason"].string.isEmpty ? "not supported" : bc["reason"].string))
-                .font(.caption).foregroundStyle(.secondary)
-            if bc["tier"].string == "browser" {
+            Text(ok ? (browser ? "Can run agents' browsers." : "Can run Android devices.")
+                    : (browser ? "Can't run a browser: " : "Can't run Android devices: ") + why)
+                .font(.caption).foregroundStyle(ok ? Color.secondary : Color.orange)
+            if ok {
                 Stepper(value: $limit, in: 0...64) {
-                    Text("Browsers at once: " + (limit == 0 ? "no limit" : "\(limit)"))
+                    Text((browser ? "Browsers at once: " : "Android devices at once: ") + (limit == 0 ? "no limit" : "\(limit)"))
                 }
-                .help("How many agents' browsers may run here at once; 0: no limit. An agent asking for one more is told which chats hold them.")
+                .help("How many \(browser ? "agents' browsers" : "Android devices") may run here at once; 0: no limit. An agent asking for one more is told which chats hold them.")
                 .task(id: limit) {
                     // (one request once the stepping stops)
                     try? await Task.sleep(for: .milliseconds(700))
@@ -330,7 +336,7 @@ struct BrowserLimitField: View {
     private func save(_ n: Int) {
         busy = true
         Task {
-            do { _ = try await store.api().call("PUT", "/machines/\(machine.id)/resources/browser-limit", body: ["limit": .number(Double(n))]) }
+            do { _ = try await store.api().call("PUT", "/machines/\(machine.id)/resources/\(browser ? "browser" : "android")-limit", body: ["limit": .number(Double(n))]) }
             catch { store.toast(error.localizedDescription, error: true) }
             await store.loadMachines()
             busy = false

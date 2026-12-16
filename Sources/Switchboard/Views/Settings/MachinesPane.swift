@@ -249,6 +249,7 @@ private struct MachineEditSheet: View {
                 TextField("Name", text: $name)
                 TextField("Labels", text: $labels, prompt: Text("Separated by commas"))
                 Stepper("Chats at once: \(capacity)", value: $capacity, in: 1...256)
+                if Res.capOf(machine.raw["capability"], "android").exists { BrowserLimitField(machine: machine, kind: "android") }
                 if Res.capOf(machine.raw["capability"], "browser").exists { BrowserLimitField(machine: machine) }
                 TextField("Price an hour", text: $price, prompt: Text("Free"))
                     .help("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")

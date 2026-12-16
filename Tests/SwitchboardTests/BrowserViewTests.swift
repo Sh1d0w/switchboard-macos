@@ -251,4 +251,15 @@ struct BrowserViewTests {
         // never past 2×
         #expect(ScreenPictureView.fit(CGSize(width: 100, height: 100), in: CGSize(width: 1000, height: 1000)) == CGRect(x: 400, y: 400, width: 200, height: 200))
     }
+
+    /// The Android device's view (RES-014): watchable, its own words, refusals and end.
+    @Test func device() {
+        #expect(AppStore.shared.canWatch("android") && AppStore.shared.canWatch("browser") && !AppStore.shared.canWatch("docker"))
+        #expect(Res.screenEndWords("", by: "agent", kind: "android") == "The device stopped.")
+        #expect(Res.screenEndWords("it went 5 minutes without adb", by: "idle", kind: "android") == "The device stopped: it went 5 minutes without adb.")
+        #expect(Res.screenEndWords("", by: "", kind: "android") == "The screen's stream ended.")
+        let s = ScreenStream(threadID: "t1", kind: "android")
+        #expect(s.kind == "android")
+        #expect(ScreenStream(threadID: "t1", kind: "weird").kind == "android")
+    }
 }

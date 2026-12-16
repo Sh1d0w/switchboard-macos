@@ -613,7 +613,7 @@ final class AppStore {
     }
 
     /// Whether a running resource of this kind can be watched here (its viewer).
-    func canWatch(_ kind: String) -> Bool { kind == "browser" }
+    func canWatch(_ kind: String) -> Bool { kind == "browser" || kind == "android" }
     func watchScreen(threadID: String, kind: String) {
         guard canWatch(kind) else { return }
         ScreenViewerWindows.show(threadID: threadID, kind: kind, store: self)
