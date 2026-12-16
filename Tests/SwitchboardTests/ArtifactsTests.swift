@@ -290,3 +290,43 @@ import WebKit
         #expect(!coloured("x = a -- b", "swift").contains { $0.hasPrefix("--") })
     }
 }
+
+/// A canvas comment whose send failed waits on its part with a cue; the cue's click brings the
+/// pop-up back with the comment and why it wasn't sent (the desktop's #94). Against a scratch
+/// server through a proxy that refuses the chat's messages (SB_CANVAS_TEST_ADDR, SB_CANVAS_TEST_ID:
+/// a design canvas, `canvas: 2`). Skipped without them.
+@Suite(.serialized) struct CanvasKeptCommentTests {
+    static let addr = ProcessInfo.processInfo.environment["SB_CANVAS_TEST_ADDR"]
+    static let id = ProcessInfo.processInfo.environment["SB_CANVAS_TEST_ID"] ?? ""
+
+    @MainActor @Test(.enabled(if: addr != nil)) func failedCommentWaitsAndComesBack() async throws {
+        let store = AppStore.shared
+        let c = APIClient(base: URL(string: Self.addr!)!)
+        store.client = c
+        let list = try await c.get("/threads").array.map { ChatThread($0) }
+        store.mergeThreads(list, snapshot: true)
+        let m = ArtifactViewerModel.shared
+        m.close(clearStore: false)
+        m.open(Self.id, version: 0)
+        for _ in 0..<50 where m.doc?.id != Self.id { try await Task.sleep(for: .milliseconds(100)) }
+        let v = try #require(m.doc?.version)
+        m.bridge(#"sb-canvas {"t":"ready","v":2,"boards":[{"id":"A","title":"Landing"}]}"#)
+        #expect(m.canvas)
+        m.bridge(#"sb-canvas {"t":"pick","id":"A3","label":"Autumn roasts are here"}"#)
+        #expect(m.pick?.id == "A3")
+        m.setDraft("Make the headline warmer")
+        m.sendComment()
+        for _ in 0..<50 where m.commentError.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(m.commentError.hasPrefix("Not sent: "))
+        m.closeComposer(byUser: true)
+        #expect(m.pick == nil)
+        #expect(m.waitingParts == ["A3"])
+        #expect(m.waitingFailed)
+        m.reopenWaiting()
+        #expect(m.pick?.id == "A3")
+        #expect(m.drafts["A3"] == "Make the headline warmer")
+        #expect(m.commentError.hasPrefix("Not sent: "))
+        _ = v
+        m.close(clearStore: false)
+    }
+}

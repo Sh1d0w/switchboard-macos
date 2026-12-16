@@ -233,6 +233,23 @@ private struct ArtifactContent: View {
                 }
                 if model.canvas, model.pick != nil {
                     CanvasCommentOverlay(model: model)
+                } else if model.canvas, !model.waitingParts.isEmpty {
+                    // a quiet cue: where comments wait unsent; a click brings the pop-up back
+                    let n = model.waitingParts.count
+                    VStack {
+                        Spacer()
+                        Button { model.reopenWaiting() } label: {
+                            Label(n == 1 ? "1 comment not sent · on \(model.waitingParts[0])" : "\(n) comments not sent",
+                                  systemImage: model.waitingFailed ? "exclamationmark.bubble" : "bubble.left")
+                                .font(.callout)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.regularMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(model.waitingFailed ? Color.sbYellow.opacity(0.6) : Color.primary.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open the comment again")
+                        .padding(.bottom, 16)
+                    }
                 }
             }
         } else {

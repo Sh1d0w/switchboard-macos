@@ -39,6 +39,8 @@ import UniformTypeIdentifiers
     var pickMissing = ""
     var drafts: [String: String] = [:]
     var keptDrafts: [String: [String: String]] = [:]
+    /// Why a kept comment wasn't sent, by canvas and part: it comes back with the pop-up.
+    var keptWhy: [String: [String: String]] = [:]
     /// The `@model` tokens picked into each part's draft (ART-014), by canvas and part: they go
     /// with the draft, away and back, and are sent as the message's `mentions`.
     var draftMentions: [String: [ModelMention.Token]] = [:]
@@ -460,8 +462,9 @@ import UniformTypeIdentifiers
     }
 
     func closeComposer(byUser: Bool) {
-        guard pick != nil else { return }
+        guard let p = pick else { return }
         if byUser { pickGated = true }
+        if !commentError.isEmpty, drafts[p.id] != nil { keptWhy[canvasOf, default: [:]][p.id] = commentError }
         pick = nil
         commentError = ""
         commentSent = false
@@ -530,6 +533,25 @@ import UniformTypeIdentifiers
 
     var history: [Sent] { pick.flatMap { sentByID[$0.id] } ?? [] }
 
+    /// The parts of the open canvas whose comment waits unsent (kept by Esc, a failed send, or
+    /// another artifact meanwhile), failed ones first.
+    var waitingParts: [String] {
+        let why = keptWhy[canvasOf] ?? [:]
+        return drafts.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.keys
+            .sorted { (why[$0] != nil ? 0 : 1, $0) < (why[$1] != nil ? 0 : 1, $1) }
+    }
+    var waitingFailed: Bool { waitingParts.contains { keptWhy[canvasOf]?[$0] != nil } }
+
+    /// The cue's click: the pop-up again on the first waiting part, with its comment, why it
+    /// wasn't sent and Retry.
+    func reopenWaiting() {
+        guard canvas, pick == nil, let id = waitingParts.first else { return }
+        pickGated = false
+        openComposer(id, CanvasLine.partLabel(id: id, label: "", boards: boards), nil, nil)
+        commentError = keptWhy[canvasOf]?[id] ?? ""
+        fire("pick", [.string(id)])
+    }
+
     func sendComment() {
         guard let p = pick, let d = doc, let c = store.client, !commentBusy else { return }
         let note = (drafts[p.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -558,8 +580,9 @@ import UniformTypeIdentifiers
                     var k = keptDrafts[of] ?? [:]
                     if k[p.id] == nil { k[p.id] = note }
                     keptDrafts[of] = k
+                    keptWhy[of, default: [:]][p.id] = "Not sent: " + err
                     store.toast("Comment on \(p.id) not sent: \(err)", error: true)
-                } else { keptDrafts[of]?[p.id] = nil }
+                } else { keptDrafts[of]?[p.id] = nil; keptWhy[of]?[p.id] = nil }
                 return
             }
             if let err {
@@ -572,6 +595,7 @@ import UniformTypeIdentifiers
                 return
             }
             draftMentions[mkey] = nil
+            keptWhy[of]?[p.id] = nil
             if sentByID[p.id] == nil { sentOrder.append(p.id) }
             sentByID[p.id, default: []].append(Sent(text: note, version: p.version))
             drafts[p.id] = nil
