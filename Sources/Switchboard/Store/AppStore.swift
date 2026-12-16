@@ -74,6 +74,8 @@ final class AppStore {
     let feed = FeedModel()
     /// What runs beside the chats (RES-002..): every machine's resources and shared items.
     let res = ResourceStore()
+    /// Operator, the server's own assistant (OPS-001..006), when /whoami says `"operator": true`.
+    let op = OperatorStore()
     /// What the server takes in uploads (`GET /uploads/limits`), asked with /whoami and after a reconnect.
     var uploadLimits = UploadLimits.older
     var health: JSON = .null
@@ -103,8 +105,10 @@ final class AppStore {
     var currentProjectID: String? = Prefs.lastProject
     var openThreadID: String? = nil
     var chat: ChatSession? = nil
-    var showDashboard = true  // the desktop opens on the Dashboard
+    var showDashboard = true { didSet { if showDashboard { showOperator = false } } }  // the desktop opens on the Dashboard
     var showInbox = false
+    /// Operator's page in place of the chat (⇧⌘O)
+    var showOperator = false { didSet { if showOperator { showDashboard = false } } }
     var showAutomations = false
     var showArtifactsBrowser = false
     var showNewProject = false
@@ -253,6 +257,8 @@ final class AppStore {
             let w = try await c.get("/whoami")
             whoami = w
             setConnected()
+            op.store = self
+            op.sync()
             let before = compat
             compat = Self.compare(api: w["api"].intOrNil, apiMin: w["api_min"].intOrNil)
             compatMessage = ""
@@ -559,7 +565,7 @@ final class AppStore {
         let changed = currentProjectID != id
         currentProjectID = id
         Prefs.lastProject = id
-        if !auto { showDashboard = false }
+        if !auto { showDashboard = false; showOperator = false }
         if changed { pulls = []; artifacts = []; buildLog = "" }
         Task { await loadPulls(); await loadArtifacts() }
         openMainChat(auto: auto)
@@ -587,7 +593,7 @@ final class AppStore {
             pulls = []; artifacts = []
             Task { await loadPulls(); await loadArtifacts() }
         }
-        if !auto { showDashboard = false }
+        if !auto { showDashboard = false; showOperator = false }
         threads[id]?.unread = false
         if openThreadID == id, chat != nil { return }
         openThreadID = id
@@ -740,6 +746,7 @@ final class AppStore {
         chatCache = ChatCache()
         composers = [:]
         res.reset()
+        op.stopStream(); op.drop()
     }
 }
 

@@ -392,6 +392,10 @@ struct OverflowMenu: View {
                     if t.parentID.isEmpty, let p = store.project(pid) {
                         Button { store.projectSettingsFor = p } label: { Label("Project settings…", systemImage: "gearshape") }
                     }
+                    if store.op.supported {
+                        Button { store.op.askAbout(t.id) } label: { Label("Ask Operator about this chat", systemImage: "headset") }
+                            .help("A new conversation with Operator about this chat, in its project")
+                    }
                     if let r = resourcesRow(t) {
                         Button { store.showResources = true } label: {
                             Label(title(r.tree ? "Agents' resources" : "Resources", r.detail), systemImage: r.failed ? "exclamationmark.triangle" : "shippingbox")

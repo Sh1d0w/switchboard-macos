@@ -75,6 +75,11 @@ struct AppCommands: Commands {
             Button("Stop with Its Agents") { store.chat?.stop(tree: true) }
                 .keyboardShortcut(".", modifiers: [.command, .shift])
                 .disabled(store.chat == nil)
+            if store.op.supported {
+                Divider()
+                Button("Ask Operator About This Chat") { if let id = store.chat?.threadID { store.op.askAbout(id) } }
+                    .disabled(store.chat == nil || store.showDashboard || store.showOperator)
+            }
             Divider()
             Button("Previous Chat") { store.stepChat(-1) }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
@@ -86,6 +91,9 @@ struct AppCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button("Dashboard") { store.showDashboard.toggle() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button("Operator") { store.showOperator.toggle() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(!store.op.supported)
             Button("Needs You") { store.showInbox.toggle() }
                 .keyboardShortcut("i")
             Button("Automations") { store.showAutomations = true }
@@ -94,9 +102,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(store.currentProject == nil)
             Divider()
-            ForEach(Array(zip(DockPanel.allCases, ["o", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
+            ForEach(Array(zip(DockPanel.allCases, ["l", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
                 Button(panel.title) {
-                    if store.showDashboard { return }
+                    if store.showDashboard || store.showOperator { return }
                     if panel == .overview { store.showOverview.toggle(); return }
                     if panel == .changes, store.dock != .changes, store.chat?.thread?.isCoordinator == true {
                         store.toast("The coordinator doesn't change code itself. Open one of its agents to see what it changed.")

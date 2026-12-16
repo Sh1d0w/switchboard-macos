@@ -102,6 +102,11 @@ struct UserBubble: View {
             } else if row.reached {
                 Label("Reached the agent mid-task", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary)
             }
+            if row.payload["via"].string == "operator" {
+                // (Operator sent it: a change the user approved)
+                Label("via Operator", systemImage: "headset").font(.caption).foregroundStyle(.secondary)
+                    .help("Operator sent this message after you approved it")
+            }
         }
         .opacity(row.queued ? 0.6 : 1)
         .frame(maxWidth: .infinity, alignment: .trailing)

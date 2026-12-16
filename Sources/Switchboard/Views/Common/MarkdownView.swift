@@ -10,6 +10,8 @@ struct MarkdownView: View {
     /// Off for text that changes many times a second (a reply as it streams): each version would
     /// take a place in the cache.
     var cached = true
+    /// Where a link goes instead of AppStore.openLink (Operator's: deep links, nothing outside the app).
+    var onLink: ((URL) -> Void)? = nil
 
     var body: some View {
         let blocks = cached ? MarkdownCache.shared.blocks(text) : MarkdownCache.parse(text)
@@ -20,7 +22,7 @@ struct MarkdownView: View {
         }
         .modifier(SelectableText(on: selectable))
         .environment(\.openURL, OpenURLAction { url in
-            AppStore.shared.openLink(url)
+            if let onLink { onLink(url) } else { AppStore.shared.openLink(url) }
             return .handled
         })
     }

@@ -63,7 +63,7 @@ struct DockSheet: View {
 
     static func shortcut(_ p: DockPanel) -> String {
         switch p {
-        case .overview: return "⇧⌘O"
+        case .overview: return "⇧⌘L"
         case .changes: return "⇧⌘D"
         case .artifacts: return "⇧⌘A"
         case .memory: return "⇧⌘M"

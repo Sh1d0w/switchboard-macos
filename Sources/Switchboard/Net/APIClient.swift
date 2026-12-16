@@ -271,12 +271,12 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
 
     /// Opens `GET /stream?since=`, yielding frames split on blank lines. The request times out
     /// after 45 s of silence (the server pings every 20 s).
-    func stream(since: Int64) -> AsyncThrowingStream<Frame, Error> {
+    func stream(since: Int64, path: String = "/stream") -> AsyncThrowingStream<Frame, Error> {
         AsyncThrowingStream { cont in
             let task = Task {
                 do {
                     try self.routeCheck()
-                    var r = self.makeRequest("GET", "/stream", query: ["since": "\(since)"], timeout: 45)
+                    var r = self.makeRequest("GET", path, query: ["since": "\(since)"], timeout: 45)
                     r.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     let (bytes, resp) = try await self.streamSession.bytes(for: r)
                     guard let http = resp as? HTTPURLResponse else { throw AppError.message("No answer") }

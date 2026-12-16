@@ -96,6 +96,15 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 | Watching and taking control of the browser (RES-018, RES-019) | **Done.** Watch opens a window per chat (Browser · chat): who and which ("Chrome 159 · Desktop · 1280×800 · on …"), how many watch, the address line from the server's record (its title, tabs), the page fitted (never past 2×) with the last click ringed, the action log beside it ("You …", "A viewer …" in a second colour), and a foot with the state, memory, Open chat and Stop browser. Watched only while the window is shown; a lost stream is tried again (1, 2, 4 s); the end's reason in place of the picture with Watch again. Take control (where the machine allows it): the bar "What you type goes to this page and to this chat's agent", Paste, Hand back (or ⌃⌥⎋), back/forward/reload and an address of your own (only http and https, no user or password), the host shown whole; the pointer, wheel, keys (by the physical key; ⌘'s shortcuts go as Ctrl's, the page being Chrome on Linux; ⌘V pastes) and text go as the contract's messages, one at a time, 33 ms apart, moves merged, for the picture shown; a page's dialog answered with OK / Cancel (a prompt's field); a reconnect within 10 s keeps control; closing or minimising the window hands back. "Browser can't start here" in a chat whose machine can't run one. |
 | Android devices: the device view (RES-013, RES-014) | **Not yet.** The project's and Settings' switches are done; watching a device isn't. |
 
+## Operator
+
+| Feature | Status |
+|---|---|
+| Operator's page (OPS-001..004) | **Done.** On a server with Operator: a headset in the toolbar (filled while it works, the number of changes waiting as its badge) and View → Operator (⇧⌘O; the Overview moves to ⇧⌘L) put the page in place of the chat. Its header: what the conversation is about (the server or a project; a new one from the menu), the chat it's about, earlier conversations (newest first, a lamp while one works, its waiting count, Delete asked once), a new one. "Operator is off…" or "Operator's model can't be used…" with Open Settings. A new conversation opens on the open project, with the words for it and the four suggestions; it's made on its first message. The transcript comes from Operator's own stream (`/operator/stream`, kept open while connected): its text with no way out of the app (a link to anywhere else is its words and address as text; a picture its alt text), deep links as buttons (Settings' pane, a project's section, a machine, an automation, a chat, a draft that fills the chat's composer), its steps, the change cards (title, target, the change as a red / green diff or a message whole, what it does, the red warning, "Operator: …", Approve / Deny, or how it ended; a 409 shows the card as it is now), the health check (each area with "look into it"), feed posts with when they're due and Undo. The composer queues while it works ("Queued until Operator's turn ends"), Stop ends the turn and keeps what it had written, a refused message comes back to the composer with "Not sent: …". |
+| Ask Operator about a chat (OPS-004) | **Done.** In the chat's ••• menu and the Chat menu: a new conversation in the chat's project, about that chat. |
+| Settings → Operator (OPS-005) | **Done.** On, its model (only ones that passed the tool-call test; a model away from this network says where what it reads goes; one that can't run it says so), the daily token cap with today's use, what it may propose and what stays yours, Clear all (asked once). |
+| Elsewhere (OPS-006) | **Done.** A message Operator sent shows "via Operator" under it; its feed posts say "from Operator"; its requests are their own "Operator" row in Usage. |
+
 ## Settings
 
 | Feature | Status |
@@ -111,7 +120,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 - **Shortcuts.** ⌘ replaces Ctrl:
   - ⌘, opens the app's Settings; ⌥⌘, opens Project Settings.
   - ⌘K switches model; ⌘. stops; ⇧⌘. stops with agents.
-  - ⌘I opens Needs you; ⇧⌘H the Dashboard; ⇧⌘T Automations; ⇧⌘F the artifacts browser.
+  - ⌘I opens Needs you; ⇧⌘H the Dashboard; ⇧⌘O Operator; ⇧⌘T Automations; ⇧⌘F the artifacts browser; ⇧⌘L the Overview.
   - ⌥⌘↑ and ⌥⌘↓ go to the previous and next chat; ⌘/ shows Help.
 - **Icons.** SF Symbols replace the Lucide icons.
 - **Look.** Light and dark mode follow the system. Floating controls use Liquid Glass.

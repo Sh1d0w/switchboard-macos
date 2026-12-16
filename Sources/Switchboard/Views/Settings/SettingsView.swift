@@ -19,6 +19,7 @@ struct SettingsView: View {
         Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server.", color: .sbBlue),
         Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept.", color: .sbTeal),
         Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing.", color: .sbRed),
+        Section(id: "operator", name: "Operator", symbol: "headset", blurb: "The server's own assistant: its model, its daily cap, and what it may propose.", color: .sbIndigo),
     ]
     static let server: [Section] = [
         Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version.", color: .gray),
@@ -39,7 +40,8 @@ struct SettingsView: View {
         NavigationSplitView {
             List(selection: selection) {
                 SwiftUI.Section("Agents") {
-                    ForEach(Self.agents) { s in row(s) }
+                    // (Operator: a server that has it)
+                    ForEach(Self.agents.filter { $0.id != "operator" || store.op.supported }) { s in row(s) }
                 }
                 SwiftUI.Section("Server") {
                     // (Docker & devices: a server with chat resources)
@@ -82,6 +84,7 @@ struct SettingsView: View {
         case "server": ServerPane()
         case "machines": MachinesPane()
         case "resources": ResourcesPane()
+        case "operator": OperatorPane()
         case "backups": BackupsPane()
         case "usage": UsagePane()
         case "export": ExportPane()

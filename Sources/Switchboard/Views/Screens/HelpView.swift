@@ -23,7 +23,8 @@ struct HelpView: View {
             Shortcut(keys: ["⌥⌘↑", "⌥⌘↓"], what: "Previous / next chat"),
         ]),
         ("Panels", [
-            Shortcut(keys: ["⇧⌘O"], what: "Overview panel in the coordinator's chat"),
+            Shortcut(keys: ["⇧⌘O"], what: "Operator: ask the server's assistant"),
+            Shortcut(keys: ["⇧⌘L"], what: "Overview panel in the coordinator's chat"),
             Shortcut(keys: ["⇧⌘D"], what: "Changes on the chat's branch"),
             Shortcut(keys: ["⇧⌘A"], what: "Artifacts"),
             Shortcut(keys: ["⇧⌘M"], what: "Project memory"),

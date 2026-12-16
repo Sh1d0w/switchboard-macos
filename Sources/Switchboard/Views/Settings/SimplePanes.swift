@@ -143,9 +143,11 @@ struct ChatSettingsPane: View {
 struct UsagePane: View {
     @Environment(AppStore.self) private var store
     struct Row: Identifiable {
-        var id: String { project + "|" + model }
+        var id: String { (op ? "operator" : project) + "|" + model }
         var project: String, model: String
         var input: Int64, output: Int64, cached: Int64, cacheWrite: Int64, cost: Double, requests: Int64
+        /// Operator's own requests (no project): shown as "Operator"
+        var op = false
     }
     @State private var days = 30
     @State private var rows: [Row] = []
@@ -192,7 +194,10 @@ struct UsagePane: View {
                         ForEach(rows) { r in
                             GridRow {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(store.project(r.project)?.name ?? r.project).lineLimit(1)
+                                    Group {
+                                        if r.op { Label("Operator", systemImage: "headset") }
+                                        else { Text(store.project(r.project)?.name ?? (r.project.isEmpty ? "No project" : r.project)) }
+                                    }.lineLimit(1)
                                     Text(store.modelLabel(r.model)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -246,7 +251,8 @@ struct UsagePane: View {
     static func rows(_ j: JSON) -> [Row] {
         j.array.map {
             Row(project: $0["project_id"].string, model: $0["model_id"].string, input: $0["input"].int64, output: $0["output"].int64,
-                cached: $0["cached"].int64, cacheWrite: $0["cache_write"].int64, cost: $0["cost"].double, requests: $0["requests"].int64)
+                cached: $0["cached"].int64, cacheWrite: $0["cache_write"].int64, cost: $0["cost"].double, requests: $0["requests"].int64,
+                op: $0["operator"].bool)
         }
     }
 }
