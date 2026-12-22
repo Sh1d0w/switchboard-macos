@@ -56,6 +56,17 @@ import Testing
         chat.close()
     }
 
+    @Test(.enabled(if: dir != nil)) func mediaGroup() {
+        _ = NSApplication.shared
+        let sha = String(repeating: "b", count: 64)
+        let files: [JSON] = (0..<11).map { i in
+            i % 3 == 1 ? ["sha": .string(sha), "name": .string("clip\(i).mp4"), "mime": "video/mp4"]
+                : ["sha": .string(sha), "name": .string("shot\(i).png"), "mime": "image/png"]
+        }
+        save("media-group", MediaGroupView(files: files), width: 680)
+        save("media-group-dark", MediaGroupView(files: Array(files.prefix(3))), width: 680, dark: true)
+    }
+
     @Test(.enabled(if: dir != nil)) func dashboard() {
         _ = NSApplication.shared
         let store = AppStore.shared

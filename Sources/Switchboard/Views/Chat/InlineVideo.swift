@@ -10,6 +10,7 @@ struct InlineVideo: View {
     @State private var player: AVPlayer?
     @State private var loading = false
     @State private var failed = false
+    @State private var posterFailed = false  // (a damaged poster: the black box and the play button)
     @State private var shape: CGFloat? = nil  // width / height, once the video is known
     @Bindable private var large = VideoEnlargeModel.shared
 
@@ -21,8 +22,8 @@ struct InlineVideo: View {
                 if let player, !(large.shown && large.player === player) {
                     PlayerView(player: player)
                 } else {
-                    if APIClient.validSha(media["poster"]["sha"].string) {
-                        BlobImage(sha: media["poster"]["sha"].string)
+                    if APIClient.validSha(media["poster"]["sha"].string) && !posterFailed {
+                        PosterImage(sha: media["poster"]["sha"].string, failed: $posterFailed)
                     }
                     if player != nil {
                         Text("Playing large").font(.callout).foregroundStyle(.white.opacity(0.85))

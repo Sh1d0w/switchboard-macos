@@ -4,7 +4,7 @@ import Foundation
 struct Row: Identifiable, Equatable {
     enum Kind: String {
         case user, assistant, reasoning, tool, work, agentMessage, system, error, git, artifact, agentCard, consult
-        case question, approval, media, agentFiles, advice, compaction, review, reviewReply, automationRan, memoryTidy
+        case question, approval, media, mediaGroup, agentFiles, advice, compaction, review, reviewReply, automationRan, memoryTidy
     }
 
     var id: String
@@ -512,6 +512,16 @@ struct TranscriptBuilder {
                 r.payload = p; r.files = [p]; r.linkThread = s("from")
                 append(r)
             } else {
+                // A run of the agent's pictures and videos (two or more, nothing between: a text
+                // still streaming after them doesn't count) is one block of tiles; a document or a
+                // file is a row of its own and breaks the run.
+                if Media.tileable(s("mime")), let i = rows.indices.last(where: { !rows[$0].streaming }),
+                   rows[i].kind == .mediaGroup || (rows[i].kind == .media && Media.tileable(rows[i].payload["mime"].string)) {
+                    rows[i].kind = .mediaGroup
+                    rows[i].files.append(p)
+                    rows[i].text = ""
+                    return
+                }
                 var r = Row(id: "e\(e.id)", kind: .media, eventID: e.id, ts: e.ts)
                 r.payload = p; r.files = [p]; r.text = s("caption")
                 append(r)

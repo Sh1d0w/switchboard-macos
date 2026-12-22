@@ -22,6 +22,7 @@ struct RowView: View {
         case .question: QuestionCard(row: row, chat: chat)
         case .approval: ApprovalCard(row: row, chat: chat)
         case .media: MediaRow(row: row, chat: chat)
+        case .mediaGroup: MediaGroupView(files: row.files)
         case .agentFiles: AgentFilesRow(row: row, chat: chat)
         case .advice: AdviceCard(row: row, chat: chat)
         case .compaction: CompactionLine(row: row)

@@ -2,7 +2,6 @@ import AVKit
 import PDFKit
 import SwiftUI
 
-let pictureMimes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]
 
 /// A picture from the server's blobs (never any other URL).
 struct BlobImage: View {
@@ -63,8 +62,8 @@ struct AttachmentGrid: View {
 
     var body: some View {
         let review = VideoReview.reviewLine(messageText)
-        let pics = files.filter { pictureMimes.contains($0["mime"].string) && APIClient.validSha($0["sha"].string) }
-        let others = files.filter { !(pictureMimes.contains($0["mime"].string) && APIClient.validSha($0["sha"].string)) }
+        let pics = files.filter { Media.isImage($0["mime"].string) && APIClient.validSha($0["sha"].string) }
+        let others = files.filter { !(Media.isImage($0["mime"].string) && APIClient.validSha($0["sha"].string)) }
         VStack(alignment: alignTrailing ? .trailing : .leading, spacing: 6) {
             if pics.count == 1 {
                 PictureTile(file: pics[0], all: pics, index: 0, single: true)
@@ -91,7 +90,7 @@ struct AttachmentGrid: View {
                     }
                     .buttonStyle(.plain)
                     .help("Open the video at version \(r.version)")
-                } else if videos, f["mime"].string.hasPrefix("video/"), APIClient.validSha(f["sha"].string) {
+                } else if videos, Media.isVideo(f["mime"].string), APIClient.validSha(f["sha"].string) {
                     InlineVideo(media: f)
                 } else if DocumentCard.isDocument(f, previews: chat?.previews ?? [:]) {
                     DocumentCard(file: f, chat: chat)
@@ -183,9 +182,9 @@ struct MediaRow: View {
         let p = row.payload
         let mime = p["mime"].string
         VStack(alignment: .leading, spacing: 6) {
-            if mime.hasPrefix("video/") {
+            if Media.isVideo(mime) {
                 InlineVideo(media: p)
-            } else if mime.hasPrefix("image/") && APIClient.validSha(p["sha"].string) {
+            } else if Media.isImage(mime) && APIClient.validSha(p["sha"].string) {
                 PictureTile(file: p, all: [p], index: 0, single: true)
             } else if DocumentCard.isDocument(p, previews: chat.previews) {
                 DocumentCard(file: p, chat: chat)
@@ -206,13 +205,15 @@ struct AgentFilesRow: View {
         let p = row.payload
         let title = store.threads[row.linkThread]?.title.isEmpty == false ? store.threads[row.linkThread]!.title
             : (p["title"].string.isEmpty ? p["role"].string : p["title"].string)
-        let allPics = row.files.allSatisfy { pictureMimes.contains($0["mime"].string) }
+        let allPics = row.files.allSatisfy { Media.isImage($0["mime"].string) }
+        let allVideos = row.files.allSatisfy { Media.isVideo($0["mime"].string) }
         let many = row.files.count > 1
         VStack(alignment: .leading, spacing: 8) {
             Button { if store.threads[row.linkThread] != nil { store.openChat(row.linkThread) } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "cpu").foregroundStyle(.tint)
-                    Text((allPics ? (many ? "Screenshots from " : "Screenshot from ") : (many ? "Files from " : "File from ")) + title)
+                    Text((allPics ? (many ? "Screenshots from " : "Screenshot from ") : allVideos ? (many ? "Videos from " : "Video from ")
+                          : (many ? "Files from " : "File from ")) + title)
                         .fontWeight(.semibold)
                 }
             }
@@ -451,6 +452,9 @@ struct LightboxView: View {
             let item = model.items[model.index]
             ZStack {
                 Color.black.opacity(0.88).ignoresSafeArea().onTapGesture { close() }
+                if Media.isVideo(item.mime) {
+                    LightboxVideo(item: item).padding(60)
+                } else {
                 BlobImage(sha: item.sha).scaledToFit()
                     .scaleEffect(zoom)
                     .offset(x: offset.width + drag.width, y: offset.height + drag.height)
@@ -461,6 +465,7 @@ struct LightboxView: View {
                     .onTapGesture(count: 1) { withAnimation(.easeInOut(duration: 0.18)) { folded.toggle() } }
                     .accessibilityAction(named: folded ? "Show the bars" : "Hide the bars") { folded.toggle() }
                     .padding(60)
+                }
                 VStack {
                     HStack {
                         Text("\(model.index + 1) / \(model.items.count)").foregroundStyle(.white).monospacedDigit()
