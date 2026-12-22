@@ -164,7 +164,8 @@ final class AppStore {
     var chatCache = ChatCache()
     @ObservationIgnored var composers: [String: ComposerState] = [:]
 
-    private init() {}
+    /// The app has one (`shared`); a test makes its own, so tests running alongside don't share its state.
+    init() {}
 
     // MARK: - Start and connect
 

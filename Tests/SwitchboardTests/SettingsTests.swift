@@ -194,7 +194,7 @@ import Testing
     static func get(_ url: String) async throws -> (Data, URLResponse) {
         var tries = 0
         while true {
-            do { return try await URLSession.shared.data(from: URL(string: url)!) } catch let e as URLError where e.code == .cannotConnectToHost && tries < 4 {
+            do { return try await URLSession.shared.data(from: URL(string: url)!) } catch let e as URLError where e.code == .cannotConnectToHost && tries < 20 {  // (up to 5 s: a loaded CI machine)
                 tries += 1
                 try await Task.sleep(for: .milliseconds(250))
             }

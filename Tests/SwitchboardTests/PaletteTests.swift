@@ -8,7 +8,7 @@ import Testing
 @MainActor @Suite(.serialized) struct PaletteTests {
     private func seed() -> AppStore {
         _ = NSApplication.shared
-        let s = AppStore.shared
+        let s = AppStore()   // (its own: tests running alongside change AppStore.shared)
         s.projects = [Project(["id": "p1", "name": "Shop"]), Project(["id": "p2", "name": "Docs"])]
         s.inbox = []
         s.threads = [
@@ -64,7 +64,12 @@ import Testing
         }
     }
 
-    private func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+    /// Waits without holding the main thread (a nested run loop starved the other tests' main-queue
+    /// work: LoopbackAuthTests' listener, on CI), until `done` or `s` seconds.
+    private func spin(_ s: Double, until done: () -> Bool = { false }) async {
+        let end = Date().addingTimeInterval(s)
+        while Date() < end && !done() { try? await Task.sleep(for: .milliseconds(50)) }
+    }
 
     private func key(_ w: NSWindow, _ chars: String, _ code: UInt16) {
         for t in [NSEvent.EventType.keyDown, .keyUp] {
@@ -75,22 +80,23 @@ import Testing
         }
     }
 
-    @Test func escCloses() throws {
+    @Test func escCloses() async throws {
         _ = NSApplication.shared
-        let s = AppStore.shared
+        let s = AppStore()   // (its own: tests running alongside change AppStore.shared)
         s.projects = [Project(["id": "p1", "name": "Shop"])]
         s.threads = ["c1": ChatThread(["id": "c1", "project_id": "p1", "kind": "orchestrator", "status": "idle", "created": 1])]
         s.currentProjectID = "p1"
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
         w.contentView = NSHostingView(rootView: Host().environment(s))
         w.makeKeyAndOrderFront(nil)
-        spin(0.3)
+        await spin(0.3)
         for kind in [PaletteKind.switcher, .actions] {
             s.palette = kind
-            spin(1.0)
+            await spin(3) { w.attachedSheet != nil }
             let sheet = try #require(w.attachedSheet, "the palette opened")
+            await spin(0.3)
             key(sheet, "\u{1B}", 53)                 // Esc
-            spin(1.0)
+            await spin(3) { w.attachedSheet == nil }
             #expect(s.palette == nil && w.attachedSheet == nil, "Esc closed \(kind)")
         }
         // ↓ then Return: the second row's chat opens and the palette closes
@@ -98,14 +104,17 @@ import Testing
         s.threads["c2"] = ChatThread(["id": "c2", "project_id": "p2", "kind": "orchestrator", "status": "idle", "created": 1])
         s.openThreadID = nil
         s.palette = .switcher
-        spin(1.0)
+        await spin(3) { w.attachedSheet != nil }
         let sheet = try #require(w.attachedSheet)
+        await spin(0.3)
         let rows = PaletteLogic.switcherRows(s, query: "").rows.map(\.id)
         key(sheet, String(UnicodeScalar(NSDownArrowFunctionKey)!), 125)
-        spin(0.3)
+        await spin(0.3)
         key(sheet, "\r", 36)
-        spin(1.0)
-        #expect(rows == ["c1", "c2"] && s.openThreadID == "c2" && s.palette == nil)
+        await spin(3) { w.attachedSheet == nil }
+        #expect(rows == ["c1", "c2"])
+        #expect(s.openThreadID == "c2")
+        #expect(s.palette == nil && w.attachedSheet == nil)
         w.orderOut(nil)
     }
 }
