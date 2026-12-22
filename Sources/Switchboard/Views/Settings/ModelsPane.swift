@@ -9,7 +9,7 @@ struct ModelsPane: View {
         let id: String, name: String, symbol: String, hint: String, keyURL: String
         var color: Color {
             switch id {
-            case "anthropic": return .sbOrange
+            case "anthropic", "claude-subscription": return .sbOrange
             case "openai": return .sbGreen
             case "google": return .sbBlue
             case "openrouter": return .sbPurple
@@ -23,6 +23,8 @@ struct ModelsPane: View {
         Kind(id: "openai", name: "OpenAI", symbol: "brain", hint: "GPT and o-series models, with an API key from the OpenAI platform.", keyURL: "https://platform.openai.com/api-keys"),
         Kind(id: "google", name: "Google", symbol: "square.on.circle", hint: "Gemini models, with an API key from Google AI Studio.", keyURL: "https://aistudio.google.com/apikey"),
         Kind(id: "openrouter", name: "OpenRouter", symbol: "arrow.triangle.branch", hint: "Hundreds of models through one OpenRouter account: connect it in the browser, or paste a key.", keyURL: "https://openrouter.ai/settings/keys"),
+        // Anthropic's second way in (picked under Anthropic, not in the kinds' row): the plan's token, for Claude Code
+        Kind(id: "claude-subscription", name: "Claude subscription", symbol: "sparkles", hint: "Your Claude Pro or Max plan, for agents only, through the official Claude Code. Run claude setup-token in a terminal and paste the token it prints: it's valid for a year and stays on the server.", keyURL: ""),
     ]
     static func kind(_ id: String) -> Kind { kinds.first { $0.id == id } ?? kinds[0] }
 
@@ -39,6 +41,11 @@ struct ModelsPane: View {
     @State private var embPick = ""
     @State private var busy = ""
     @State private var removing: Provider? = nil
+    /// This session's failed tests (id → why, when): shown until a test passes since.
+    @State private var failed: [String: (why: String, at: Int64)] = [:]
+    /// The providers whose older models are unfolded.
+    @State private var showOlder: Set<String> = []
+    @State private var now = Int64(Date().timeIntervalSince1970 * 1000)
 
     var body: some View {
         Form {
@@ -57,6 +64,13 @@ struct ModelsPane: View {
             while memFollowing && !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
                 await loadMemSearch()
+            }
+        }
+        // (the token's end is read against a clock that moves while the page is open)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(600))
+                now = Int64(Date().timeIntervalSince1970 * 1000)
             }
         }
         .sheet(item: $prices) { m in PricesSheet(model: m, err: $err) }
@@ -86,12 +100,25 @@ struct ModelsPane: View {
             ForEach(store.providers) { p in
                 DisclosureGroup(isExpanded: Binding(get: { expanded.contains(p.id) }, set: { if $0 { expanded.insert(p.id) } else { expanded.remove(p.id) } })) {
                     let ms = store.models.filter { $0.providerID == p.id }
+                    let base = ModelsLogic.shared(ms)
+                    let older = ModelsLogic.olderIDs(ms) { $0.id == advisor || !failure($0).isEmpty }
+                    let unfolded = showOlder.contains(p.id)
                     if p.kind == "openrouter" { TierRow(provider: p, err: $err) }
                     if ms.isEmpty {
                         Text(p.kind == "openrouter" ? "No models chosen yet." : "No models found yet: refresh once the server is up.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    ForEach(ms) { m in modelRow(m, provider: p) }
+                    ForEach(ms.filter { unfolded || !older.contains($0.id) }) { m in modelRow(m, provider: p, base: base) }
+                    if !older.isEmpty {
+                        Button {
+                            if unfolded { showOlder.remove(p.id) } else { showOlder.insert(p.id) }
+                        } label: {
+                            Label(unfolded ? "Hide older models" : older.count == 1 ? "1 older model" : "\(older.count) older models",
+                                  systemImage: unfolded ? "chevron.down" : "chevron.right")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain).padding(.leading, 30)
+                    }
                 } label: {
                     providerRow(p)
                 }
@@ -103,17 +130,26 @@ struct ModelsPane: View {
 
     private func providerRow(_ p: Provider) -> some View {
         let k = Self.kind(p.kind)
-        let count = store.models.filter { $0.providerID == p.id }.count
+        let ms = store.models.filter { $0.providerID == p.id }
+        let count = ms.count
+        let tok = ModelsLogic.tokenState(p, now: now)
+        let tag = ModelsLogic.keyTag(p, now: now)
+        let sharedLine = ModelsLogic.sharedText(ModelsLogic.shared(ms))
         return HStack(spacing: 10) {
             IconTile(symbol: k.symbol, color: k.color, size: 28)
             VStack(alignment: .leading, spacing: 1) {
                 Text(p.name).fontWeight(.medium)
-                Text(p.kind == "openai-compatible" ? p.baseURL : "\(k.name) API")
-                    .font(p.kind == "openai-compatible" ? .caption.monospaced() : .caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(ModelsLogic.providerLine(p, kindName: k.name, now: now))
+                    .font(p.kind == "openai-compatible" ? .caption.monospaced() : .caption)
+                    .foregroundStyle(tok == .expired ? Color.sbRed : tok == .soon ? .sbYellow : .secondary).lineLimit(1)
             }
             Spacer()
+            // what all its models share, said once
+            if !sharedLine.isEmpty { Text(sharedLine).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             Tag(text: count == 1 ? "1 model" : "\(count) models")
-            Tag(text: p.hasKey ? "key set" : "no key", color: p.hasKey ? .sbGreen : .secondary, symbol: p.hasKey ? "key.fill" : nil)
+            Tag(text: tag.text, color: tok == .expired ? .sbRed : tok == .soon ? .sbYellow : p.hasKey ? .sbGreen : .secondary,
+                symbol: p.hasKey ? "key.fill" : nil)
+                .help(tag.tip)
             if p.kind == "openrouter" {
                 Button("Choose models", systemImage: "checklist") { choosing = p }.controlSize(.small)
             }
@@ -125,56 +161,84 @@ struct ModelsPane: View {
             .buttonStyle(.borderless).accessibilityLabel("Refresh models").help("Refresh models")
             Menu {
                 Button("Rename…", systemImage: "pencil") { renaming = p }
-                Button("Replace key…", systemImage: "key") { rekey = p }
+                Button(p.subscription ? "Replace token…" : "Replace key…", systemImage: "key") { rekey = p }
                 Divider()
                 Button("Remove", systemImage: "trash", role: .destructive) { removing = p }
             } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More for \(p.name)").help("Rename, replace key or remove")
+                .accessibilityLabel("More for \(p.name)").help(p.subscription ? "Rename, replace token or remove" : "Rename, replace key or remove")
         }
         .contextMenu {
             Button("Rename…") { renaming = p }
-            Button("Replace key…") { rekey = p }
+            Button(p.subscription ? "Replace token…" : "Replace key…") { rekey = p }
             Button("Refresh models") { Task { await refresh(p) } }
             Divider()
             Button("Remove", role: .destructive) { removing = p }
         }
     }
 
-    private func modelRow(_ m: LLMModel, provider p: Provider) -> some View {
+    private func failure(_ m: LLMModel) -> String { ModelsLogic.failure(m, session: failed[m.id]) }
+
+    /// One line a model: how its test stands (a dot, and when), only what it has that the rest
+    /// don't (the provider's header says what they share), Test while it needs one, and a menu.
+    private func modelRow(_ m: LLMModel, provider p: Provider, base: ModelsLogic.Shared) -> some View {
         // (the user's display name first; OpenRouter's ids say less than its names)
         let title = !m.caps.labelUser.isEmpty ? m.caps.labelUser
             : p.kind == "openrouter" && !m.caps.label.isEmpty ? (m.caps.label.components(separatedBy: ": ").last ?? m.caps.label) : m.name
-        let priced = m.caps.priceIn + m.caps.priceOut > 0
+        let fail = failure(m)
+        let sub = p.subscription  // (answers agents only: no test)
+        let busy = testing.contains(m.id) || m.testing
+        let needsTest = !sub && (!fail.isEmpty || m.tested == 0)
+        let ctx = m.caps.effectiveContext
+        let dot: Color = !fail.isEmpty ? .sbRed : sub ? .secondary.opacity(0.6) : m.tested > 0 ? .sbGreen : .sbYellow
         return HStack(spacing: 8) {
-            Circle().fill(m.tested > 0 ? Color.sbGreen : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
-                .help(m.tested > 0 ? "Tested" : "Not tested")
+            Circle().fill(dot).frame(width: 7, height: 7)
+                .help(!fail.isEmpty ? "Its last test failed" : sub ? "Answers agents only: not tested" : m.tested > 0 ? "Tested" : "Not tested")
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
-                if title != m.name { Text(m.name).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1) }
-                if !m.caps.note.isEmpty && (m.untested || m.caps.tools == false) {
-                    Text(m.caps.note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if !fail.isEmpty {
+                    Text("last test: " + fail).font(.caption).foregroundStyle(.sbRed).lineLimit(2).textSelection(.enabled)
+                } else if title != m.name {
+                    Text(m.name).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Spacer()
-            ModelChips(model: m)
-            if m.caps.effectiveContext == 0 { Tag(text: "ctx ?", color: .sbYellow) }
-            Button { prices = m } label: { Image(systemName: priced ? "tag.fill" : "tag") }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Prices and context size")
-                .help(priced ? String(format: "Prices: $%g in / $%g out per million tokens", m.caps.priceIn, m.caps.priceOut) : "Set prices, for the cost in Usage")
-            Button {
-                test(m)
-            } label: {
-                if testing.contains(m.id) || m.testing { ProgressView().controlSize(.small).frame(width: 52) } else { Text(m.tested > 0 ? "Re-test" : "Test").frame(width: 52) }
+            .layoutPriority(1)
+            if m.id == advisor { Tag(text: "advisor", color: .sbAccent).help("The advisor chats consult") }
+            if !base.tools && m.caps.tools == true { Tag(text: "tools") }
+            if m.caps.tools == false { Tag(text: "chat only", color: .sbYellow) }
+            if !base.vision && m.caps.vision == true { Tag(text: "vision") }
+            if !base.reasoning && m.caps.reasoning == true { Tag(text: "reasoning") }
+            // a larger context than the rest, or none known (set it with the prices)
+            if ctx == 0 || ctx > base.ctx {
+                Button { prices = m } label: {
+                    Tag(text: ctx > 0 ? "\(ModelsLogic.ctxText(ctx)) context" : "context ?", color: ctx > 0 ? .sbBlue : .sbYellow)
+                }
+                .buttonStyle(.plain).help("Context size: set it with the prices")
             }
-            .controlSize(.small)
-            .disabled(testing.contains(m.id) || m.testing)
+            Spacer()
+            if !sub && fail.isEmpty {
+                Text(busy ? "testing" : m.tested > 0 ? ModelsLogic.testedText(m.tested, now: now) : "untested")
+                    .font(.caption).foregroundStyle(busy || m.tested == 0 ? Color.sbYellow : .secondary)
+                    .help(busy ? "Testing what this model can do…" : m.tested == 0 ? "Not tested yet, so chats on it can't see images. Switchboard tests it on its own; Test runs it now." : "")
+            }
+            if needsTest {
+                Button { test(m) } label: {
+                    if busy { ProgressView().controlSize(.small).frame(width: 52) } else { Text(fail.isEmpty ? "Test" : "Re-test").frame(width: 52) }
+                }
+                .controlSize(.small).disabled(busy)
+            }
+            Menu {
+                if !needsTest && !sub { Button("Re-test", systemImage: "arrow.clockwise") { test(m) }.disabled(busy) }
+                Button("Name, prices and context…", systemImage: "tag") { prices = m }
+                Button("Copy model id", systemImage: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(m.id, forType: .string) }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("More for \(title)")
         }
         .padding(.leading, 30)
         .contextMenu {
-            Button(m.tested > 0 ? "Re-test" : "Test") { test(m) }
-            Button("Prices and context size…") { prices = m }
+            if !sub { Button(m.tested > 0 ? "Re-test" : "Test") { test(m) } }
+            Button("Name, prices and context…") { prices = m }
             Button("Copy model id") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(m.id, forType: .string) }
         }
     }
@@ -183,7 +247,15 @@ struct ModelsPane: View {
         guard let c = store.client else { return }
         testing.insert(m.id)
         Task {
-            do { _ = try await c.call("POST", "/models/test", body: ["id": .string(m.id)], timeout: 600); err = "" } catch { err = error.localizedDescription }
+            do {
+                _ = try await c.call("POST", "/models/test", body: ["id": .string(m.id)], timeout: 600)
+                failed[m.id] = nil
+            } catch {
+                // (said on its row, not in the pane's error line)
+                var why = error.localizedDescription.replacingOccurrences(of: "`", with: "")
+                if why.hasPrefix("model call failed:") { why = String(why.dropFirst("model call failed:".count)).trimmingCharacters(in: .whitespaces) }
+                failed[m.id] = (why, Int64(Date().timeIntervalSince1970 * 1000))
+            }
             testing.remove(m.id)
             await store.loadModels()
         }
@@ -256,8 +328,9 @@ struct ModelsPane: View {
                 HStack {
                     Picker("", selection: $embPick) {
                         Text("Keywords only").tag("")
-                        ForEach(store.models) { m in Text(store.modelLabel(m.id)).tag(m.id) }
-                        if !current.isEmpty && !store.models.contains(where: { $0.id == current }) { Text(current).tag(current) }
+                        // (not a subscription's models: they answer agents only)
+                        ForEach(ownCallModels) { m in Text(store.modelLabel(m.id)).tag(m.id) }
+                        if !current.isEmpty && !ownCallModels.contains(where: { $0.id == current }) { Text(current).tag(current) }
                     }
                     .labelsHidden().frame(maxWidth: 240)
                     Button("Use") { saveEmbedding() }.disabled(embPick == current || busy == "mem")
@@ -278,6 +351,12 @@ struct ModelsPane: View {
             Text("Any provider that serves embeddings works. Switchboard tests the model before saving it; switching models embeds memory again in the background.")
                 .font(.caption).foregroundStyle(.secondary)
         } header: { Text("Memory search") }
+    }
+
+    /// The models Switchboard's own calls can use: not a Claude subscription's (agents only).
+    private var ownCallModels: [LLMModel] {
+        let subs = Set(store.providers.filter(\.subscription).map(\.id))
+        return store.models.filter { !subs.contains($0.providerID) }
     }
 
     private func loadMemSearch() async {
@@ -471,12 +550,17 @@ private struct ReplaceKeySheet: View {
     @State private var err = ""
     @State private var saving = false
 
+    var problem: String { ModelsLogic.keyProblem(provider.kind, key) }
+
     var body: some View {
+        let sub = provider.subscription
         Form {
             Section {
-                SecureField("API key", text: $key)
-            } header: { Text("Replace the key of \(provider.name)") } footer: {
-                Text(provider.kind == "openrouter" ? "OpenRouter checks the key before it's saved. The models are listed again."
+                SecureField(sub ? "New token from claude setup-token" : "API key", text: $key)
+                if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.sbRed) }
+            } header: { Text(sub ? "Replace this Claude subscription's token" : "Replace the key of \(provider.name)") } footer: {
+                Text(sub ? "Run claude setup-token in a terminal and paste the token it prints: its year starts again."
+                     : provider.kind == "openrouter" ? "OpenRouter checks the key before it's saved. The models are listed again."
                      : "The key is kept encrypted on the server and never shown again. The models are listed again.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -487,7 +571,7 @@ private struct ReplaceKeySheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Replace") { save() }.disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || saving)
+                Button("Replace") { save() }.disabled(ModelsLogic.keyText(provider.kind, key).isEmpty || !problem.isEmpty || saving)
             }
         }
     }
@@ -495,12 +579,17 @@ private struct ReplaceKeySheet: View {
     private func save() {
         guard let c = store.client else { return }
         saving = true
+        let purpose = provider.subscription ? "Replace this Claude subscription's token" : "Change a model provider"
         Task {
             do {
-                _ = try await c.call("PATCH", "/providers/\(provider.id)", body: ["api_key": .string(key.trimmingCharacters(in: .whitespaces))], timeout: 120)
+                // (the token is in the held body only, never in the confirmation's purpose or path)
+                _ = try await c.confirmed("PATCH", "/providers/\(provider.id)", body: ["api_key": .string(ModelsLogic.keyText(provider.kind, key))],
+                                          purpose: purpose, timeout: 120)
                 await store.loadProviders(); await store.loadModels()
                 dismiss()
-            } catch { err = error.localizedDescription }
+            } catch let e as ConfirmRefused where e.reason == ConfirmRefused.cancelled.reason {
+                // given up: the field stays, as it was
+            } catch { err = error.localizedDescription.replacingOccurrences(of: "`", with: "") }
             saving = false
         }
     }
@@ -523,21 +612,37 @@ private struct AddProviderSection: View {
 
     var info: ModelsPane.Kind { ModelsPane.kind(kind) }
     var compat: Bool { kind == "openai-compatible" }
+    var sub: Bool { kind == "claude-subscription" }
+    var problem: String { compat ? "" : ModelsLogic.keyProblem(kind, key) }
     var ready: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && problem.isEmpty
             && (compat ? (url.trimmingCharacters(in: .whitespaces).hasPrefix("http://") || url.trimmingCharacters(in: .whitespaces).hasPrefix("https://"))
-                : !key.trimmingCharacters(in: .whitespaces).isEmpty)
+                : !ModelsLogic.keyText(kind, key).isEmpty)
+    }
+    /// The kinds' row: a Claude subscription is picked under Anthropic.
+    private var rowKind: Binding<String> {
+        Binding(get: { sub ? "anthropic" : kind }, set: { kind = $0 })
     }
 
     var body: some View {
         Section("Add a provider") {
-            Picker("Kind", selection: $kind) {
-                ForEach(ModelsPane.kinds) { k in Text(k.name).tag(k.id) }
+            Picker("Kind", selection: rowKind) {
+                ForEach(ModelsPane.kinds.filter { $0.id != "claude-subscription" }) { k in Text(k.name).tag(k.id) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .onChange(of: kind) {
-                if name.isEmpty || ModelsPane.kinds.contains(where: { $0.name == name }) { name = compat ? "" : freeName(info.name) }
+                // (a key belongs to its vendor, and a subscription's token goes to Anthropic only:
+                //  a pasted one never follows a switch of kind)
+                key = ""
+                if name.isEmpty || ModelsPane.kinds.contains(where: { $0.name == name || freeName($0.name) == name }) { name = compat ? "" : freeName(info.name) }
+            }
+            if kind == "anthropic" || sub {
+                Picker("Connect with", selection: $kind) {
+                    Text("API key").tag("anthropic")
+                    Text("Claude subscription").tag("claude-subscription")
+                }
+                .pickerStyle(.radioGroup).horizontalRadioGroupLayout()
             }
             HStack(alignment: .top) {
                 IconTile(symbol: info.symbol, color: info.color, size: 24)
@@ -566,14 +671,16 @@ private struct AddProviderSection: View {
             }
             TextField("Name", text: $name)
             if compat { TextField("Address", text: $url, prompt: Text("Address, e.g. http://host:port/v1")) }
-            SecureField(compat ? "API key (optional)" : "API key", text: $key)
+            SecureField(compat ? "API key (optional)" : sub ? "Token from claude setup-token" : "API key", text: $key)
+            if !problem.isEmpty { Text(problem).font(.caption).foregroundStyle(.sbRed) }
             HStack {
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Button("Add provider", systemImage: "plus") { add() }.disabled(!ready || busy)
             }
         }
-        .onDisappear { cancelOpenRouter() }
+        // (a typed key or token doesn't outlive the page)
+        .onDisappear { cancelOpenRouter(); if !busy { key = "" } }
     }
 
     private func freeName(_ base: String) -> String {
@@ -587,17 +694,20 @@ private struct AddProviderSection: View {
     private func add() {
         guard let c = store.client else { return }
         busy = true
-        let body: JSON = ["name": .string(Fmt.cleanName(name)), "kind": .string(kind),
+        let k = kind
+        let body: JSON = ["name": .string(Fmt.cleanName(name)), "kind": .string(k),
                           "base_url": .string(compat ? url.trimmingCharacters(in: .whitespaces) : ""),
-                          "api_key": .string(key.trimmingCharacters(in: .whitespaces))]
+                          "api_key": .string(ModelsLogic.keyText(k, key))]
         Task {
             do {
-                let r = try await c.call("POST", "/providers", body: body, timeout: 180)
+                let r = try await c.confirmed("POST", "/providers", body: body, purpose: "Add a model provider", timeout: 180)
                 err = r["warning"].string
                 name = ""; url = ""; key = ""
                 await store.loadProviders(); await store.loadModels()
-                onAdded(r["provider"]["id"].string, kind == "openrouter")
-            } catch { err = error.localizedDescription }
+                onAdded(r["provider"]["id"].string, k == "openrouter")
+            } catch let e as ConfirmRefused where e.reason == ConfirmRefused.cancelled.reason {
+                // given up: the form stays, as it was
+            } catch { err = ModelsLogic.addError(k, error.localizedDescription) }
             busy = false
         }
     }

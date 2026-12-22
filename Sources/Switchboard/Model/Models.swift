@@ -172,10 +172,14 @@ struct Provider: Identifiable, Hashable, Sendable {
     var hasKey: Bool
     var created: Int64
     var serviceTier: String
+    /// A Claude subscription's token: when it runs out (ms; 0 none known).
+    var expires: Int64
     init(_ j: JSON) {
         id = j["id"].string; name = j["name"].string; kind = j["kind"].string; baseURL = j["base_url"].string
         hasKey = j["has_key"].bool; created = j["created"].int64; serviceTier = j["service_tier"].string
+        expires = j["expires"].int64
     }
+    var subscription: Bool { kind == "claude-subscription" }
 }
 
 struct InboxItem: Identifiable, Hashable, Sendable {
