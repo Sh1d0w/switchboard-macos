@@ -154,4 +154,6 @@ Not checked on screen yet:
 - In the `@` list of a canvas comment or video note, the note shown when the comment goes to a coordinator. The scratch server has no coordinator artifact.
 - A first click with a real pointer on the Changes line numbers while the window is inactive. Only events sent inside the app were used; the pickers and Changes keys were checked the same way.
 - The event stream staying up past 10 minutes.
+- The screens added for desktop 1.8.5 (the Dashboard's scrolling lists, Settings → Models, the pull request preview, the Control Room, the workflow editor and graph, the `$` list, the workflow proposal card, the media tiles and the ⌘E / ⌘P palettes). The screen-control request went unanswered. Their logic has unit tests; the Dashboard, the media tiles and the chat's pieces were rendered offscreen; Models, workflows (create, edit, save at a rev, a stale save, a run started and stopped) and the menus' keys were run against a live 1.14.0 server or the running app.
+- The pull request preview against a real GitHub pull request. The sandbox, its media path and the merge rules were tested without one.
 - The CI workflow on a GitHub `macos-26` runner.

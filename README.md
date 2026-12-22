@@ -38,8 +38,8 @@ contract (API level 2, and level 1 servers too). The Android app is
 
 <img src="docs/images/dashboard.png" width="100%" alt="The Dashboard: counters for 1 working, 3 need you, 0 queued, 2 idle and 1 done today; On it now lists each agent with its state, project and progress; Needs you lists a question about bumping the minimum iOS version, an approval to push sb/safari and a question about when to run an index migration, each with an Answer or Review button; Tasks in flight shows each agent's progress (2 of 5, 2 of 4, 1 of 3); Machines shows this machine's CPU, memory and disk.">
 
-The **Dashboard** (⇧⌘H) shows what is running, who is waiting on you, each agent's task list,
-your machines and today's spend. Questions and approvals land in one inbox (⌘I), and in
+The **Dashboard** (⇧⌘H) shows who needs you, what is at work and what finished today, what is
+moving now, your machines, pull requests and today's spend. Questions and approvals land in one inbox (⌘I), and in
 Notification Center when the app is in the background.
 
 <img src="docs/images/dashboard-more.png" width="100%" alt="Further down the Dashboard: upcoming automations (Nightly dependency check, Monday changelog, an Hourly issue triage whose last run failed, Certificate expiry watch); pull requests with their checks (#129 running, #128 passing, #57 failing); and Today: $0.69 spent, 1.49M tokens, 8 chats started, 41 model requests.">
@@ -82,21 +82,26 @@ runs with their own model, permissions and run history (⇧⌘T).
 
 <img src="docs/images/settings.png" width="100%" alt="Settings, in the style of System Settings: a sidebar of coloured icons (Models, Connections, Web search, Chat, Notifications; Server, Machines, Backups, Usage, Export). The Models pane shows a self-hosted provider named Home GPU with one model, the Advisor (second opinions) setting, Memory search by meaning, and tabs to add a Self-hosted, Anthropic, OpenAI, Google or OpenRouter provider.">
 
-Anthropic, OpenAI, Google, OpenRouter, or your own server (vLLM, llama.cpp, Ollama). Switch a
+Anthropic (with an API key or your Claude subscription), OpenAI, Google, OpenRouter, or your own
+server (vLLM, llama.cpp, Ollama). Switch a
 chat's model with ⌘K; an agent on a small local model can ask a bigger one for a second
 opinion. Containers have no network of their own: model calls and the web go through the
 server, which adds the keys and applies each project's rules.
 
 ### And the rest
 
-- **Changes, pull requests and review** in the inspector: diffs with inline comments, and push
-  or open a pull request from the chat.
+- **Changes, pull requests and review** in the inspector: diffs with inline comments, push or
+  open a pull request from the chat, and preview a pull request and merge it at the head you saw.
+- **Workflows:** blocks of agents, approval gates and loops drawn as a graph. Start one by typing
+  `$name` and the task in a chat, and follow its runs and answer its questions in the Control
+  Room (⇧⌘R).
 - **Artifacts:** plans, documents, HTML pages and design canvases, shown in a locked-down
   sandbox. ⇧⌘F searches them all.
 - **Machines:** the pool's machines with their load and storage, and tidying them up.
 - **Backups and restore**, connections (MCP servers), web search, usage and export.
 - **Feels like a Mac app:** a sidebar and an inspector, the Settings window (⌘,), Project
-  Settings (⌥⌘,), SF Symbols, light and dark mode, and ⌘/ for every shortcut.
+  Settings (⌥⌘,), ⌘E to go to any coordinator or agent, ⌘P for the project's actions, SF Symbols,
+  light and dark mode, and ⌘/ for every shortcut.
 
 ## Download
 
