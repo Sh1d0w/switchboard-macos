@@ -47,15 +47,28 @@ import Testing
 }
 
 @Suite struct ReleaseCheckTests {
-    // Switchboard 1.9.0's manifest.json and manifest.json.sig, as published.
-    static let manifest = Data(base64Encoded: "ewogICJ2ZXJzaW9uIjogIjEuOS4wIiwKICAiY29tbWl0IjogImY0NmVmYmE4MWE2Yzc1ZGI2NGU2YjA0NmNmMzkzZDVkZjU3ZTFhNjYiLAogICJhcGkiOiAyLAogICJhcGlfbWluIjogMSwKICAicHJvdG9jb2wiOiA1LAogICJzZXR1cF9zY2hlbWEiOiAxLAogICJhc3NldHMiOiB7CiAgICAic3diY3RsLWxpbnV4LWFtZDY0IjogewogICAgICAic2hhMjU2IjogImJjYzhjM2NlZDEwMzNlYWUxMjFjNTU3OTlhNzE5NDc4YWMyY2FlNzcyN2M5YWNhMzcwNTkxYWYzZjQzMWRjMDYiLAogICAgICAic2l6ZSI6IDQ1NTAzMTc5CiAgICB9LAogICAgInN3YmN0bC1saW51eC1hcm02NCI6IHsKICAgICAgInNoYTI1NiI6ICI5NWE3MTgwNjBiOTBhZGRhZDI4NjVlMmYxNmE1ZDk2NTM3MDkwY2FlMDk0OTAyODIyY2E5ZWRhOGUyMjAwMDU5IiwKICAgICAgInNpemUiOiA0Mjg0MjIxOQogICAgfSwKICAgICJjb250cmFjdC1maXh0dXJlcy50YXIuZ3oiOiB7CiAgICAgICJzaGEyNTYiOiAiNGU1ZmRhNDQxZTQ3OWRmMzdlZjg4NzkyNjIyNGIxMThjMTI3NWJmMWI0NTk2YmYwNzMwZjVlZTgxMzdhYjU0OSIsCiAgICAgICJzaXplIjogNzE2MTcKICAgIH0KICB9Cn0K")!
-    static let sig = "SGdq0bsIaLUsgl4s64UVyPVAogmyeiuRh9O+FqPS7w+/jB3pTc0G2Cd259eOzLXklKeBzCLYbWUgn4gj/Rd6Ag==\n"
+    // Switchboard 1.14.0's manifest.json and manifest.json.sig, as published.
+    static let manifest = Data(base64Encoded: "ewogICJ2ZXJzaW9uIjogIjEuMTQuMCIsCiAgImNvbW1pdCI6ICJjM2UzYjY0ODljZjk5ZmE3NmQzZDU1MDU3OTk0MWIyYzY1ZmMzYmNlIiwKICAiYXBpIjogMiwKICAiYXBpX21pbiI6IDEsCiAgInByb3RvY29sIjogNywKICAic2V0dXBfc2NoZW1hIjogMSwKICAiYXNzZXRzIjogewogICAgInN3YmN0bC1saW51eC1hbWQ2NCI6IHsKICAgICAgInNoYTI1NiI6ICI2ZDcyY2E0YjcxMWQzZGQyNmYzMTFkZjQyYTVlMTQxZWFmMWUwNjMxMmU4MzcwYWY2ZmRlZTFlNmEyOWNkOTI3IiwKICAgICAgInNpemUiOiA0NzEzMDY1NQogICAgfSwKICAgICJzd2JjdGwtbGludXgtYXJtNjQiOiB7CiAgICAgICJzaGEyNTYiOiAiNWY5YmRiMGNiYTQzNmQ1N2NmYWJiODU0MWZjYTQ2N2Y0ZGQ3NDdjMGQ3ZTZlNDI3NDUyMzk2OGQwMGUwZDZjOCIsCiAgICAgICJzaXplIjogNDQzMjIyMzkKICAgIH0sCiAgICAiY29udHJhY3QtZml4dHVyZXMudGFyLmd6IjogewogICAgICAic2hhMjU2IjogIjZmMTI2YWE3NjgzMWY1NDNhMzQwZGIzODZjMTNhMzkzZTUzNTZkNjg3MmI1M2E2ODEzZjBiY2ZlOGI2N2Y4ZGEiLAogICAgICAic2l6ZSI6IDcxNjYzCiAgICB9CiAgfQp9Cg==")!
+    static let sig = "1gJj4w7S8soiTKj76HWSlnuvPB5d9hxWKehJ0sbOoijqUTVTHOmmwPjhjYra9ZKV3dI4W9uf2BHpsGiQs+oLBg==\n"
 
     @Test func realReleaseVerifies() throws {
         for arch in ReleasePin.arches {
             let a = try ReleaseCheck.checkManifest(Self.manifest, sigLine: Self.sig, asset: ReleasePin.assetName(arch))
             #expect(a == ReleasePin.assets[ReleasePin.assetName(arch)])
         }
+    }
+
+    @Test func updateBodyNamesTheStagedFiles() {
+        let b = ReleaseCheck.updateBody(pin: "1.14.0", binary: Data("bin".utf8), sig: Data("sig".utf8))
+        #expect(b["version"].string == "1.14.0")
+        #expect(b["binary_sha256"].string == ConfirmTarget.sha256Hex(Data("bin".utf8)))
+        #expect(b["sig_sha256"].string == ConfirmTarget.sha256Hex(Data("sig".utf8)))
+        #expect(!b["prerelease"].exists)
+        let dev = ReleaseCheck.updateBody(pin: "1.15.0-rc.1", binary: Data(), sig: Data())
+        #expect(dev["prerelease"].bool && !dev["sig_sha256"].exists)
+        #expect(ConfirmTarget.purpose("PUT", "/api/v1/server/update/swbctl") == "Update the server: the binary")
+        #expect(ConfirmTarget.purpose("PUT", "/api/v1/server/update/swbctl.sig") == "Update the server: the binary's signature")
+        #expect(ConfirmTarget.purpose("POST", "/api/v1/server/update") == "Update the server")
     }
 
     @Test func tamperedManifestFails() {

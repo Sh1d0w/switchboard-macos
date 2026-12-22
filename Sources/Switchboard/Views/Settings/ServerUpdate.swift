@@ -117,12 +117,12 @@ enum SemVer {
 /// (Sh1d0w/switchboard:swbctl.lock), with the release keys switchboard-core trusts
 /// (internal/release/keys.go; docs/release.pub).
 enum ReleasePin {
-    static let version = "1.9.0"
+    static let version = "1.14.0"
     static let repo = "Sh1d0w/switchboard-core"
     struct Asset: Equatable { var sha256: String; var size: Int64 }
     static let assets: [String: Asset] = [
-        "swbctl-linux-amd64": Asset(sha256: "bcc8c3ced1033eae121c55799a719478ac2cae7727c9aca370591af3f431dc06", size: 45_503_179),
-        "swbctl-linux-arm64": Asset(sha256: "95a718060b90addad2865e2f16a5d96537090cae094902822ca9eda8e2200059", size: 42_842_219),
+        "swbctl-linux-amd64": Asset(sha256: "6d72ca4b711d3dd26f311df42a5e141eaf1e06312e8370af6fdee1e6a29cd927", size: 47_130_655),
+        "swbctl-linux-arm64": Asset(sha256: "5f9bdb0cba436d57cfabb8541fca467f4dd747c0d7e6e4274523968d00e0d6c8", size: 44_322_239),
     ]
     /// Ed25519 public keys, raw 32 bytes in base64: the current key (id c738f503108f64c7) and
     /// the offline next key (id 3ecb92167769dfe8). Both verify any release.
@@ -189,6 +189,15 @@ enum ReleaseCheck {
 
     /// The server's refusal of an update, in the app's words (by its code; a server from before
     /// the codes by its words). A code the app doesn't know gets a general sentence.
+    /// POST /server/update's body: the version, the staged files' SHA-256s, and `prerelease` only
+    /// when the pin is one (a release server moves to a pre-release only on purpose).
+    static func updateBody(pin: String, binary: Data, sig: Data) -> JSON {
+        var b: [String: JSON] = ["version": .string(pin), "binary_sha256": .string(ConfirmTarget.sha256Hex(binary))]
+        if !sig.isEmpty { b["sig_sha256"] = .string(ConfirmTarget.sha256Hex(sig)) }
+        if SemVer.isPrerelease(pin) { b["prerelease"] = true }
+        return .object(b)
+    }
+
     static func refusal(_ err: String, code: String, serverVersion: String, pin: String = ReleasePin.version) -> String {
         let log = "look at its log on the server: journalctl --user -u switchboard"
         let kind = !code.isEmpty ? code
@@ -340,11 +349,11 @@ final class ServerUpdater {
             _ = try await c.upload("PUT", "/server/update/swbctl", data: binary, timeout: 1800) { [weak self] p in
                 Task { @MainActor in self?.progress = "Uploading the new version… \(Int(p * 100))%" }
             }
-            _ = try await c.upload("PUT", "/server/update/swbctl.sig", data: ReleaseCheck.updateSig(manifest: manifest, sigLine: sigLine), timeout: 120)
+            let sig = ReleaseCheck.updateSig(manifest: manifest, sigLine: sigLine)
+            _ = try await c.upload("PUT", "/server/update/swbctl.sig", data: sig, timeout: 120)
             progress = "Installing it…"
-            var body: JSON = ["version": .string(pin)]
-            if SemVer.isPrerelease(pin) { body = ["version": .string(pin), "prerelease": true] }
-            _ = try await c.call("POST", "/server/update", body: body, timeout: 300)
+            // the one confirmed request of an update: the staged files' hashes bind it to these bytes
+            _ = try await c.callFull("POST", "/server/update", body: ReleaseCheck.updateBody(pin: pin, binary: binary, sig: sig), timeout: 300, purpose: "Update the server")
         } catch let e as AppError where e.status >= 400 {
             throw ReleaseCheck.Failure(ReleaseCheck.refusal(e.localizedDescription, code: e.body["code"].string, serverVersion: was))
         }

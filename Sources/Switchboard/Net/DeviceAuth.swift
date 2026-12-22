@@ -234,6 +234,9 @@ enum ConfirmTarget {
         if has("/vault/export") { return "Export the vault key" }
         if has("/vault/rotate") { return "Rotate the vault key" }
         if has("/vault/retired-keys") { return "Forget retired vault keys" }
+        // (a server from before update_one_confirm takes three cards: the Owner's list says which is which)
+        if p.hasSuffix("/server/update/swbctl.sig") { return "Update the server: the binary's signature" }
+        if p.hasSuffix("/server/update/swbctl") { return "Update the server: the binary" }
         if has("/server/update") { return "Update the server" }
         if has("/server/restart") { return "Restart the server" }
         if has("/auth/pair/code") { return "Create an Owner pairing code" }

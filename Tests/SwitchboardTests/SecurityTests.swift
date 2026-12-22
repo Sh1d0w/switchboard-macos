@@ -305,3 +305,38 @@ import Testing
         try? FileManager.default.removeItem(at: url)
     }
 }
+
+/// The update under device auth: SB_UPDATE_AUTH_E2E is a fresh, updatable server whose binary
+/// isn't the pinned file (its secret in SB_UPDATE_AUTH_SECRET). The uploads go unconfirmed, the
+/// install is the one confirmation, and its hashes name the staged files.
+@MainActor @Suite struct ServerUpdateAuthE2E {
+    nonisolated static let addr = ProcessInfo.processInfo.environment["SB_UPDATE_AUTH_E2E"]
+
+    @Test(.enabled(if: addr != nil)) func oneConfirmation() async throws {
+        _ = NSApplication.shared
+        let secret = ProcessInfo.processInfo.environment["SB_UPDATE_AUTH_SECRET"]!
+        let c = APIClient(base: URL(string: Self.addr!)!)
+        try await c.prepare(confirmedName: true)
+        let sec = AppStore.shared.sec
+        c.confirmer = sec
+        let j = try await c.call("POST", "/auth/claim", body: ["secret": .string(secret), "name": "Test Mac", "kind": "mac"])
+        c.device = DeviceRecord(token: j["token"].string, id: j["device"]["id"].string, scope: "owner")
+        let w = try await c.get("/whoami")
+        #expect(w["update_one_confirm"].bool)
+        var asked: [String] = []
+        let watcher = Task { @MainActor in
+            while !Task.isCancelled {
+                if let h = sec.hold, !sec.confirmBusy {
+                    asked.append(h.purpose + " " + h.path)
+                    await sec.confirmWithSecret(secret)
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        defer { watcher.cancel() }
+        try await ServerUpdater().run(client: c, arch: w["arch"].string, was: w["version"].string)
+        #expect(asked == ["Update the server /api/v1/server/update"], "\(asked)")
+        let h = try await c.get("/health")
+        #expect(h["version"].string == ReleasePin.version)
+    }
+}
