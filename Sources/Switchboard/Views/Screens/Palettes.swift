@@ -161,14 +161,14 @@ struct PaletteView: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
                                 if i == 0 || rows[i - 1].group != r.group { header(r.group, rows: rows, all: all) }
-                                row(r, on: i == lit).id(i)
+                                row(r, on: i == lit).id(r.id)  // (by the row's own id: an index would keep a filtered-out row's view)
                                     .onTapGesture { lit = i; choose(rows) }
                             }
                         }
                         .padding(.vertical, 6)
                     }
                     .frame(maxHeight: 380)
-                    .onChange(of: lit) { _, i in proxy.scrollTo(i) }
+                    .onChange(of: lit) { _, i in if rows.indices.contains(i) { proxy.scrollTo(rows[i].id) } }
                 }
             }
             Divider()
