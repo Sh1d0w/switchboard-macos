@@ -10,6 +10,8 @@ struct DockPulls: View {
     @State private var loaded = false
     @State private var error = ""
     @State private var scope = DockArtifacts.Scope.chat
+    /// The request previewed in place of the list (on a server with the preview).
+    @State private var open: (repo: String, number: Int, row: JSON, project: String)? = nil
 
     private var tid: String { store.chat?.threadID ?? "" }
     private var lean: Bool { store.chat?.thread?.isCoordinator ?? false }
@@ -22,6 +24,30 @@ struct DockPulls: View {
         let all = lean ? raw.filter { $0["state"].string == "open" } : raw
         let inTree = all.filter { tree.contains($0["thread_id"].string) }
         let shown = scope == .chat ? inTree : all
+        SwiftUI.Group {
+            if let o = open {
+                PullDetailView(projectID: o.project, repo: o.repo, number: o.number, row: o.row,
+                           onBack: { open = nil },
+                           onOther: { r, n in open = (r, n, raw.first { $0["repo"].string == r && $0["number"].int == n } ?? .null, o.project) })
+                    .id("\(o.repo)#\(o.number)")
+            } else {
+                list(all: all, shown: shown)
+            }
+        }
+        // (another project's list: the preview goes back to it)
+        .onChange(of: store.currentProjectID) { _, _ in open = nil }
+    }
+
+    /// A row opens its preview in the app; a server from before the preview opens it on the host.
+    private func show(_ p: JSON) {
+        if store.whoami["pull_preview"].bool, let pid = store.currentProjectID {
+            open = (p["repo"].string, p["number"].int, p, pid)
+        } else if let u = URL(string: p["url"].string), !p["url"].string.isEmpty {
+            store.openLink(u)
+        }
+    }
+
+    @ViewBuilder private func list(all: [JSON], shown: [JSON]) -> some View {
         VStack(spacing: 0) {
             DockHeader(title: lean ? "Open pull requests" : "Pull requests",
                        detail: lean ? "\(shown.count) open" : DockRules.prSummary(shown)) {
@@ -95,7 +121,7 @@ struct DockPulls: View {
             VStack(spacing: 0) {
                 ForEach(Array(g.items.enumerated()), id: \.offset) { i, p in
                     if i > 0 { Divider() }
-                    DockPullRow(pr: p, canOpenChat: t != nil && g.id != tid)
+                    DockPullRow(pr: p, canOpenChat: t != nil && g.id != tid, onOpen: { show(p) })
                 }
             }
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
@@ -143,6 +169,8 @@ struct DockPullRow: View {
     @Environment(AppStore.self) private var store
     let pr: JSON
     var canOpenChat = true
+    /// Opens the request (its preview, or the host's page).
+    var onOpen: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -160,7 +188,9 @@ struct DockPullRow: View {
         }
         .padding(10)
         .contentShape(Rectangle())
-        .onTapGesture { if let u = URL(string: pr["url"].string), !pr["url"].string.isEmpty { store.openLink(u) } }
+        .onTapGesture {
+            if let onOpen { onOpen() } else if let u = URL(string: pr["url"].string), !pr["url"].string.isEmpty { store.openLink(u) }
+        }
         .contextMenu {
             if let u = URL(string: pr["url"].string), !pr["url"].string.isEmpty {
                 Button("Open in Browser") { store.openLink(u) }

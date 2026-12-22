@@ -23,7 +23,14 @@ enum Sandbox {
     }
 
     /// HTML runs its own inline code only, without eval; a diagram page also loads the bundled mermaid.
+    /// A pull request's description ("pr", the host's rendering, sanitised by the server) runs
+    /// nothing of its own, and its images and videos come through the app from the server.
     static func csp(_ kind: String) -> String {
+        if kind == "pr" {
+            return "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; "
+                + "media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; "
+                + "worker-src 'none'; object-src 'none'; manifest-src 'none'"
+        }
         let scripts = kind == "mermaid" ? "'self' 'unsafe-inline'" : "'unsafe-inline'"
         return "default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; img-src data:; font-src data:; "
             + "media-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; "
@@ -116,6 +123,26 @@ enum Sandbox {
             ]
         }
         return Theme(dark: dark, tokens: tokens)
+    }
+
+    /// A pull request's media, as its description links it (the server's own rewrite): the only
+    /// path a "pr" page loads besides itself.
+    static func mediaPath(_ path: String) -> Bool {
+        path.range(of: #"^/api/v1/projects/[^/]+/pulls/[^/]+/\d+/media$"#, options: .regularExpression) != nil
+    }
+
+    /// A pull request's description page, in the app's colours.
+    static func prPage(_ html: String, _ t: Theme) -> String {
+        "<!doctype html><html><head><meta charset=\"utf-8\"><style id=\"sb-theme\">" + themeCss(t) + "</style><style>"
+            + "html,body{margin:0;background:transparent;color:var(--sb-text);font:13px/1.55 -apple-system,system-ui,sans-serif}"
+            + "body{padding:2px 2px 8px;overflow-wrap:anywhere}h1,h2,h3,h4{color:var(--sb-strong);margin:1.1em 0 .4em;line-height:1.3}"
+            + "h1{font-size:1.35em}h2{font-size:1.15em}h3{font-size:1.05em}body>:first-child{margin-top:0}a{color:var(--sb-accent)}"
+            + "p,ul,ol{margin:.4em 0 .7em}li{margin:.15em 0}code{font-family:ui-monospace,monospace;font-size:.9em;background:var(--sb-surface);padding:.1em .35em;border-radius:4px}"
+            + "pre{background:var(--sb-surface);padding:10px 12px;border-radius:6px;overflow:auto}pre code{padding:0;background:none}"
+            + "img,video{max-width:100%;height:auto;border-radius:6px;border:1px solid var(--sb-line)}"
+            + "blockquote{margin:.5em 0;padding:0 1em;border-left:3px solid var(--sb-line);color:var(--sb-muted)}"
+            + "table{border-collapse:collapse}td,th{border:1px solid var(--sb-line);padding:4px 8px}hr{border:0;border-top:1px solid var(--sb-line)}"
+            + "</style></head><body>" + html + "</body></html>"
     }
 
     static func escapeHTML(_ s: String) -> String {
@@ -213,14 +240,41 @@ enum Sandbox {
     """
 }
 
-/// Serves the one page a web view shows, with its policy as a header, and the bundled mermaid.
+/// Serves the one page a web view shows, with its policy as a header, and the bundled mermaid;
+/// a pull request's page also its media, fetched from the server by the app (with the range the
+/// page's player asks for: a video plays from parts).
 final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
+    typealias Media = @MainActor (_ pathAndQuery: String, _ range: String?) async throws -> (Data, HTTPURLResponse)
     let html: Data
     let kind: String
-    init(html: String, kind: String) { self.html = Data(html.utf8); self.kind = kind }
+    let media: Media?
+    /// Tasks WebKit stopped: answering one raises, so they're skipped.
+    @MainActor private var stopped = Set<ObjectIdentifier>()
+    init(html: String, kind: String, media: Media? = nil) { self.html = Data(html.utf8); self.kind = kind; self.media = media }
 
-    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+    @MainActor func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url, url.host == "page" else { task.didFailWithError(URLError(.fileDoesNotExist)); return }
+        if kind == "pr", Sandbox.mediaPath(url.path) {
+            guard let media else { task.didFailWithError(URLError(.fileDoesNotExist)); return }
+            let id = ObjectIdentifier(task)
+            let path = url.path + (url.query.map { "?" + $0 } ?? "")
+            let range = task.request.value(forHTTPHeaderField: "Range")
+            Task { @MainActor in
+                let answer = try? await media(path, range)
+                guard !self.stopped.contains(id) else { self.stopped.remove(id); return }
+                guard let (data, r) = answer, r.statusCode == 200 || r.statusCode == 206 else {
+                    task.didFailWithError(URLError(.resourceUnavailable)); return
+                }
+                let type = (r.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                guard type.hasPrefix("image/") || type.hasPrefix("video/") else { task.didFailWithError(URLError(.resourceUnavailable)); return }
+                var h = ["Content-Type": type, "X-Content-Type-Options": "nosniff", "Content-Length": String(data.count)]
+                for k in ["Content-Range", "Accept-Ranges"] { if let v = r.value(forHTTPHeaderField: k) { h[k] = v } }
+                task.didReceive(HTTPURLResponse(url: url, statusCode: r.statusCode, httpVersion: "HTTP/1.1", headerFields: h)!)
+                task.didReceive(data)
+                task.didFinish()
+            }
+            return
+        }
         let body: Data
         var headers = ["Content-Security-Policy": Sandbox.csp(kind), "X-Content-Type-Options": "nosniff"]
         if url.path == "/mermaid.min.js", kind == "mermaid", let js = Sandbox.mermaidScript {
@@ -238,7 +292,9 @@ final class SandboxSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    @MainActor func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        if kind == "pr" { stopped.insert(ObjectIdentifier(task)) }
+    }
 }
 
 /// A web view whose context menu offers nothing (no "Open Link", "Download Image"…).
@@ -269,10 +325,12 @@ final class SandboxWKWebView: WKWebView {
     @ObservationIgnored var onKey: () -> Void = {}
     @ObservationIgnored var onPress: () -> Void = {}
     @ObservationIgnored var onReplaced: () -> Void = {}
+    /// A pull request page's media, from the server.
+    @ObservationIgnored var media: SandboxSchemeHandler.Media?
 
     /// Shows `html` (an HTML page) or a mermaid source; the same source again keeps the page.
     func show(_ source: String, kind: String, canvas: Bool) {
-        let k = kind == "mermaid" ? "mermaid" : "html"
+        let k = kind == "mermaid" || kind == "pr" ? kind : "html"
         let newKey = k + "\u{1}" + String(canvas) + "\u{1}" + source
         if newKey == key, webView != nil { return }
         key = newKey
@@ -315,7 +373,8 @@ final class SandboxWKWebView: WKWebView {
         loaded = false
         shown = false
         themedPage = kind == "html" && Sandbox.optsIn(source)
-        let html = kind == "mermaid" ? Sandbox.mermaidPage(source, theme) : (themedPage ? Sandbox.themed(source, theme) : source)
+        let html = kind == "mermaid" ? Sandbox.mermaidPage(source, theme) : kind == "pr" ? Sandbox.prPage(source, theme)
+            : (themedPage ? Sandbox.themed(source, theme) : source)
         pushedTheme = themedPage ? Sandbox.themeScript(theme) : ""
 
         let config = WKWebViewConfiguration()
@@ -323,12 +382,12 @@ final class SandboxWKWebView: WKWebView {
         // all traffic to a proxy that doesn't exist: nothing the rules can't see leaves either
         store.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: 9))]
         config.websiteDataStore = store
-        config.setURLSchemeHandler(SandboxSchemeHandler(html: html, kind: kind), forURLScheme: Sandbox.scheme)
+        config.setURLSchemeHandler(SandboxSchemeHandler(html: html, kind: kind, media: kind == "pr" ? media : nil), forURLScheme: Sandbox.scheme)
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.preferences.isElementFullscreenEnabled = false
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         Sandbox.turnOffPeerConnections(config.preferences)
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.defaultWebpagePreferences.allowsContentJavaScript = kind != "pr"  // (a description runs nothing)
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.allowsAirPlayForMediaPlayback = false
         config.suppressesIncrementalRendering = true  // nothing half-drawn shows
@@ -351,6 +410,7 @@ final class SandboxWKWebView: WKWebView {
         w.allowsBackForwardNavigationGestures = false
         w.isInspectable = false
         w.underPageBackgroundColor = (kind == "mermaid" || themedPage) ? NSColor.textBackgroundColor : .white
+        if kind == "pr" { w.setValue(false, forKey: "drawsBackground") }
         w.alphaValue = 0
         host.addSubview(w)
         webView = w
@@ -378,7 +438,7 @@ final class SandboxWKWebView: WKWebView {
         guard t != theme else { return }
         theme = t
         guard webView != nil, let s = lastSource else { return }
-        if s.kind == "mermaid" { reload(); return }
+        if s.kind == "mermaid" || s.kind == "pr" { reload(); return }
         pushTheme()
     }
     typealias Theme = Sandbox.Theme

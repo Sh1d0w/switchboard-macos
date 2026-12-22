@@ -219,6 +219,15 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         return (d, r)
     }
 
+    /// The server's answer as it is (status, headers, bytes): a pull request's media for its
+    /// preview, with the byte range the page's player asks for.
+    func media(_ pathAndQuery: String, range: String?) async throws -> (Data, HTTPURLResponse) {
+        try routeCheck()
+        var r = makeRequest("GET", pathAndQuery)
+        if let range { r.setValue(range, forHTTPHeaderField: "Range") }
+        return try await perform(r)
+    }
+
     func get(_ path: String, query: [String: String] = [:]) async throws -> JSON {
         try await call("GET", path, query: query)
     }

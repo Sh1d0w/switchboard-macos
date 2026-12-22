@@ -62,6 +62,7 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 | Memory (MEM-001) | **Done.** |
 | Skills, import (SKILL-002/006) | **Done.** A skill's individual files can't be opened yet. |
 | Pull requests (GIT-010) | **Done.** |
+| Ready to merge: preview and merge (GIT-016) | **Done.** On a server with `pull_preview`, a request in the Pull requests view opens its preview in place of the list (Back or Esc returns): the description as the host renders it in the sandbox (no scripts; its images and videos come through the app from the server, with the range a player asks for; a link in it is only offered), commits newest first, files, checks with the failing ones opened up (annotations, the log's end), reviews and threads read-only, the agent with its advisor review, the related requests in merge order, a jump bar and the gate chips. The merge bar says what blocks it; Merge opens a confirm step that picks the method (GitLab: no rebase), a double-click doesn't confirm it, and it merges only at the head seen: a push meanwhile asks to Review new commit first. Read again every 30 s while open. Without `pull_preview` a row opens the request on the host. |
 | Artifacts list | **Done.** |
 
 ## Artifacts
