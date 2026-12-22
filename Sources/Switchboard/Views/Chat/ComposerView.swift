@@ -64,7 +64,20 @@ struct ComposerView: View {
 
     // MARK: Picker state
 
-    enum Picker { case none, slash, mention(query: String, at: Int), artifact(query: String, at: Int) }
+    enum Picker { case none, slash, mention(query: String, at: Int), artifact(query: String, at: Int), workflow(query: String) }
+
+    /// The project's workflows that can run (no problems): what `$` lists.
+    private var runnableWorkflows: [JSON] {
+        guard store.wf.supported, let pid = chat.thread?.projectID else { return [] }
+        return store.wf.workflows.filter { $0["project_id"].string == pid && $0["problems"].array.isEmpty }
+    }
+
+    /// `$` at the message's start: the project's workflows (WF-003).
+    private var dollarWord: String? {
+        let t = chat.draft
+        guard store.wf.supported, model.dismissedFor != t, !chat.sendQueued, let q = WorkflowLogic.dollarQuery(t) else { return nil }
+        return q
+    }
 
     private var slashWord: String? {
         let t = chat.draft
@@ -75,6 +88,7 @@ struct ComposerView: View {
 
     private var picker: Picker {
         if slashWord != nil { return .slash }
+        if let q = dollarWord { return .workflow(query: q) }
         guard model.typedTrigger else { return .none }
         let t = chat.draft
         // the trigger nearest the end (the cursor is at the end while typing)
@@ -100,6 +114,7 @@ struct ComposerView: View {
         case .slash: return "/" + (slashWord ?? "")
         case .mention(let q, let at): return "@\(at) " + q
         case .artifact(let q, let at): return "#\(at) " + q
+        case .workflow(let q): return "$" + q
         }
     }
 
@@ -233,6 +248,7 @@ struct ComposerView: View {
 
     private func submit(now: Bool) {
         let t = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if startWorkflow(t) { return }
         if t == "/compact" || t == "/clear" { runAction(String(t.dropFirst())); return }
         if goneMention { return }
         let mentions = Dictionary(currentMentions.map { ($0.token, $0.model) }, uniquingKeysWith: { a, _ in a })
@@ -241,6 +257,29 @@ struct ComposerView: View {
         model.mentions[chat.threadID] = []
         model.clearArmed = false
         model.typedTrigger = false
+    }
+
+    /// The message names a runnable workflow first: it starts a run with the rest as its task,
+    /// and nothing is sent to the chat.
+    private func startWorkflow(_ text: String) -> Bool {
+        guard store.wf.supported, let m = WorkflowLogic.typed(text),
+              let w = runnableWorkflows.first(where: { $0["slug"].string == m.slug }) else { return false }
+        if m.task.isEmpty { store.toast("Write the task after $\(m.slug)"); return true }
+        let keep = chat.draft
+        chat.draft = ""
+        Task {
+            guard let c = store.client else { return }
+            do {
+                let r = try await c.call("POST", "/workflows/\(w["id"].string)/runs", body: ["task": .string(m.task)])
+                store.toast("\(w["name"].string) started")
+                await store.wf.reload()
+                store.wf.open(.runs, run: r["id"].string)
+            } catch {
+                if chat.draft.isEmpty { chat.draft = keep }
+                store.toast("The run didn't start: \(error.localizedDescription)", error: true)
+            }
+        }
+        return true
     }
 
     private func runAction(_ name: String) {
@@ -335,7 +374,7 @@ struct ComposerView: View {
         case .escape:
             if model.clearArmed { model.clearArmed = false; return .handled }
             switch picker {
-            case .slash: model.dismissedFor = chat.draft; return .handled
+            case .slash, .workflow: model.dismissedFor = chat.draft; return .handled
             case .mention(_, let at), .artifact(_, let at): model.dismissedAt = at; return .handled
             case .none: return .ignored
             }
@@ -373,8 +412,10 @@ struct ComposerView: View {
         case model(LLMModel, disabled: String?)
         case artifact(ArtifactSummary)
         case color
+        case workflow(JSON)
         var id: String {
             switch self {
+            case .workflow(let w): return "w:" + w["id"].string
             case .action(let a): return "a:" + a.name
             case .skill(let s, _): return "s:" + s.id
             case .model(let m, _): return "m:" + m.id
@@ -415,6 +456,8 @@ struct ComposerView: View {
                 return ra != rb ? ra < rb : a.updated > b.updated
             }
             return Array(ranked.prefix(50)).map(Item.artifact)
+        case .workflow(let q):
+            return WorkflowLogic.matches(runnableWorkflows, q).map(Item.workflow)
         }
     }
 
@@ -433,7 +476,7 @@ struct ComposerView: View {
         case .model(_, let disabled):
             if disabled != nil { return .handled }
             complete(item, tab: false); return .handled
-        case .artifact, .color:
+        case .artifact, .color, .workflow:
             complete(item, tab: false); return .handled
         }
     }
@@ -472,6 +515,9 @@ struct ComposerView: View {
             let start = chat.draft.index(chat.draft.startIndex, offsetBy: at)
             colorAt = (at, String(chat.draft[start...]))
             model.dismissedAt = at
+        case .workflow(let w):
+            chat.draft = "$" + w["slug"].string + " "
+            model.dismissedFor = chat.draft
         case .artifact(let a):
             guard case .artifact(_, let at) = picker else { return }
             var title = a.title.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
@@ -498,6 +544,7 @@ struct ComposerView: View {
                             sectionHeader("Actions", "bolt", show: items.contains { if case .action = $0 { return true }; return false })
                         }
                         if case .artifact = picker { sectionHeader("Artifacts", "number", show: true) }
+                        if case .workflow = picker { sectionHeader("Run a workflow", "point.3.connected.trianglepath.dotted", show: true) }
                         ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                             if case .slash = picker, case .skill = item, i > 0, case .action = items[i - 1] {
                                 sectionHeader("Skills", "wand.and.stars", show: true)
@@ -532,6 +579,11 @@ struct ComposerView: View {
     }
 
     @ViewBuilder private var footer: some View {
+        if case .workflow = picker {
+            Divider().padding(.vertical, 4)
+            Text("Your message becomes the run's task: it starts in its own chat and shows in the Control Room.")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+        }
         if case .mention = picker {
             Divider().padding(.vertical, 4)
             Text(chat.isMain || (chat.thread?.kind == "orchestrator" && chat.thread?.parentID.isEmpty == true)
@@ -576,6 +628,13 @@ struct ComposerView: View {
                 Text(m.label)
                 Text(store.providerName(m.providerID)).font(.callout).foregroundStyle(.secondary)
                 if let d = disabled { Text(d).font(.caption).foregroundStyle(.sbOrange) }
+            case .workflow(let w):
+                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(.secondary).frame(width: 18)
+                Text("$" + w["slug"].string).font(.body.monospaced()).foregroundStyle(Color.accentColor)
+                Text(w["name"].string).fontWeight(.medium)
+                Text(w["graph"]["blocks"].array.filter { $0["kind"].string == "agent" }.map { $0["title"].string }.joined(separator: "  →  "))
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                Text("rev \(w["rev"].int)").font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity, alignment: .trailing)
             case .color:
                 Image(systemName: "paintpalette").foregroundStyle(.secondary).frame(width: 18)
                 Text("Color")

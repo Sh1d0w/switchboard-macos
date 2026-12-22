@@ -196,6 +196,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         case "skill_save": return ("\(chat) wants to save a skill", body(b["name"].string))
         case "skill_import": return ("\(chat) wants to install a skill", body(b["name"].string))
         case "skill_delete": return ("\(chat) wants to delete a skill", body(b["name"].string))
+        case "workflow_save":
+            return (b["op"].string == "edit" ? "\(chat) wants to change a workflow" : "\(chat) wants to save a workflow", body(b["name"].string))
         case "automation_save":
             return (b["op"].string == "edit" ? "\(chat) wants to change an automation" : "\(chat) wants to save an automation", body(b["name"].string))
         case "bootstrap_save": return ("\(chat) wants to change the bootstrap script", body(""))

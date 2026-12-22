@@ -12,6 +12,7 @@ import Foundation
         let s = { (k: String) in p[k].string }
         let isOpenProject = e.projectID == currentProjectID
 
+        if e.type.hasPrefix("workflow") { wf.handle(e); return }
         switch e.type {
         case "thread":
             var t = ChatThread(p)

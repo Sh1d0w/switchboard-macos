@@ -190,6 +190,7 @@ struct ApprovalCard: View {
         case "mcp_call": McpApprovalCard(body: p, inboxID: id, pending: pending, status: row.status)
         case "skill_save", "skill_import", "skill_delete": SkillApprovalCard(body: p, inboxID: id, pending: pending, status: row.status)
         case "automation_save": AutomationApprovalCard(meta: p, pending: pending, status: row.status)
+        case "workflow_save": WorkflowApprovalCard(meta: p, inboxID: id, pending: pending, status: row.status)
         default: GitApprovalCard(body: p, inboxID: id, pending: pending, status: row.status)
         }
     }
