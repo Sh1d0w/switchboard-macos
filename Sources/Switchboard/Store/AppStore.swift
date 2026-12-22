@@ -76,6 +76,8 @@ final class AppStore {
     let res = ResourceStore()
     /// Operator, the server's own assistant (OPS-001..006), when /whoami says `"operator": true`.
     let op = OperatorStore()
+    /// Device auth (SRV-016): the gate, this device's token, confirmations and approvals.
+    let sec = SecurityModel()
     /// What the server takes in uploads (`GET /uploads/limits`), asked with /whoami and after a reconnect.
     var uploadLimits = UploadLimits.older
     var health: JSON = .null
@@ -169,6 +171,8 @@ final class AppStore {
         if serverURL == nil { serverURL = s }
         let c = APIClient(base: url)
         client = c
+        sec.store = self
+        sec.attach(c)
         connect()
         Task { await notifier.setup() }
         guard !observing else { return }
@@ -203,6 +207,7 @@ final class AppStore {
         startRouteWatch()
         await checkWhoami()
         if compat.blocked { return }
+        if sec.gate != nil { return }  // nothing is asked until the app is paired
         await loadAll()
         if connected { startStream() } else { scheduleRetry() }
     }
@@ -260,6 +265,9 @@ final class AppStore {
             let w = try await c.get("/whoami")
             whoami = w
             setConnected()
+            let wasGated = sec.gate != nil
+            sec.apply(w)
+            if sec.gate != nil && !wasGated { securityGated() }
             op.store = self
             op.sync()
             let before = compat
@@ -303,6 +311,23 @@ final class AppStore {
         whoamiTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.checkWhoami() }
         }
+    }
+
+    // MARK: - Device auth
+
+    /// The gate came up: the stream closes and nothing more is asked until the app pairs.
+    func securityGated() {
+        streamTask?.cancel(); streamTask = nil
+        op.stopStream()
+    }
+
+    /// The app claimed or paired: everything is read afresh and the stream opens.
+    func paired() async {
+        await checkWhoami()
+        guard sec.gate == nil, !compat.blocked else { return }
+        await loadAll()
+        if connected { startStream() }
+        await sec.loadApprovals()
     }
 
     // MARK: - Loading
@@ -683,6 +708,7 @@ final class AppStore {
 
     private func onReady(first: Bool) async {
         await loadPendingSpawns()
+        await sec.loadApprovals()
         if !first {
             await loadInbox()
             await loadProjects()
@@ -750,6 +776,7 @@ final class AppStore {
         composers = [:]
         res.reset()
         op.stopStream(); op.drop()
+        sec.reset()
     }
 }
 

@@ -625,7 +625,7 @@ private struct MachineRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle().fill(outdated.exists ? Color.sbYellow : m.online ? .sbGreen : .sbRed).frame(width: 7, height: 7)
-                Text(m.name.isEmpty ? (m.raw["hostname"].string.isEmpty ? m.id : m.raw["hostname"].string) : m.name)
+                Text(m.displayName)
                     .font(.callout.monospaced().weight(.semibold)).lineLimit(1)
                 Spacer()
                 Text(chats == 1 ? "1 chat" : "\(chats) chats").font(.caption).foregroundStyle(.secondary)

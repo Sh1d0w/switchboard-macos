@@ -225,6 +225,8 @@ struct Machine: Identifiable, Hashable, Sendable {
     var lastSeen: Int64
     var online: Bool
     var raw: JSON
+    /// The server's own computer reads "Control Plane" (as the desktop names it).
+    var displayName: String { id == "local" ? "Control Plane" : (name.isEmpty ? (raw["hostname"].stringOrNil ?? id) : name) }
     init(_ j: JSON) {
         raw = j
         id = j["id"].string; name = j["name"].string; labels = j["labels"].strings; capacity = j["capacity"].int

@@ -33,10 +33,13 @@ struct RootView: View {
                 WelcomeView()
             } else if store.compat.blocked {
                 TooOldView()
+            } else if let g = store.sec.gate {
+                SecurityGateView(gate: g)
             } else {
                 main
             }
         }
+        .background { SecurityPanelsDriver() }
         .environment(\.openURL, OpenURLAction { url in store.openLink(url); return .handled })
         .overlay { LightboxView() }
         .overlay { VideoEnlargeView() }
@@ -52,6 +55,8 @@ struct RootView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 230, ideal: 290, max: 400)
         } detail: {
+            VStack(spacing: 0) {
+            GraceBanner()
             ZStack {
                 if let gate = firstRunGate {
                     FirstRunCard(gate: gate)
@@ -76,6 +81,8 @@ struct RootView: View {
                     ContentUnavailableView("No chat open", systemImage: "bubble.left.and.bubble.right",
                                            description: Text(store.projects.isEmpty ? "Create a project to start." : "Pick a project in the sidebar."))
                 }
+            }
+            .frame(maxHeight: .infinity)
             }
             // the Overview column: only beside an orchestrator chat
             .inspector(isPresented: Binding(get: { overviewShown }, set: { if !$0 { store.showOverview = false } })) {

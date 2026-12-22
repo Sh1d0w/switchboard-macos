@@ -8,7 +8,7 @@ struct WelcomeRestoreView: View {
     @Environment(AppStore.self) private var store
     let back: () -> Void
 
-    enum Step { case storage, pick, progress, done }
+    enum Step { case access, storage, pick, progress, done, vaultMismatch }
 
     @State private var address = ""
     @State private var target: APIClient? = nil
@@ -35,10 +35,18 @@ struct WelcomeRestoreView: View {
     @State private var schema = 0
     @State private var job: JSON = .null
     @State private var poll: Task<Void, Never>? = nil
+    // device auth on the server restored into (SRV-016)
+    @State private var claim = false
+    @State private var accessNote = ""
+    @State private var vaultTyped = ""
+    @State private var vaultFile = ""
+    @State private var vaultText = ""
+    @State private var mismatch = ""
+    @State private var restarted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if step != .progress && step != .done {
+            if step != .progress && step != .done && step != .access {
                 Button {
                     if target != nil { target = nil; targetURL = ""; reset() } else { back() }
                 } label: {
@@ -62,6 +70,12 @@ struct WelcomeRestoreView: View {
             } else {
                 Text("Restoring into \(targetURL).")
                 switch step {
+                case .access:
+                    if let c = target {
+                        ServerAccessStep(client: c, claim: claim, note: accessNote) { accessNote = ""; step = .storage }
+                    }
+                case .vaultMismatch:
+                    VaultMismatchView(detail: mismatch, changeKey: { step = .pick; mismatch = "" }, withoutCredentials: { start(discard: true) })
                 case .storage: storageStep
                 case .pick: pickStep
                 case .progress, .done: progressStep
@@ -125,16 +139,50 @@ struct WelcomeRestoreView: View {
             } catch {
                 err = error.localizedDescription; return
             }
+            // device auth: the token this app keeps for that server, and its way in
+            c.device = DeviceTokenStore.load(c.base)
+            c.confirmer = store.sec
+            let base = c.base
+            c.onRefused = { _, _ in
+                Task { @MainActor in
+                    DeviceTokenStore.remove(base)
+                    c.device = nil
+                    tokenStale()
+                }
+            }
             target = c
             targetURL = s
             targetConfirmed = again
             reset()
+            await checkAccess(c)
         }
+    }
+
+    /// A server that checks devices and doesn't know this app yet: claim or pair first.
+    private func checkAccess(_ c: APIClient) async {
+        guard let w = try? await c.get("/whoami") else { return }
+        let sec = SecurityState(w["security"])
+        guard sec.checks, c.device == nil else { return }
+        claim = sec.claimAvailable && !sec.claimed
+        step = .access
+    }
+
+    private func tokenStale() {
+        if step == .progress && restarted {
+            // the restored server holds the backup's devices, not this app's token: it's done
+            poll?.cancel(); step = .done; return
+        }
+        if step == .done { return }
+        poll?.cancel()
+        busy = false; err = ""
+        claim = false
+        accessNote = "The token this app held for that server is no longer valid — pair it with a fresh code."
+        step = .access
     }
 
     private func reset() {
         poll?.cancel()
-        step = .storage; err = ""; busy = false; job = .null; backups = []; picked = ""
+        step = .storage; err = ""; busy = false; job = .null; backups = []; picked = ""; mismatch = ""; restarted = false
     }
 
     // MARK: - The storage and the key
@@ -193,6 +241,7 @@ struct WelcomeRestoreView: View {
             }
             Text("The key you saved when you turned backups on. Without it the backups can't be opened.")
                 .font(.caption).foregroundStyle(.secondary)
+            VaultKeyField(typed: $vaultTyped, fileName: $vaultFile, fileText: $vaultText)
             HStack {
                 Spacer()
                 Button { find() } label: {
@@ -229,7 +278,7 @@ struct WelcomeRestoreView: View {
                     err = "That server is already in use: a backup is restored only into a new, empty Switchboard."; return
                 }
                 schema = r["schema"].int
-                let list = try await c.call("POST", "/restore/list", body: .object(storageBody), timeout: 120).array
+                let list = try await c.callFull("POST", "/restore/list", body: .object(storageBody), timeout: 120, purpose: "List the backup archives").0.array
                 backups = list
                 picked = list.first(where: { schema == 0 || $0["schema"].int <= schema })?["name"].string ?? ""
                 if list.isEmpty { err = "No backups there. Check the bucket and folder." } else { step = .pick }
@@ -281,7 +330,7 @@ struct WelcomeRestoreView: View {
             HStack {
                 Button("Back") { step = .storage; err = "" }
                 Spacer()
-                Button { start() } label: {
+                Button { start(discard: false) } label: {
                     if busy { ProgressView().controlSize(.small) } else { Label("Restore this backup", systemImage: "clock.arrow.circlepath") }
                 }
                 .buttonStyle(.borderedProminent)
@@ -294,20 +343,23 @@ struct WelcomeRestoreView: View {
         ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
 
-    private func start() {
+    private func start(discard: Bool) {
         guard let c = target else { return }
-        busy = true; err = ""
+        busy = true; err = ""; mismatch = ""
         Task {
             defer { busy = false }
             var b = storageBody
             b["key"] = .string(key.trimmingCharacters(in: .whitespaces))
             b["name"] = .string(picked)
+            if discard { b["discard_credentials"] = true }
+            else if let v = VaultKeyField.value(typed: vaultTyped, fileText: vaultText) { b["vault_key"] = .string(v) }
             do {
-                _ = try await c.call("POST", "/restore", body: .object(b))
+                _ = try await c.callFull("POST", "/restore", body: .object(b), purpose: "Restore from backup")
                 job = ["phase": "downloading", "done": 0, "total": 0]
                 step = .progress
                 follow(c)
             } catch {
+                if VaultKeyField.isMismatch(error.localizedDescription) { mismatch = error.localizedDescription; step = .vaultMismatch; return }
                 err = error.localizedDescription
             }
         }
@@ -324,13 +376,20 @@ struct WelcomeRestoreView: View {
                 if let r = try? await c.get("/restore"), r["job"]["kind"].string == "restore", r["job"]["phase"].string != "done" {
                     let j = r["job"]
                     job = j
-                    if j["phase"].string == "restarting" { sawRestart = true }
-                    if j["phase"].string == "failed" { err = j["error"].string; step = .pick; return }
+                    if j["phase"].string == "restarting" { sawRestart = true; restarted = true }
+                    if j["phase"].string == "failed" {
+                        if VaultKeyField.isMismatch(j["error"].string) { mismatch = j["error"].string; step = .vaultMismatch }
+                        else { err = j["error"].string; step = .pick }
+                        return
+                    }
                     continue
                 }
                 if !sawRestart { continue }
                 // restarted: it answers again, and holds the restored data
                 if let b = try? await c.get("/backup"), b["empty"].boolOrNil == false {
+                    // the restored server has the backup's devices: this token isn't one of them
+                    DeviceTokenStore.remove(c.base)
+                    c.device = nil
                     step = .done
                     return
                 }

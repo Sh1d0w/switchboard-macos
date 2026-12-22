@@ -62,6 +62,12 @@ struct BackupsPane: View {
     @State private var confirmForget = false
     @State private var forgetKey = ""
     @State private var verified: [String: JSON] = [:]
+    // the vault key step (SRV-016): backups no longer carry the server's vault key
+    @State private var vaultStep = false
+    @State private var vaultSaved = false
+    @State private var vaultErr = ""
+    @State private var vaultAsking = false
+    @State private var vaultBusy = false
 
     var s: JSON { v["settings"] }
     var st: JSON { v["status"] }
@@ -74,6 +80,8 @@ struct BackupsPane: View {
                 ProgressView()
             } else if mode == "restore" {
                 RestoreSection(onClose: { mode = ""; Task { await load() } })
+            } else if !newKey.isEmpty && vaultStep {
+                vaultSection
             } else if !newKey.isEmpty {
                 keySection
             } else if mode == "setup" || mode == "change" {
@@ -103,6 +111,7 @@ struct BackupsPane: View {
         }
         .formStyle(.grouped)
         .task { await load() }
+        .task { await store.sec.loadOwnerData() }
         .task(id: running) {
             while running && !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
@@ -169,10 +178,74 @@ struct BackupsPane: View {
             Toggle("I've saved the key somewhere safe", isOn: $keySaved).toggleStyle(.checkbox)
             HStack {
                 Spacer()
-                Button("Turn on backups", systemImage: "checkmark.shield") { enable(true) }.buttonStyle(.borderedProminent).disabled(!keySaved || busy)
+                if vaultAsking { ProgressView().controlSize(.small) }
+                Button("Continue", systemImage: "arrow.right") { Task { await toVault() } }.buttonStyle(.borderedProminent).disabled(!keySaved || busy || vaultAsking)
+            }
+            if !vaultErr.isEmpty {
+                HStack {
+                    Label(vaultErr, systemImage: "xmark.octagon.fill").foregroundStyle(.sbRed).font(.callout)
+                    Spacer()
+                    if needsOwner { Button("Open Security") { store.settingsPane = "security" } }
+                }
             }
         } header: { Text("2. Save your backup key") } footer: {
             Text("Backups are encrypted with this key. Keep it in your password manager, away from this server. It is shown only now.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var vaultSection: some View {
+        Section {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "key.horizontal.fill").font(.title2).foregroundStyle(.sbYellow).frame(width: 32)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Server vault key" + (store.sec.vault["key_id"].string.isEmpty ? "" : "  ·  key \(store.sec.vault["key_id"].string)")).fontWeight(.semibold)
+                    Text("switchboard-vault-key-\(store.sec.vault["key_id"].string).sbvk · hidden until you confirm the export")
+                        .font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if vaultBusy { ProgressView().controlSize(.small) }
+                Button("Download .sbvk", systemImage: "arrow.down.circle") { Task { await downloadVault() } }.disabled(vaultBusy)
+            }
+            if !vaultErr.isEmpty { Label(vaultErr, systemImage: "xmark.octagon.fill").foregroundStyle(.sbRed).font(.callout) }
+            Label("Keep the file away from this server: anyone with the vault key and a copy of the database or a backup can read every secret. Store it in a password manager or print it. Rotating the key (Settings → Security) makes a new file necessary.", systemImage: "shield")
+                .font(.callout)
+            HStack {
+                Toggle("I saved the vault key somewhere away from this server", isOn: $vaultSaved).toggleStyle(.checkbox)
+                Spacer()
+                Button("Turn on backups", systemImage: "checkmark.shield") { enable(true) }.buttonStyle(.borderedProminent).disabled(!vaultSaved || busy)
+            }
+        } header: { Text("3. Back up the server vault key") } footer: {
+            Text("Backups no longer include the vault key. Without it, a restored database cannot open any stored API key, Git token, MCP sign-in or project secret.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Only an Owner device reads and exports the vault key.
+    private var needsOwner: Bool { store.sec.state.checks && store.sec.device?.isOwner != true }
+
+    private func toVault() async {
+        vaultErr = ""
+        if !store.sec.vaultLoaded {
+            vaultAsking = true
+            await store.sec.loadOwnerData()
+            vaultAsking = false
+        }
+        guard store.sec.vaultLoaded else {
+            vaultErr = store.sec.vaultError.isEmpty ? "The server didn't answer about its vault key." : store.sec.vaultError
+            return
+        }
+        if store.sec.vault["key_id"].string.isEmpty { enable(true) } else { vaultSaved = false; vaultStep = true }
+    }
+
+    private func downloadVault() async {
+        guard let c = store.client else { return }
+        vaultBusy = true; vaultErr = ""
+        defer { vaultBusy = false }
+        do {
+            if let name = try await VaultExport.run(c, sec: store.sec) { vaultSaved = true; store.toast("Vault key saved to \(name)") }
+        } catch {
+            vaultSaved = false
+            vaultErr = (error as? AppError)?.body["detail"].stringOrNil ?? error.localizedDescription
         }
     }
 
@@ -309,11 +382,13 @@ struct BackupsPane: View {
         } catch { err = error.localizedDescription }
     }
 
-    private func call(_ method: String, _ path: String, _ body: JSON?, then: ((JSON) -> Void)? = nil) {
+    private func call(_ method: String, _ path: String, _ body: JSON?, purpose: String = "", then: ((JSON) -> Void)? = nil) {
         guard let c = store.client else { return }
         busy = true
         Task {
-            do { let r = try await c.call(method, path, body: body, timeout: 180); err = ""; then?(r) } catch { err = error.localizedDescription }
+            do { let r = try await c.callFull(method, path, body: body, timeout: 180, purpose: purpose).0; err = ""; then?(r) }
+            catch is ConfirmRefused { /* given up: the form stays, as it was */ }
+            catch { err = error.localizedDescription }
             busy = false
             await load()
         }
@@ -333,7 +408,7 @@ struct BackupsPane: View {
         var body = form.json
         body["daily"] = .bool(s["daily"].bool); body["hour"] = .num(s["hour"].int); body["keep"] = .num(s["keep"].int)
         if mode == "change" && s["key_saved"].bool { body["current_key"] = .string(currentKey.trimmingCharacters(in: .whitespaces)) }
-        call("PUT", "/backup/destination", .object(body)) { r in
+        call("PUT", "/backup/destination", .object(body), purpose: "Set the backup destination") { r in
             if !r["key"].string.isEmpty {
                 newKey = r["key"].string; newKeyID = r["key_id"].string; keySaved = false
             } else {
@@ -346,8 +421,8 @@ struct BackupsPane: View {
     private func enable(_ on: Bool) {
         var body: [String: JSON] = ["on": .bool(on)]
         if on && !newKeyID.isEmpty { body["key_id"] = .string(newKeyID) }
-        call("POST", "/backup/enable", .object(body)) { _ in
-            newKey = ""; newKeyID = ""; keySaved = false
+        call("POST", "/backup/enable", .object(body), purpose: on ? "Turn backups on" : "Turn backups off") { _ in
+            newKey = ""; newKeyID = ""; keySaved = false; vaultStep = false; vaultSaved = false; vaultErr = ""
         }
     }
 
@@ -377,14 +452,21 @@ private struct RestoreSection: View {
     @State private var job: JSON = .null
     @State private var busy = false
     @State private var err = ""
+    @State private var vaultTyped = ""
+    @State private var vaultFile = ""
+    @State private var vaultText = ""
+    @State private var mismatch = ""
 
     var body: some View {
         Section {
             switch step {
+            case "vaultMismatch":
+                VaultMismatchView(detail: mismatch, changeKey: { step = "pick"; mismatch = "" }, withoutCredentials: { start(discard: true) })
             case "storage":
                 StorageFields(form: $form)
                 SecureField("Backup key", text: $key)
                 Text("The key you saved when you turned backups on. Without it the backups can't be opened.").font(.caption).foregroundStyle(.secondary)
+                VaultKeyField(typed: $vaultTyped, fileName: $vaultFile, fileText: $vaultText)
                 HStack {
                     Button("Cancel", action: onClose)
                     Spacer()
@@ -408,7 +490,7 @@ private struct RestoreSection: View {
                 HStack {
                     Button("Back") { step = "storage"; err = "" }
                     Spacer()
-                    Button("Restore this backup", systemImage: "arrow.uturn.backward", action: start).buttonStyle(.borderedProminent).disabled(picked.isEmpty || busy)
+                    Button("Restore this backup", systemImage: "arrow.uturn.backward") { start(discard: false) }.buttonStyle(.borderedProminent).disabled(picked.isEmpty || busy)
                 }
             default:
                 if step == "done" {
@@ -435,7 +517,7 @@ private struct RestoreSection: View {
             do {
                 let b = try await c.get("/backup")
                 if !b["empty"].bool { err = "That server is already in use: a backup is restored only into a new, empty Switchboard."; busy = false; return }
-                backups = try await c.call("POST", "/restore/list", body: .object(form.json), timeout: 120).array
+                backups = try await c.callFull("POST", "/restore/list", body: .object(form.json), timeout: 120, purpose: "List the backup archives").0.array
                 if backups.isEmpty { err = "No backups there. Check the bucket and folder." } else {
                     picked = backups[0]["name"].string; step = "pick"; err = ""
                 }
@@ -444,19 +526,29 @@ private struct RestoreSection: View {
         }
     }
 
-    private func start() {
+    private func start(discard: Bool) {
         guard let c = store.client else { return }
         var body = form.json
         body["key"] = .string(key.trimmingCharacters(in: .whitespaces)); body["name"] = .string(picked)
-        busy = true
+        if discard { body["discard_credentials"] = true }
+        else if let v = VaultKeyField.value(typed: vaultTyped, fileText: vaultText) { body["vault_key"] = .string(v) }
+        busy = true; mismatch = ""
         Task {
             do {
-                _ = try await c.call("POST", "/restore", body: .object(body), timeout: 120)
+                _ = try await c.callFull("POST", "/restore", body: .object(body), timeout: 120, purpose: "Restore from backup")
                 step = "progress"; err = ""
                 await follow(c)
-            } catch { err = error.localizedDescription }
+            } catch is ConfirmRefused {
+            } catch {
+                if VaultKeyField.isMismatch(error.localizedDescription) { mismatch = error.localizedDescription; step = "vaultMismatch" }
+                else { err = error.localizedDescription }
+            }
             busy = false
         }
+    }
+
+    private func failed(_ e: String) {
+        if VaultKeyField.isMismatch(e) { mismatch = e; step = "vaultMismatch" } else { err = e; step = "pick" }
     }
 
     /// Follows the restore until the server comes back from its restart holding the restored
@@ -474,12 +566,12 @@ private struct RestoreSection: View {
                         return
                     }
                     let j = try await c.call("GET", "/restore", timeout: 5)["job"]
-                    if j["phase"].string == "failed" { err = j["error"].string; step = "pick"; return }
+                    if j["phase"].string == "failed" { failed(j["error"].string); return }
                     continue
                 }
                 let j = try await c.call("GET", "/restore", timeout: 5)["job"]
                 if j.exists { job = j }
-                if j["phase"].string == "failed" { err = j["error"].string; step = "pick"; return }
+                if j["phase"].string == "failed" { failed(j["error"].string); return }
                 if j["phase"].string == "restarting" || j["phase"].string == "done" { restarting = true }
             } catch {
                 // (the server is restarting into the restored data, or slow: ask again)

@@ -228,7 +228,7 @@ struct DockOverview: View {
 
     private func whose(_ item: InboxItem) -> String {
         if item.kind == "mcp_auth" { return "Connected tools" }
-        if item.kind == "resource" { return store.machines.first { $0.id == item.body["machine_id"].string }?.name ?? "A machine" }
+        if item.kind == "resource" { return store.machines.first { $0.id == item.body["machine_id"].string }?.displayName ?? "A machine" }
         if item.kind == "automation" { return "Automations" }
         guard let t = store.threads[item.threadID] else { return "a chat" }
         if t.isCoordinator { return "Coordinator" }

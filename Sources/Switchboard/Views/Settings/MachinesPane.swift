@@ -74,7 +74,7 @@ struct MachinesPane: View {
                          color: o.exists ? .sbYellow : !m.online ? .sbRed : m.state == "draining" ? .sbOrange : .sbGreen, size: 28)
                     .accessibilityLabel(o.exists ? "Outdated" : !m.online ? "Offline" : m.state == "draining" ? "Draining" : "Online")
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(m.name).fontWeight(.medium)
+                    Text(m.displayName).fontWeight(.medium)
                     Text(Self.detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     // what runs beside its chats: "2 Docker · 9.4 GB" (RES-004)
                     let runs = Res.machineLine(totals: m.raw["resources"], known: store.res.machine(m.id))
@@ -245,7 +245,7 @@ private struct MachineEditSheet: View {
 
     var body: some View {
         Form {
-            Section(machine.name) {
+            Section(machine.displayName) {
                 TextField("Name", text: $name)
                 TextField("Labels", text: $labels, prompt: Text("Separated by commas"))
                 Stepper("Chats at once: \(capacity)", value: $capacity, in: 1...256)
@@ -317,7 +317,7 @@ private struct MachineInspectSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text(machine.name).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
+            Text(machine.displayName).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
             Form {
                 usageSection
                 if ResourceStore.supported(store.machines) { MachineResourcesSection(machine: machine) }

@@ -214,6 +214,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
     }
 
+    /// Another Owner device asks for an approval (SRV-016): a notification, as the modal opens.
+    func approvalRequest(from device: String, purpose: String, id: String, store: AppStore?) {
+        guard mode == "both" else { if mode != "off" { chime() }; return }
+        post(id: "approval-\(id)", title: "Approve a change from \(device)?",
+             body: purpose.isEmpty ? "The server runs it only once an Owner device approves." : "It says: “\(purpose)”",
+             info: ["approval": id])
+        chime()
+    }
+
+    func closeApproval(_ id: String) {
+        guard available else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["approval-\(id)"])
+    }
+
     func test() {
         if mode == "both" {
             post(id: "test", title: "Notifications work", body: "This is how agents reach you when they need you.", info: [:])

@@ -22,6 +22,7 @@ struct SettingsView: View {
         Section(id: "operator", name: "Operator", symbol: "headset", blurb: "The server's own assistant: its model, its daily cap, and what it may propose.", color: .sbIndigo),
     ]
     static let server: [Section] = [
+        Section(id: "security", name: "Security", symbol: "lock.shield", blurb: "Paired devices, confirmations, machine tokens, the vault key and the audit log.", color: .sbRed),
         Section(id: "server", name: "Server", symbol: "server.rack", blurb: "The server this app works with, and its version.", color: .gray),
         Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on.", color: .sbIndigo),
         Section(id: "resources", name: "Docker & devices", symbol: "shippingbox", blurb: "What agents run beside their chats: Docker, Android devices and a browser, set up ahead.", color: .sbTeal),
@@ -45,7 +46,7 @@ struct SettingsView: View {
                 }
                 SwiftUI.Section("Server") {
                     // (Docker & devices: a server with chat resources)
-                    ForEach(Self.server.filter { $0.id != "resources" || ResourceStore.supported(store.machines) }) { s in row(s) }
+                    ForEach(Self.server.filter { ($0.id != "resources" || ResourceStore.supported(store.machines)) && ($0.id != "security" || store.sec.state.checks) }) { s in row(s) }
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
@@ -82,6 +83,7 @@ struct SettingsView: View {
         case "chat": ChatSettingsPane()
         case "notifications": NotificationsPane()
         case "server": ServerPane()
+        case "security": SecurityPane()
         case "machines": MachinesPane()
         case "resources": ResourcesPane()
         case "operator": OperatorPane()

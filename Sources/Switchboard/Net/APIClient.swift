@@ -30,6 +30,25 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
     private var prepared = false
     private let lock = NSLock()
     private var progress: [Int: (Double) -> Void] = [:]
+    /// This device's token for the server (SRV-016): sent on every request, streams included.
+    private var _device: DeviceRecord?
+    /// Shows the confirm dialog for a guarded request's `409 confirm_required`.
+    private weak var _confirmer: Confirmer?
+    /// The device check refused a request: (`pair_required` or `device_revoked`, the token it carried).
+    private var _onRefused: (@Sendable (String, String) -> Void)?
+
+    var device: DeviceRecord? {
+        get { lock.lock(); defer { lock.unlock() }; return _device }
+        set { lock.lock(); _device = newValue; lock.unlock() }
+    }
+    var confirmer: Confirmer? {
+        get { lock.lock(); defer { lock.unlock() }; return _confirmer }
+        set { lock.lock(); _confirmer = newValue; lock.unlock() }
+    }
+    var onRefused: (@Sendable (String, String) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onRefused }
+        set { lock.lock(); _onRefused = newValue; lock.unlock() }
+    }
 
     init(base: URL) {
         self.base = base
@@ -144,9 +163,47 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         var r = URLRequest(url: url(path, query: query))
         r.httpMethod = method
         r.timeoutInterval = timeout
-        lock.lock(); let h = hostHeader; lock.unlock()
+        lock.lock(); let h = hostHeader; let dev = _device; lock.unlock()
         if let h { r.setValue(h, forHTTPHeaderField: "Host") }
+        if let dev, dev.valid { r.setValue("Bearer " + dev.token, forHTTPHeaderField: "Authorization") }
         return r
+    }
+
+    /// A 401 from the device check: its hook hears the code and which token the request carried
+    /// (an answer about an older token is stale).
+    private func noteRefusal(_ r: URLRequest, _ status: Int, _ data: Data) {
+        guard status == 401, let code = (try? JSON(data: data))?["error"].stringOrNil,
+              code == "pair_required" || code == "device_revoked" else { return }
+        let sent = r.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) } ?? ""
+        onRefused?(code, sent)
+    }
+
+    private static func isConfirmRequired(_ status: Int, _ data: Data) -> Bool {
+        status == 409 && (try? JSON(data: data))?["error"].stringOrNil == "confirm_required"
+    }
+
+    /// A guarded request answered `409 confirm_required`: the confirmer gets a credential (the
+    /// dialog), then the request goes once more with it.
+    private func confirmAndResend(_ r: URLRequest, body: Data?, purpose: String?,
+                                  send: (URLRequest) async throws -> (Data, HTTPURLResponse)) async throws -> (Data, HTTPURLResponse) {
+        guard let c = confirmer, let u = r.url else {
+            throw AppError.message("This change needs a confirmation, and this app can't ask for one here.")
+        }
+        let method = r.httpMethod ?? "GET"
+        let hold = ConfirmHold(method: method, path: ConfirmTarget.canonical(ConfirmTarget.wire(u)),
+                               bodySha256: ConfirmTarget.sha256Hex(body ?? Data()),
+                               purpose: purpose ?? ConfirmTarget.purpose(method, u.path))
+        let cred = try await c.confirm(hold, via: self)
+        var again = r
+        again.setValue(cred, forHTTPHeaderField: "X-Switchboard-Confirm")
+        do {
+            let (d, http) = try await send(again)
+            await c.finished(hold, credential: cred, ok: (200..<300).contains(http.statusCode), via: self)
+            return (d, http)
+        } catch {
+            await c.finished(hold, credential: cred, ok: false, via: self)
+            throw error
+        }
     }
 
     @discardableResult
@@ -166,15 +223,25 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         try await call("GET", path, query: query)
     }
 
-    func callFull(_ method: String, _ path: String, body: JSON? = nil, query: [String: String] = [:], timeout: TimeInterval = 60) async throws -> (JSON, HTTPURLResponse) {
+    func callFull(_ method: String, _ path: String, body: JSON? = nil, query: [String: String] = [:], timeout: TimeInterval = 60,
+                  purpose: String? = nil) async throws -> (JSON, HTTPURLResponse) {
         try routeCheck()
         var r = makeRequest(method, path, query: query, timeout: timeout)
         if let body {
             r.httpBody = body.data()
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, resp) = try await perform(r)
+        var (data, resp) = try await perform(r)
+        if Self.isConfirmRequired(resp.statusCode, data) {
+            (data, resp) = try await confirmAndResend(r, body: r.httpBody, purpose: purpose) { try await self.perform($0) }
+        }
         return (try decode(data, resp), resp)
+    }
+
+    /// A request that may need a confirmation, with the purpose its card shows.
+    @discardableResult
+    func confirmed(_ method: String, _ path: String, body: JSON? = nil, purpose: String, timeout: TimeInterval = 60) async throws -> JSON {
+        try await callFull(method, path, body: body, timeout: timeout, purpose: purpose).0
     }
 
     /// Raw bytes up (an attachment, a server update), with progress 0…1.
@@ -183,6 +250,14 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         try routeCheck()
         var r = makeRequest(method, path, query: query, timeout: timeout)
         r.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        var (d, http) = try await uploadOnce(r, data: data, progress: progress)
+        if Self.isConfirmRequired(http.statusCode, d) {
+            (d, http) = try await confirmAndResend(r, body: data, purpose: nil) { try await self.uploadOnce($0, data: data, progress: progress) }
+        }
+        return try decode(d, http)
+    }
+
+    private func uploadOnce(_ r: URLRequest, data: Data, progress: ((Double) -> Void)?) async throws -> (Data, HTTPURLResponse) {
         let s = session
         let (d, resp): (Data, URLResponse) = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
@@ -196,7 +271,8 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
             }
         } onCancel: {}
         guard let http = resp as? HTTPURLResponse else { throw AppError.message("No answer") }
-        return try decode(d, http)
+        noteRefusal(r, http.statusCode, d)
+        return (d, http)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
@@ -218,6 +294,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
         do {
             let (data, resp) = try await session.data(for: r)
             guard let http = resp as? HTTPURLResponse else { throw AppError.message("No answer") }
+            noteRefusal(r, http.statusCode, data)
             return (data, http)
         } catch {
             throw mapError(error)
@@ -283,6 +360,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
                     guard http.statusCode == 200 else {
                         var d = Data()
                         for try await b in bytes { d.append(b); if d.count > 65536 { break } }
+                        self.noteRefusal(r, http.statusCode, d)
                         _ = try self.decode(d, http)
                         throw AppError.http(http.statusCode, "HTTP \(http.statusCode)", .null)
                     }
@@ -320,6 +398,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
                     guard http.statusCode == 200 else {
                         var d = Data()
                         for try await b in bytes { d.append(b); if d.count > 65536 { break } }
+                        self.noteRefusal(r, http.statusCode, d)
                         _ = try self.decode(d, http)
                         throw AppError.http(http.statusCode, "HTTP \(http.statusCode)", .null)
                     }
@@ -373,6 +452,7 @@ extension APIClient: UploadTransport {
                 (d, resp) = try await session.data(for: r)
             }
             guard let http = resp as? HTTPURLResponse else { return (0, .null) }
+            noteRefusal(r, http.statusCode, d)
             return (http.statusCode, (try? JSON(data: d)) ?? .null)
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled { throw CancellationError() }

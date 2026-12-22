@@ -116,6 +116,8 @@ import Foundation
             Task { await loadProjects() }
         case "feed":
             feed.event(e.payload, store: self)
+        case "auth_confirmation":
+            Task { await sec.loadApprovals() }
         case "build_log":
             if isOpenProject {
                 buildLog += s("text") + "\n"
