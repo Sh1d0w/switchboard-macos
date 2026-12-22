@@ -19,11 +19,11 @@ struct RootView: View {
     }
 
     /// A dock view shows over the window (an artifact opened then shows in its place).
-    private var dockSheetShown: Bool { store.chat != nil && !store.showDashboard && !store.showOperator && !store.showControlRoom && store.dock != nil && store.dock != .overview }
+    private var dockSheetShown: Bool { store.chat != nil && !store.showDashboard && !store.showOperator && store.dock != nil && store.dock != .overview }
 
     /// The Overview column shows beside an orchestrator chat only.
     private var overviewShown: Bool {
-        store.showOverview && !store.showDashboard && !store.showOperator && !store.showControlRoom && store.chat?.thread?.kind == "orchestrator"
+        store.showOverview && !store.showDashboard && !store.showOperator && store.chat?.thread?.kind == "orchestrator"
     }
 
     var body: some View {
@@ -60,8 +60,6 @@ struct RootView: View {
             ZStack {
                 if let gate = firstRunGate {
                     FirstRunCard(gate: gate)
-                } else if store.showControlRoom && store.wf.supported {
-                    ControlRoomView()
                 } else if store.showOperator && store.op.supported {
                     OperatorView()
                 } else if store.showDashboard {
@@ -96,7 +94,7 @@ struct RootView: View {
         // with the panels open, the window keeps room for the sidebar, the chat and the panels
         .frame(minWidth: overviewShown ? 300 + Self.chatMinWidth + Self.inspectorMin : nil)
         // a dock view over the window
-        .sheet(item: Binding(get: { store.chat != nil && !store.showDashboard && !store.showOperator && !store.showControlRoom ? store.dock.flatMap { $0 == .overview ? nil : $0 } : nil },
+        .sheet(item: Binding(get: { store.chat != nil && !store.showDashboard && !store.showOperator ? store.dock.flatMap { $0 == .overview ? nil : $0 } : nil },
                              set: { v in
                                  guard v == nil, let d = store.dock, DockStore.shared.editHolds != d else { return }
                                  // Esc steps back in the diff first (its comment box, then its cursor)
@@ -178,19 +176,6 @@ struct MainToolbar: ToolbarContent {
                       : "Ask the server's assistant about agents, models and machines (⇧⌘O)")
             }
         }
-        if store.wf.supported {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    store.showControlRoom.toggle()
-                } label: {
-                    Label("Control Room", systemImage: store.wf.running > 0 ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted")
-                }
-                .badge(store.wf.waiting)
-                .help(store.wf.waiting > 0
-                      ? "Control Room: workflow runs · \(store.wf.waiting == 1 ? "1 question waits" : "\(store.wf.waiting) questions wait") for you (⇧⌘R)"
-                      : "Control Room: workflow runs, their questions and the workflows (⇧⌘R)")
-            }
-        }
         ToolbarItem(placement: .primaryAction) {
             Button {
                 store.showInbox.toggle()
@@ -207,7 +192,7 @@ struct MainToolbar: ToolbarContent {
             Button { store.showAutomations = true } label: { Label("Automations", systemImage: "calendar.badge.clock") }
                 .help("Automations (⇧⌘T)")
         }
-        if store.chat?.thread?.kind == "orchestrator" && !store.showDashboard && !store.showOperator && !store.showControlRoom {
+        if store.chat?.thread?.kind == "orchestrator" && !store.showDashboard && !store.showOperator {
             ToolbarItem(placement: .primaryAction) {
                 Button { store.showOverview.toggle() } label: { Label("Overview", systemImage: "sidebar.right") }
                     .help(store.showOverview ? "Hide the Overview (⇧⌘L)" : "Show the Overview (⇧⌘L)")

@@ -78,8 +78,6 @@ final class AppStore {
     let op = OperatorStore()
     /// Device auth (SRV-016): the gate, this device's token, confirmations and approvals.
     let sec = SecurityModel()
-    /// Workflows and the Control Room (WF-001..004), when /whoami says `"workflows": true`.
-    let wf = WorkflowStore()
     /// What the server takes in uploads (`GET /uploads/limits`), asked with /whoami and after a reconnect.
     var uploadLimits = UploadLimits.older
     var health: JSON = .null
@@ -109,15 +107,13 @@ final class AppStore {
     var currentProjectID: String? = Prefs.lastProject
     var openThreadID: String? = nil
     var chat: ChatSession? = nil
-    var showDashboard = true { didSet { if showDashboard { showOperator = false; showControlRoom = false } } }  // the desktop opens on the Dashboard
+    var showDashboard = true { didSet { if showDashboard { showOperator = false } } }  // the desktop opens on the Dashboard
     var showInbox = false
     /// Operator's page in place of the chat (⇧⌘O)
     /// Advice cards shown whole ("chat:event"), kept while the app runs: reopening a chat or a
     /// page of older history joining rebuilds the rows, and the card stays as it was.
     var openAdvice: Set<String> = []
-    var showOperator = false { didSet { if showOperator { showDashboard = false; showControlRoom = false } } }
-    /// The Control Room in place of the chat (workflows' runs, questions and definitions)
-    var showControlRoom = false { didSet { if showControlRoom { showDashboard = false; showOperator = false } } }
+    var showOperator = false { didSet { if showOperator { showDashboard = false } } }
     var showAutomations = false
     var showArtifactsBrowser = false
     var showNewProject = false
@@ -276,8 +272,6 @@ final class AppStore {
             if sec.gate != nil && !wasGated { securityGated() }
             op.store = self
             op.sync()
-            wf.store = self
-            if wf.supported { Task { await wf.reload() } } else { showControlRoom = false }
             let before = compat
             compat = Self.compare(api: w["api"].intOrNil, apiMin: w["api_min"].intOrNil)
             compatMessage = ""
@@ -601,7 +595,7 @@ final class AppStore {
         let changed = currentProjectID != id
         currentProjectID = id
         Prefs.lastProject = id
-        if !auto { showDashboard = false; showOperator = false; showControlRoom = false }
+        if !auto { showDashboard = false; showOperator = false }
         if changed { pulls = []; artifacts = []; buildLog = "" }
         Task { await loadPulls(); await loadArtifacts() }
         openMainChat(auto: auto)
@@ -629,7 +623,7 @@ final class AppStore {
             pulls = []; artifacts = []
             Task { await loadPulls(); await loadArtifacts() }
         }
-        if !auto { showDashboard = false; showOperator = false; showControlRoom = false }
+        if !auto { showDashboard = false; showOperator = false }
         threads[id]?.unread = false
         if openThreadID == id, chat != nil { return }
         openThreadID = id

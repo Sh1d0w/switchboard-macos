@@ -78,7 +78,7 @@ struct AppCommands: Commands {
             if store.op.supported {
                 Divider()
                 Button("Ask Operator About This Chat") { if let id = store.chat?.threadID { store.op.askAbout(id) } }
-                    .disabled(store.chat == nil || store.showDashboard || store.showOperator || store.showControlRoom)
+                    .disabled(store.chat == nil || store.showDashboard || store.showOperator)
             }
             Divider()
             Button("Previous Chat") { store.stepChat(-1) }
@@ -101,9 +101,6 @@ struct AppCommands: Commands {
             Button("Operator") { store.showOperator.toggle() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(!store.op.supported)
-            Button("Control Room") { store.showControlRoom.toggle() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!store.wf.supported)
             Button("Needs You") { store.showInbox.toggle() }
                 .keyboardShortcut("i")
             Button("Automations") { store.showAutomations = true }
@@ -114,7 +111,7 @@ struct AppCommands: Commands {
             Divider()
             ForEach(Array(zip(DockPanel.allCases, ["l", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
                 Button(panel.title) {
-                    if store.showDashboard || store.showOperator || store.showControlRoom { return }
+                    if store.showDashboard || store.showOperator { return }
                     if panel == .overview { store.showOverview.toggle(); return }
                     if panel == .changes, store.dock != .changes, store.chat?.thread?.isCoordinator == true {
                         store.toast("The coordinator doesn't change code itself. Open one of its agents to see what it changed.")

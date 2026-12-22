@@ -108,9 +108,6 @@ private struct InboxEntry: View {
             }
         case .skill:
             SkillApprovalCard(body: b, inboxID: item.id, pending: true, status: "pending")
-        case .workflowSave:
-            WorkflowApprovalCard(meta: b, inboxID: item.id, pending: true, status: "pending", inInbox: true,
-                                 onOpenChat: store.threads[item.threadID] == nil ? nil : { open(item.threadID) })
         case .automationSave:
             Notice(tint: .sbPurple, symbol: "calendar.badge.clock",
                    title: ScreensLogic.automationProposal(b),

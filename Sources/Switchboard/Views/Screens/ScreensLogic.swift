@@ -161,7 +161,7 @@ enum ScreensLogic {
                      "automation_save": "an automation", "automation_failed": "a failed automation",
                      "automations_paused": "paused automations", "bootstrap_save": "the bootstrap script",
                      "mcp_call": "a tool call", "tool": "a command", "skill_save": "a skill",
-                     "skill_import": "a skill", "skill_delete": "deleting a skill", "workflow_save": "a workflow"]
+                     "skill_import": "a skill", "skill_delete": "deleting a skill"]
         return "Approval · \(names[action] ?? action)"
     }
 
@@ -179,7 +179,7 @@ enum ScreensLogic {
     }
 
     /// How Needs you answers an item: which card or row it gets.
-    enum InboxForm: Equatable { case question, git, mcp, skill, automationSave, bootstrap, automationNotice, signIn, resourceNotice, workflowSave }
+    enum InboxForm: Equatable { case question, git, mcp, skill, automationSave, bootstrap, automationNotice, signIn, resourceNotice }
 
     static func inboxForm(kind: String, action: String) -> InboxForm {
         switch kind {
@@ -194,7 +194,6 @@ enum ScreensLogic {
             case "automation_save": return .automationSave
             case "automation_failed", "automations_paused": return .automationNotice
             case "bootstrap_save": return .bootstrap
-            case "workflow_save": return .workflowSave
             default: return .git
             }
         }

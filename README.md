@@ -92,9 +92,6 @@ server, which adds the keys and applies each project's rules.
 
 - **Changes, pull requests and review** in the inspector: diffs with inline comments, push or
   open a pull request from the chat, and preview a pull request and merge it at the head you saw.
-- **Workflows:** blocks of agents, approval gates and loops drawn as a graph. Start one by typing
-  `$name` and the task in a chat, and follow its runs and answer its questions in the Control
-  Room (⇧⌘R).
 - **Artifacts:** plans, documents, HTML pages and design canvases, shown in a locked-down
   sandbox. ⇧⌘F searches them all.
 - **Machines:** the pool's machines with their load and storage, and tidying them up.

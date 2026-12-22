@@ -110,15 +110,6 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
 | Settings → Operator (OPS-005) | **Done.** On, its model (only ones that passed the tool-call test; a model away from this network says where what it reads goes; one that can't run it says so), the daily token cap with today's use, what it may propose and what stays yours, Clear all (asked once). |
 | Elsewhere (OPS-006) | **Done.** A message Operator sent shows "via Operator" under it; its feed posts say "from Operator"; its requests are their own "Operator" row in Usage. |
 
-## Workflows
-
-| Feature | Status |
-|---|---|
-| Control Room (WF-004) | **Done.** On a server with `workflows`: the runs of the last day (Running / Needs you / Done today, each with its pass, its progress and what's working now), the questions runs wait on (options as buttons, a note for the next pass; All chats adds the chats' own questions), and the project's workflows (Edit, Run, a draft's first problem), filtered by project. A run opens its questions, its graph coloured by each block's latest pass (outdated passes dimmed, loops drawn under with taken/max), its steps newest first, Run chat and Stop run (asked twice). ↑↓ and Return move and open; Esc goes back. Run a workflow asks for the workflow and the task. Steps change in place as their events come. **Adapted:** opened from a toolbar button (its badge is the questions waiting, filled while a run works) and View → Control Room (⇧⌘R), beside Operator's Conversations | Control Room switch. |
-| Workflow editor (WF-001) | **Done.** New from Feature dev or Blank; blocks (Agent, Approval gate, Join, End) and six presets that fill a block in, placed after the selected block and routed from it; drag to move (snap 10). The inspector edits the title, model (tool-capable only; a missing one says so), role, instructions, workspace, Done-when, outputs (`{{from.block.slot}}`), a gate's question, a join's rule and an end's actions, and every outcome's routes with the loop chip (cap 1–10). The server checks the graph as you edit and its problems name the block; a workflow with problems saves as a draft that can't run. Saved at the rev it was read at: a save from elsewhere reloads it, or with unsaved changes offers to load it. Undo and redo (100), Delete, ⌘Z / ⇧⌘Z, ⌘S, Esc (deselect, then leave, asking once with changes). |
-| `$` in the composer (WF-003) | **Done.** `$` at a message's start lists the project's runnable workflows (↑↓, Return or Tab, Esc). Sending `$slug task` starts a run with the task, opens it in the Control Room and sends nothing to the chat; with no task it says to write one, and a refused start keeps the text and says why (e.g. the project has no default model). |
-| An agent's workflow proposal (WF-002) | **Done.** `workflow_save` shows as a card in the chat and in Needs you: create or change, from which rev, the reason, the agent blocks in order, the changes (+ / − / ~) and what keeps it from running; Save workflow (or Save as draft) / Decline. The outcome says saved (opens it in the Control Room), not saved because it was saved since the agent read it, failed, or declined. Its notification names the chat. |
-
 ## Settings
 
 | Feature | Status |
@@ -138,7 +129,6 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
   - ⌘K switches model; ⌘. stops; ⇧⌘. stops with agents.
   - ⌘I opens Needs you; ⇧⌘H the Dashboard; ⇧⌘O Operator; ⇧⌘T Automations; ⇧⌘F the artifacts browser; ⇧⌘L the Overview.
   - ⌥⌘↑ and ⌥⌘↓ go to the previous and next chat; ⌘/ shows Help.
-  - ⇧⌘R opens the Control Room.
   - **Adapted (desktop 1.8.5's window keys).** The desktop replaced its window keys with Ctrl+D/O/A/E/M/,/P. The Mac keeps its menu keys above (each in the View or Chat menu, so they can be found and rebound in System Settings) and adds the two palettes: ⌘E goes to any project's coordinator or one of its agents at work (needs you, working, queued, waiting), grouped by project with the open one first, filtered by a project's name, "coordinator", or an agent's title and role, opening on the row after the open chat; ⌘P runs one of the open project's and chat's actions (pull requests, artifacts, memory, skills, connected tools, project settings, ask coordinator, changes, switch model, ask Operator, stop). ↑↓ move, Return goes, Esc closes; each says what's empty. Timers stay in the chat header.
 - **Icons.** SF Symbols replace the Lucide icons.
 - **Look.** Light and dark mode follow the system. Floating controls use Liquid Glass.
@@ -154,6 +144,6 @@ Not checked on screen yet:
 - In the `@` list of a canvas comment or video note, the note shown when the comment goes to a coordinator. The scratch server has no coordinator artifact.
 - A first click with a real pointer on the Changes line numbers while the window is inactive. Only events sent inside the app were used; the pickers and Changes keys were checked the same way.
 - The event stream staying up past 10 minutes.
-- The screens added for desktop 1.8.5 (the Dashboard's scrolling lists, Settings → Models, the pull request preview, the Control Room, the workflow editor and graph, the `$` list, the workflow proposal card, the media tiles and the ⌘E / ⌘P palettes). The screen-control request went unanswered. Their logic has unit tests; the Dashboard, the media tiles and the chat's pieces were rendered offscreen; Models, workflows (create, edit, save at a rev, a stale save, a run started and stopped) and the menus' keys were run against a live 1.14.0 server or the running app.
+- The screens added for desktop 1.8.5 (the Dashboard's scrolling lists, Settings → Models, the pull request preview, the media tiles and the ⌘E / ⌘P palettes). The screen-control request went unanswered. Their logic has unit tests; the Dashboard, the media tiles and the chat's pieces were rendered offscreen; Models and the menus' keys were run against a live 1.14.0 server or the running app.
 - The pull request preview against a real GitHub pull request. The sandbox, its media path and the merge rules were tested without one.
 - The CI workflow on a GitHub `macos-26` runner.

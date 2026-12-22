@@ -497,7 +497,6 @@ struct TranscriptBuilder {
                 rows[i].status = p["approved"].bool ? "approved" : "denied"
                 var o = rows[i].payload.object; o["outcome"] = p["outcome"]
                 if !s("automation_id").isEmpty { o["automation_id"] = p["automation_id"] }
-                if !s("workflow_id").isEmpty { o["workflow_id"] = p["workflow_id"] }  // (a new workflow's id, once saved)
                 if !s("message").isEmpty { o["message"] = p["message"] }
                 rows[i].payload = .object(o)
             }

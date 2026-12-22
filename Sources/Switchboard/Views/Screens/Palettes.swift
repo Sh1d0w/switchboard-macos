@@ -85,7 +85,7 @@ enum PaletteLogic {
         let pid = store.currentProjectID ?? ""
         func panel(_ p: DockPanel) {
             guard store.chat != nil else { return }
-            store.showDashboard = false; store.showOperator = false; store.showControlRoom = false
+            store.showDashboard = false; store.showOperator = false
             if let held = DockStore.shared.editHolds, held != p, store.dock == held { store.toast("Save or cancel the edit first."); return }
             store.dock = p
         }
@@ -235,7 +235,7 @@ struct PaletteView: View {
         let r = rows[lit]
         dismiss()
         if kind == .switcher {
-            store.showDashboard = false; store.showOperator = false; store.showControlRoom = false
+            store.showDashboard = false; store.showOperator = false
             store.openChat(r.id)
         } else {
             DispatchQueue.main.async { PaletteLogic.run(r.id, store) }
