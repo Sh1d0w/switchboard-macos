@@ -19,7 +19,9 @@ enum Steps {
             case "spawn_agent": return "Starting an agent"
             case "wait_for_messages": return "Waiting for agents"
             case "send_message": return "Messaging an agent"
+            case "read_mail": return "Reading a message"
             case "team_status": return "Checking on agents"
+            case "drop_pending": return "Dropping a pending agent"
             case "report": return "Reporting back"
             case "ask_user": return "Asking you"
             case "attach": return "Attaching a file"
@@ -111,7 +113,8 @@ enum Steps {
     }
 
     static let stageWords: [String] = [
-        "Starting an agent", "Waiting for agents", "Messaging an agent", "Checking on agents", "Reporting back",
+        "Starting an agent", "Waiting for agents", "Messaging an agent", "Reading a message", "Checking on agents",
+        "Dropping a pending agent", "Reporting back",
         "Asking you", "Attaching a file", "Searching the web", "Checking connected tools", "Using a connected tool",
         "Pushing the branch", "Opening a pull request", "Using project memory", "Deleting artifacts",
         "Looking through artifacts", "Writing an artifact", "Updating the plan", "Reading", "Editing", "Deleting",
@@ -122,7 +125,7 @@ enum Steps {
     /// Switchboard tools whose call may make a row of its own (a card, approval or line):
     /// such a call decides nothing about the narration before it.
     static let quietTools: Set<String> = [
-        "wait_for", "wait_for_messages", "send_message", "team_status", "list_agents", "web_search", "mcp_tools",
+        "wait_for", "wait_for_messages", "send_message", "read_mail", "team_status", "list_agents", "web_search", "mcp_tools",
         "memory_read", "memory_search", "memory_list", "artifact_list", "artifact_read", "artifact_search",
         "project_bootstrap", "project_pull_requests", "list_pull_requests", "read_issue", "automation_list", "skill",
         "drop_pending",

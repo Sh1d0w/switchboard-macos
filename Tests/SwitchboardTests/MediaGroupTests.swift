@@ -73,3 +73,13 @@ struct MediaGroupTests {
         #expect(NSImage(data: full.prefix(full.count * 2 / 3)) != nil)       // (what a loose decode would have shown)
     }
 }
+
+/// read_mail and drop_pending: their words, read_mail quiet (it makes no row of its own).
+struct NewToolWordsTests {
+    @Test func words() {
+        #expect(Steps.stage(kind: "other", title: "switchboard_read_mail", input: .null, mcpNames: [:]) == "Reading a message")
+        #expect(Steps.stage(kind: "other", title: "switchboard_drop_pending", input: .null, mcpNames: [:]) == "Dropping a pending agent")
+        #expect(Steps.quietTools.contains("read_mail") && Steps.quietTools.contains("drop_pending"))
+        #expect(Steps.stageWords.contains("Reading a message") && Steps.stageWords.contains("Dropping a pending agent"))
+    }
+}
