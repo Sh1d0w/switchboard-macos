@@ -15,9 +15,8 @@ struct VideoStage: View {
                 Color.black
                 if model.load != .ready {
                     // the poster while the preview comes
-                    BlobImage(sha: model.manifest.poster.sha)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: rect.width, height: rect.height)
+                    PosterImage(sha: model.manifest.poster.sha, failed: .constant(false))  // (strict: a damaged one stays black)
+                        .frame(width: rect.width, height: rect.height).clipped()
                         .offset(x: rect.minX, y: rect.minY)
                 }
                 PlayerLayerView(player: model.player)

@@ -57,7 +57,7 @@ struct VideoCard: View {
         }
         .task(id: m?.poster.sha) {
             guard let sha = m?.poster.sha, let c = store.client, let d = try? await BlobCache.shared.data(sha: sha, client: c) else { return }
-            poster = NSImage(data: d)
+            poster = Media.strictImage(d)  // (a damaged poster is none: the card's fallback shows)
         }
     }
 

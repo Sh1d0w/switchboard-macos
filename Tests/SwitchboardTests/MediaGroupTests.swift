@@ -45,6 +45,34 @@ struct MediaGroupTests {
         #expect(build(t).last?.kind == .agentFiles)
     }
 
+    /// The desktop's consecutiveMediaGroups, event for event: the same rows; and the same with a
+    /// reply still streaming after the run.
+    @Test func desktopParity() {
+        func m(_ c: Character, _ name: String, _ mime: String) -> JSON {
+            var p: [String: JSON] = ["sha": .string(String(repeating: c, count: 64)), "name": .string(name), "mime": .string(mime), "size": 10,
+                                     "caption": .string("what \(name) shows"), "w": 1280, "h": 800]
+            if mime.lowercased().hasPrefix("video/") { p["poster"] = ["sha": .string(String(repeating: "p", count: 64)), "w": 960, "h": 540] }
+            return .object(p)
+        }
+        var t = TurnBuilder()
+        t.add("user_message", ["text": "go"])
+        t.add("media", m("a", "a.png", "image/png")); t.add("media", m("b", "b.png", "image/png")); t.add("media", m("c", "c.mp4", "video/mp4"))
+        t.say("m1", "Done.")
+        t.add("media", m("d", "d.png", "image/png")); t.add("media", m("e", "e.pdf", "application/pdf"))
+        t.add("media", m("f", "f.png", "image/png")); t.add("media", m("g", "g.png", "image/png"))
+        t.add("media", m("h", "h.png", "Image/PNG")); t.add("media", m("i", "i.mp4", "Video/MP4"))
+        let r = build(t)
+        let shape = r.map { $0.kind.rawValue + ($0.kind == .mediaGroup ? "/" + $0.files.map { $0["name"].string }.joined(separator: ",") : $0.kind == .media ? "/" + $0.payload["name"].string : "") }
+        #expect(shape == ["user", "mediaGroup/a.png,b.png,c.mp4", "assistant", "media/d.png", "media/e.pdf", "mediaGroup/f.png,g.png,h.png,i.mp4"])
+        let first = r[1].files[0]
+        #expect(first["w"].int == 1280 && first["caption"].string == "what a.png shows" && r[1].files[2]["poster"]["w"].int == 960)
+        // a reply streaming after the run doesn't keep the next picture out of it
+        var b = TranscriptBuilder(tidy: true, threadID: t.thread, mcpNames: [:], queued: [])
+        var o = LiveOverlay(); o.texts["m2"] = ("Looking", 1)
+        let live = b.build(t.events, overlay: o, working: true)
+        #expect(live.last?.streaming == true && live.dropLast().last?.kind == .mediaGroup)
+    }
+
     @Test func mimes() {
         #expect(Media.isImage("IMAGE/PNG") && Media.isImage(" image/webp ;x") && !Media.isImage("image/svg+xml"))
         #expect(Media.isVideo("video/QuickTime") && !Media.isVideo("video/ogg"))

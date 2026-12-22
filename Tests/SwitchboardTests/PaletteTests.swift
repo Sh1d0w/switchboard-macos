@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Switchboard
 
@@ -50,5 +51,61 @@ import Testing
         s.openThreadID = nil
         PaletteLogic.run("coordinator", s)
         #expect(s.openThreadID == "c2")
+    }
+}
+
+/// The palette in a real window (this process's own): Esc closes it, and the keys move.
+@MainActor @Suite(.serialized) struct PaletteKeyTests {
+    struct Host: View {
+        @Environment(AppStore.self) private var store
+        var body: some View {
+            @Bindable var s = store
+            Color.clear.frame(width: 700, height: 500).sheet(item: $s.palette) { k in PaletteView(kind: k) }
+        }
+    }
+
+    private func spin(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+
+    private func key(_ w: NSWindow, _ chars: String, _ code: UInt16) {
+        for t in [NSEvent.EventType.keyDown, .keyUp] {
+            let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                     windowNumber: w.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                     isARepeat: false, keyCode: code)!
+            w.sendEvent(e)
+        }
+    }
+
+    @Test func escCloses() throws {
+        _ = NSApplication.shared
+        let s = AppStore.shared
+        s.projects = [Project(["id": "p1", "name": "Shop"])]
+        s.threads = ["c1": ChatThread(["id": "c1", "project_id": "p1", "kind": "orchestrator", "status": "idle", "created": 1])]
+        s.currentProjectID = "p1"
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        w.contentView = NSHostingView(rootView: Host().environment(s))
+        w.makeKeyAndOrderFront(nil)
+        spin(0.3)
+        for kind in [PaletteKind.switcher, .actions] {
+            s.palette = kind
+            spin(1.0)
+            let sheet = try #require(w.attachedSheet, "the palette opened")
+            key(sheet, "\u{1B}", 53)                 // Esc
+            spin(1.0)
+            #expect(s.palette == nil && w.attachedSheet == nil, "Esc closed \(kind)")
+        }
+        // ↓ then Return: the second row's chat opens and the palette closes
+        s.projects.append(Project(["id": "p2", "name": "Docs"]))
+        s.threads["c2"] = ChatThread(["id": "c2", "project_id": "p2", "kind": "orchestrator", "status": "idle", "created": 1])
+        s.openThreadID = nil
+        s.palette = .switcher
+        spin(1.0)
+        let sheet = try #require(w.attachedSheet)
+        let rows = PaletteLogic.switcherRows(s, query: "").rows.map(\.id)
+        key(sheet, String(UnicodeScalar(NSDownArrowFunctionKey)!), 125)
+        spin(0.3)
+        key(sheet, "\r", 36)
+        spin(1.0)
+        #expect(rows == ["c1", "c2"] && s.openThreadID == "c2" && s.palette == nil)
+        w.orderOut(nil)
     }
 }
