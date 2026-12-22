@@ -82,8 +82,9 @@ struct DockOverview: View {
     private func header(inbox: Int, agents: [AgentRow]) -> some View {
         let working = agents.filter { $0.state == .working || $0.state == .starting }.count
         let queued = agents.filter { $0.state == .queued }.count
-        return HStack(spacing: 10) {
-            Text("Overview").font(.headline)
+        return VStack(alignment: .leading, spacing: 6) {
+            tabs
+            HStack(spacing: 10) {
             if lean && inbox > 0 {
                 Label(inbox == 1 ? "1 needs you" : "\(inbox) need you", systemImage: "exclamationmark.circle.fill")
                     .foregroundStyle(.sbRed)
@@ -92,9 +93,29 @@ struct DockOverview: View {
             if queued > 0 { Label("\(queued) queued", systemImage: "clock").foregroundStyle(.sbYellow) }
             if working == 0 && queued == 0 && (!lean || inbox == 0) { Text("All quiet").foregroundStyle(.secondary) }
             Spacer()
+            }
+            .padding(.horizontal, 8)
         }
         .font(.callout)
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.horizontal, 6).padding(.vertical, 8)
+    }
+
+    /// The views as tabs (the header's row has their icons): Overview is the one showing unless a
+    /// view is open over the window.
+    private var tabs: some View {
+        let tree = DockRules.tree(tid, parents: store.threads.mapValues(\.parentID))
+        let pulls = store.pulls.filter { tree.contains($0.threadID) || lean }.filter { !lean || $0.state == "open" }.count
+        let arts = store.artifacts.count
+        let items: [(DockPanel?, String, Int)] = [(nil, "Overview", 0), (.pulls, "PRs", pulls), (.artifacts, "Artifacts", arts), (.memory, "Memory", 0)]
+        let open = store.dock == .overview ? nil : store.dock
+        return HStack(spacing: 2) {
+            ForEach(items, id: \.1) { panel, text, n in
+                OverviewTab(text: text, count: n, current: open == panel) {
+                    if let panel { store.dock = panel } else if open != nil { store.dock = nil }
+                }
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     @ViewBuilder private var thisChat: some View {
@@ -486,5 +507,31 @@ private struct RowStyle: ViewModifier {
             .contentShape(Rectangle())
             .onHover { hover = $0 }
             .padding(.horizontal, 6)
+    }
+}
+
+/// One of the Overview's tabs.
+private struct OverviewTab: View {
+    let text: String
+    let count: Int
+    let current: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(text).fontWeight(current ? .semibold : .regular).foregroundStyle(current ? .primary : .secondary)
+                if count > 0 { Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+            }
+            .font(.callout)
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 6).fill(current ? Color.primary.opacity(0.1) : hover ? Color.primary.opacity(0.05) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel(count > 0 ? "\(text), \(count)" : text)
+        .accessibilityAddTraits(current ? [.isSelected] : [])
     }
 }

@@ -1,0 +1,58 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Switchboard
+
+/// SB_SHOTS=<folder>: renders the chat screen's pieces offscreen to PNGs there, to look at.
+@MainActor @Suite(.serialized) struct RenderShots {
+    nonisolated static let dir = ProcessInfo.processInfo.environment["SB_SHOTS"]
+
+    func save<V: View>(_ name: String, _ v: V, width: CGFloat = 760, dark: Bool = false) {
+        let r = ImageRenderer(content: v.environment(AppStore.shared).frame(width: width).padding(12)
+            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light))
+        r.scale = 2
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { Issue.record("no image for \(name)"); return }
+        try? png.write(to: URL(fileURLWithPath: Self.dir!).appendingPathComponent(name + ".png"))
+    }
+
+    @Test(.enabled(if: dir != nil)) func chatPieces() {
+        _ = NSApplication.shared
+        let store = AppStore.shared
+        store.projects = [Project(["id": "p1", "name": "Shop", "default_model": "m1"])]
+        store.models = [LLMModel(["id": "m1", "provider_id": "pv", "name": "claude-opus", "caps": ["label": "Claude Opus 5.5", "efforts": ["low", "medium", "high"]]])]
+        store.threads = [
+            "t1": ChatThread(["id": "t1", "project_id": "p1", "kind": "chat", "title": "Checkout flow", "model_id": "m1", "status": "running", "effort": "high"]),
+            "a1": ChatThread(["id": "a1", "project_id": "p1", "parent_id": "t1", "kind": "sub", "title": "Write the payment tests", "model_id": "m1", "status": "running"]),
+            "a2": ChatThread(["id": "a2", "project_id": "p1", "parent_id": "t1", "kind": "sub", "title": "Fix the cart badge", "model_id": "m1", "status": "idle"]),
+        ]
+        store.todos["t1"] = [
+            TodoItem(id: "1", content: "Read the checkout code", status: "completed"),
+            TodoItem(id: "2", content: "Add the payment step", status: "in_progress"),
+            TodoItem(id: "3", content: "Write tests for it", status: "pending"),
+            TodoItem(id: "4", content: "Rewrite the cart", status: "cancelled"),
+        ]
+        store.todos["a1"] = [TodoItem(id: "x", content: "a", status: "completed"), TodoItem(id: "y", content: "Run go test", status: "in_progress")]
+        let chat = ChatSession(store: store, threadID: "t1")
+        save("header", ChatHeader(chat: chat))
+        save("ribbon", PlanRibbon(chat: chat))
+        save("composer", ComposerView(chat: chat))
+        var g1 = Row(id: "g1", kind: .git); g1.title = "Opened pull request"; g1.payload = ["number": 42, "repo": "acme/shop", "title": "Add the payment step", "url": "https://github.com/acme/shop/pull/42", "status": ["state": "open", "checks": "passing"]]
+        var g2 = Row(id: "g2", kind: .git); g2.title = "Pushed sb/checkout"; g2.payload = ["repo": "acme/shop", "url": "https://github.com/acme/shop/tree/sb/checkout"]
+        var ag1 = Row(id: "c1", kind: .agentCard); ag1.title = "Write the payment tests"; ag1.linkThread = "a1"; ag1.text = "Tests for the payment step"; ag1.payload = ["model": "m1"]
+        var ag2 = Row(id: "c2", kind: .agentCard); ag2.title = "Fix the cart badge"; ag2.linkThread = "a2"; ag2.status = "reported"; ag2.payload = ["model": "m1"]
+        let rows = [g1, g2, ag1, ag2]
+        let joins = GitJoin.of(rows)
+        save("rows", VStack(alignment: .leading, spacing: 14) {
+            ForEach(rows) { r in
+                RowView(row: r, chat: chat, join: joins[r.id] ?? (false, false)).padding(.top, joins[r.id]?.prev == true ? -15 : 0)
+            }
+        })
+        save("rows-dark", VStack(alignment: .leading, spacing: 14) {
+            ForEach(rows) { r in
+                RowView(row: r, chat: chat, join: joins[r.id] ?? (false, false)).padding(.top, joins[r.id]?.prev == true ? -15 : 0)
+            }
+        }, dark: true)
+        chat.close()
+    }
+}

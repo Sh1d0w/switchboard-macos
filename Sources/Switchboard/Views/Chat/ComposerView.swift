@@ -109,21 +109,15 @@ struct ComposerView: View {
             pill
             if !chat.files.isEmpty { AttachmentStrip(chat: chat) }
             if chat.showGrants { grants }
-            HStack(alignment: .bottom, spacing: 6) {
-                Button { showFileImporter = true } label: {
-                    Image(systemName: "paperclip").font(.system(size: 15, weight: .medium))
-                        .frame(width: ComposerBox.row, height: ComposerBox.row).contentShape(Rectangle())
-                }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .help("Attach files")
-                    .accessibilityLabel("Attach files")
+            // the text, then a row of tools under it: attach, the chat's model and effort … send
+            VStack(alignment: .leading, spacing: 2) {
                 TextField(placeholder, text: $chat.draft, selection: $selection, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.body)
                     .lineLimit(1...12)
                     .focused($focused)
                     .disabled(chat.sendQueued)
-                    .padding(.vertical, ComposerBox.textInset)
+                    .padding(.vertical, ComposerBox.textInset).padding(.horizontal, 4)
                     .frame(minHeight: ComposerBox.row)
                     .onKeyPress(phases: .down) { press in handleKey(press) }
                     .onChange(of: chat.draft) { old, new in textChanged(old, new) }
@@ -134,7 +128,18 @@ struct ComposerView: View {
                     .popover(isPresented: Binding(get: { colorAt != nil }, set: { if !$0 { colorAt = nil; caretToEnd() } }), arrowEdge: .top) {
                         ColorPickerPopover(onInsert: insertColor, onCancel: { colorAt = nil; caretToEnd() })
                     }
-                sendButton
+                HStack(spacing: 6) {
+                    Button { showFileImporter = true } label: {
+                        Image(systemName: "paperclip").font(.system(size: 15, weight: .medium))
+                            .frame(width: ComposerBox.row, height: ComposerBox.row).contentShape(Rectangle())
+                    }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Attach files")
+                        .accessibilityLabel("Attach files")
+                    ComposerModelChip(chat: chat)
+                    Spacer(minLength: 0)
+                    sendButton
+                }
             }
             .composerBox(focused: focused)
             hint

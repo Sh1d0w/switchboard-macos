@@ -32,8 +32,11 @@ struct TranscriptView: View {
                     }
                     .font(.callout).frame(maxWidth: .infinity)
                 }
+                let joins = GitJoin.of(chat.rows)
                 ForEach(chat.rows) { row in
-                    RowView(row: row, chat: chat)
+                    RowView(row: row, chat: chat, join: joins[row.id] ?? (false, false))
+                        // pull requests' and pushes' rows next to each other draw as one card
+                        .padding(.top, joins[row.id]?.prev == true ? -15 : 0)
                         .id(row.id)
                         .transition(.opacity.combined(with: .offset(y: 8)))
                 }
@@ -297,101 +300,178 @@ struct StartCard: View {
 
 /// The chat's plan, or its agents' progress: a chip in the chat's header that opens the list
 /// in a popover, so nothing floats over the transcript.
-struct PlanPanel: View {
-    @Environment(AppStore.self) private var store
+/// The chat's plan, in words (the desktop's and Android's PlanRibbon labels): the steps that
+/// stand (dropped ones apart), the current one, and the status line.
+struct PlanSummary: Equatable {
+    let team: Bool
+    let items: [TodoItem]
+    var steps: [TodoItem] { items.filter { $0.status != "cancelled" } }
+    var dropped: Int { items.count - steps.count }
+    var completed: Int { steps.filter { $0.status == "completed" }.count }
+    /// The step in progress, else the first not done.
+    var currentIndex: Int? { steps.firstIndex { $0.status == "in_progress" } ?? steps.firstIndex { $0.status != "completed" } }
+    var current: TodoItem? { currentIndex.map { steps[$0] } }
+    var allDone: Bool { !steps.isEmpty && completed == steps.count }
+    var progress: Double { steps.isEmpty ? 0 : Double(completed) / Double(steps.count) }
+    var stepText: String { current?.content ?? (allDone ? "All done" : items.isEmpty ? "" : "Every step dropped") }
+    var statusText: String {
+        var parts: [String] = []
+        let n = steps.count
+        if n > 0 {
+            parts.append(team ? "\(completed) of \(n) agents done" : allDone ? "All \(n) done" : "Step \((currentIndex ?? 0) + 1) of \(n)")
+        }
+        if dropped > 0 { parts.append("\(dropped) dropped") }
+        else if completed > 0 && !team && !allDone { parts.append("\(completed) done") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The plan as a ribbon above the composer: a ring, the current step and "Step 3 of 4 · 1 dropped".
+/// A click opens the stepper over the transcript: a segmented bar, done steps muted, the current
+/// one lit, dropped ones folded behind one line.
+struct PlanRibbon: View {
     let chat: ChatSession
-    var compact = false
     @State private var open = false
+    @State private var showDropped = false
+    @State private var hover = false
 
     var body: some View {
         let plan = chat.plan
+        let sum = PlanSummary(team: plan.team, items: plan.items)
         if !plan.items.isEmpty {
-            let done = plan.items.filter(\.isDone).count
-            let total = plan.items.count
-            let current = plan.items.first { $0.status == "in_progress" }
             Button { open.toggle() } label: {
-                HStack(spacing: 6) {
-                    ProgressRing(value: Double(done) / Double(total))
-                    if !compact { Text(plan.team ? "Agents" : "Plan").fontWeight(.medium) }
-                    Text("\(done)/\(total)").monospacedDigit().foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    ProgressRing(value: sum.progress, size: 22, line: 3)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(sum.stepText).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                        Text(sum.statusText).font(.system(size: 11).monospacedDigit()).foregroundStyle(sum.allDone ? Color.sbGreen : .secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 180 : 0)).animation(.easeOut(duration: 0.2), value: open)
                 }
-                .fixedSize()
+                .padding(.horizontal, 14).frame(height: 46)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(hover || open ? Color.primary.opacity(0.07) : Color.primary.opacity(0.035)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.bordered).controlSize(.small)
-            .help(current?.content ?? (done == total ? "All done" : "Show the \(plan.team ? "agents" : "plan")"))
-            .popover(isPresented: $open, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        IconTile(symbol: plan.team ? "person.2.fill" : "checklist", color: done == total ? .sbGreen : .sbAccent, size: 24)
-                        Text(plan.team ? "Agents" : "Plan").font(.headline)
-                        Spacer()
-                        Text(done == total ? "All \(total) done" : "\(done) of \(total) done").font(.caption).foregroundStyle(.secondary)
-                    }
-                    ProgressView(value: Double(done), total: Double(total)).tint(done == total ? .sbGreen : .sbAccent)
-                    let rows = VStack(alignment: .leading, spacing: 6) {
-                        ForEach(plan.items) { item in TodoRow(item: item, team: plan.team) }
-                    }
-                    // A ScrollView takes all the height it's offered, so short lists stay a plain stack.
-                    if plan.items.count > 10 {
-                        ScrollView { rows }.frame(height: 340)
-                    } else {
-                        rows
-                    }
-                }
-                .padding(14)
-                .frame(width: 320)
-            }
-            .accessibilityLabel(plan.team ? "Agents: \(done) of \(total) done" : "Plan: \(done) of \(total) done")
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .help(open ? "" : (plan.team ? "Show the agents" : "Show the plan"))
+            .accessibilityLabel(sum.stepText + ", " + sum.statusText)
+            .popover(isPresented: $open, arrowEdge: .top) { stepper(sum) }
+            .onChange(of: chat.threadID) { _, _ in open = false; showDropped = false }
+            .padding(.horizontal, 16).padding(.top, 6)
+            .frame(maxWidth: TranscriptView.column + 32)
+            .frame(maxWidth: .infinity)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
+    }
+
+    private func stepper(_ sum: PlanSummary) -> some View {
+        let shown = sum.items.filter { $0.status != "cancelled" || showDropped }
+        let rows = VStack(alignment: .leading, spacing: 2) {
+            ForEach(shown) { item in
+                StepRow(item: item, current: item.id == sum.current?.id && item.status != "completed")
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: 12)), removal: .opacity.combined(with: .offset(x: -12))))
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: shown.map { $0.id + $0.status })
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(sum.team ? "Agents" : "Plan").font(.headline)
+                Spacer()
+                Text("\(sum.completed) of \(sum.steps.count) done").font(.caption.monospacedDigit()).foregroundStyle(sum.allDone ? Color.sbGreen : .secondary)
+            }
+            // one segment a step: done, now, to do
+            HStack(spacing: 4) {
+                ForEach(Array(sum.steps.enumerated()), id: \.offset) { i, st in
+                    Capsule().fill(st.status == "completed" ? Color.sbGreen : i == sum.currentIndex ? Color.sbAccent : Color.primary.opacity(0.12))
+                        .frame(height: 5)
+                }
+            }
+            .animation(.easeOut(duration: 0.3), value: sum.steps.map(\.status))
+            if shown.count > 10 { ScrollView { rows }.frame(maxHeight: 400) } else { rows }
+            if sum.dropped > 0 {
+                Button {
+                    withAnimation { showDropped.toggle() }
+                } label: {
+                    Text(showDropped ? (sum.dropped == 1 ? "Fold the dropped step" : "Fold the dropped steps")
+                         : (sum.dropped == 1 ? "1 dropped step folded" : "\(sum.dropped) dropped steps folded"))
+                        .font(.caption)
+                }
+                .buttonStyle(.link)
+            }
+        }
+        .padding(14)
+        .frame(width: 420)
+    }
+}
+
+/// A step in the stepper: done (a check, muted), now (lit, a ring with a breathing core), to do or
+/// dropped (a circle).
+private struct StepRow: View {
+    let item: TodoItem
+    let current: Bool
+    @State private var pulse = false
+
+    var body: some View {
+        let done = item.status == "completed", dropped = item.status == "cancelled"
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Group {
+                if done {
+                    Image(systemName: "checkmark").foregroundStyle(.sbGreen).fontWeight(.semibold).transition(.scale)
+                } else if current {
+                    ZStack {
+                        Circle().strokeBorder(Color.sbAccent, lineWidth: 1.5).frame(width: 14, height: 14)
+                        Circle().fill(Color.sbAccent).frame(width: 5, height: 5).scaleEffect(pulse ? 1.25 : 0.7)
+                    }
+                    .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { pulse = true } }
+                } else {
+                    Image(systemName: dropped ? "xmark.circle" : "circle").foregroundStyle(.secondary.opacity(0.7))
+                }
+            }
+            .frame(width: 16)
+            Text(item.content)
+                .font(.callout.weight(current ? .semibold : .regular))
+                .strikethrough(dropped)
+                .foregroundStyle(done || dropped ? .secondary : .primary)
+                .lineLimit(3)
+            Spacer(minLength: 4)
+            if current { Text("now").font(.caption2.weight(.semibold)).foregroundStyle(.sbAccent) }
+        }
+        .padding(.vertical, current ? 8 : 6).padding(.horizontal, 8)
+        .background(current ? Color.sbAccent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel((done ? "Done: " : dropped ? "Dropped: " : current ? "Now: " : "To do: ") + item.content)
     }
 }
 
 struct ProgressRing: View {
     let value: Double
+    var size: CGFloat = 14
+    var line: CGFloat = 2.5
     var body: some View {
         ZStack {
-            Circle().stroke(.quaternary, lineWidth: 2.5)
-            Circle().trim(from: 0, to: value).stroke(value >= 1 ? Color.sbGreen : Color.sbAccent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            Circle().stroke(.quaternary, lineWidth: line)
+            Circle().trim(from: 0, to: value).stroke(value >= 1 ? Color.sbGreen : Color.sbAccent, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
-        .frame(width: 14, height: 14)
+        .frame(width: size, height: size)
         .animation(.easeOut, value: value)
     }
 }
 
-struct TodoRow: View {
-    @Environment(AppStore.self) private var store
-    let item: TodoItem
-    let team: Bool
-    @State private var pulse = false
 
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Group {
-                switch item.status {
-                case "completed": Image(systemName: "checkmark.circle.fill").foregroundStyle(.sbGreen).transition(.scale)
-                case "cancelled": Image(systemName: "circle.slash").foregroundStyle(.secondary)
-                case "in_progress":
-                    ZStack {
-                        Circle().stroke(Color.sbAccent, lineWidth: 1.5).frame(width: 12, height: 12)
-                        Circle().fill(Color.sbAccent).frame(width: 5, height: 5).opacity(pulse ? 1 : 0.3)
-                    }
-                    .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever()) { pulse = true } }
-                default: Image(systemName: "circle").foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 14)
-            Text(item.content)
-                .font(.callout.weight(item.status == "in_progress" ? .semibold : .regular))
-                .strikethrough(item.status == "cancelled")
-                .foregroundStyle(item.status == "cancelled" ? .secondary : .primary)
-                .lineLimit(3)
+/// Which git rows touch another one above or below (they share their edges).
+enum GitJoin {
+    static func of(_ rows: [Row]) -> [String: (prev: Bool, next: Bool)] {
+        var out: [String: (prev: Bool, next: Bool)] = [:]
+        for (i, r) in rows.enumerated() where r.kind == .git {
+            let prev = i > 0 && rows[i - 1].kind == .git
+            let next = i + 1 < rows.count && rows[i + 1].kind == .git
+            if prev || next { out[r.id] = (prev, next) }
         }
-        .padding(.vertical, 2).padding(.horizontal, 4)
-        .background(item.status == "in_progress" ? Color.sbAccent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .contentShape(Rectangle())
-        .onTapGesture { if team, store.threads[item.id] != nil { store.openChat(item.id) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.content), \(item.status.replacingOccurrences(of: "_", with: " "))")
+        return out
     }
 }

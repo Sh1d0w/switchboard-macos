@@ -58,9 +58,11 @@ final class DockData {
     func artifactCount(pid: String, tid: String, wholeProject: Bool) -> Int? { artifacts[wholeProject ? "p:\(pid)" : tid] }
 }
 
-/// A row of pills under the chat header, one per view of the chat and project, each with its
-/// live state (client contract, "The chat dock"). A pill opens its view over the window; Tools
-/// opens a list under itself.
+/// The chat's views in its header's row: icons with their live state (client contract, "The chat
+/// dock"). This chat's work (its changes and pull requests) and its artifacts (in an agent's
+/// chat, the ones made there; the coordinator's: the project's). A pill opens its view over the
+/// window (the pill of the view showing is marked). Memory, Skills and Connected tools are in the
+/// header's ••• menu (and the Overview's tabs).
 struct ChatDock: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
@@ -83,21 +85,7 @@ struct ChatDock: View {
         let prs = store.pulls
         let pulls = DockPills.pulls(tree: prs.filter { tree.contains($0.threadID) }, others: prs.filter { !tree.contains($0.threadID) }, lean: lean)
         let arts = data.artifactCount(pid: pid, tid: tid, wholeProject: wholeProject)
-        let tools = DockPills.tools(servers: data.toolsProject == pid ? data.servers : [],
-                                    network: data.toolsProject == pid ? data.network : store.project(pid)?.network ?? "")
-        ViewThatFits(in: .horizontal) {
-            ForEach(0..<4) { form in
-                row(form: form, changes: changes, pulls: pulls, arts: arts, tools: tools)
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                row(form: 3, changes: changes, pulls: pulls, arts: arts, tools: tools)
-            }
-            .id(tid)
-        }
-        .padding(.horizontal, 16).padding(.bottom, 8)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .clipped()
-        .background(.bar)
+        row(form: 3, changes: changes, pulls: pulls, arts: arts)
         .task(id: pid) { data.loadTools(store, pid) }
         .task(id: tid) { data.loadArtifacts(store, pid: pid, tid: tid, wholeProject: wholeProject) }
         .onChange(of: store.project(pid)?.network) { _, _ in data.loadTools(store, pid) }
@@ -109,32 +97,21 @@ struct ChatDock: View {
         }
     }
 
-    private func row(form: Int, changes: DockPills.ChangesLook, pulls: DockPills.PullsLook, arts: Int?, tools: DockPills.ToolsLook) -> some View {
-        HStack(spacing: 6) {
+    private func row(form: Int, changes: DockPills.ChangesLook, pulls: DockPills.PullsLook, arts: Int?) -> some View {
+        HStack(spacing: 4) {
             if !lean { changesPill(changes, form: form) }
             pullsPill(pulls, form: form)
-            Rectangle().fill(.separator).frame(width: 1, height: 14).padding(.horizontal, 2)
-            DockPill(active: store.dock == .artifacts, dimmed: (arts ?? 0) == 0,
+            DockPill(active: store.dock == .artifacts, dimmed: (arts ?? 0) == 0, flat: true,
                      help: artifactsTip(arts), action: { open(.artifacts) }) {
                 Image(systemName: "square.stack.3d.up")
-                if form < 1 { Text("Artifacts") }
                 if let arts, arts > 0 { Text("\(arts)").fontWeight(.semibold) }
             }
-            DockPill(active: store.dock == .memory, help: "Project memory: rules, facts and notes agents read (⇧⌘M)", action: { open(.memory) }) {
-                Image(systemName: "book")
-                if form < 1 { Text("Memory") }
-            }
-            DockPill(active: store.dock == .skills, help: "Skills: run one with /name (⇧⌘K)", action: { open(.skills) }) {
-                Image(systemName: "wand.and.stars")
-                if form < 1 { Text("Skills") }
-            }
-            ToolsPill(look: tools, form: form, pid: pid)
         }
         .fixedSize()
     }
 
     private func changesPill(_ c: DockPills.ChangesLook, form: Int) -> some View {
-        DockPill(active: store.dock == .changes, dimmed: c.dimmed, help: c.tip, action: { open(.changes) }) {
+        DockPill(active: store.dock == .changes, dimmed: c.dimmed, flat: true, help: c.tip, action: { open(.changes) }) {
             Image(systemName: "plus.forwardslash.minus")
             if let n = c.files {
                 Text(form < 2 ? (n == 1 ? "1 file" : "\(n) files") : "\(n)").fontWeight(.semibold)
@@ -154,7 +131,7 @@ struct ChatDock: View {
     }
 
     private func pullsPill(_ p: DockPills.PullsLook, form: Int) -> some View {
-        DockPill(active: store.dock == .pulls, dimmed: p.dimmed, help: p.tip, action: { open(.pulls) }) {
+        DockPill(active: store.dock == .pulls, dimmed: p.dimmed, flat: true, help: p.tip, action: { open(.pulls) }) {
             Image(systemName: p.symbol).foregroundStyle(Self.color(p.tint) ?? .primary)
             let word = form >= 2 && (p.word == "Draft" || p.word == "Merged" || p.word == "Closed" || (lean && p.word == "Pull requests")) ? "" : p.word
             if p.numberFirst {
@@ -194,6 +171,8 @@ struct ChatDock: View {
 struct DockPill<Content: View>: View {
     var active = false
     var dimmed = false
+    /// No fill or border at rest (in the header's row).
+    var flat = false
     let help: String
     let action: () -> Void
     @ViewBuilder let content: () -> Content
@@ -207,9 +186,9 @@ struct DockPill<Content: View>: View {
                 .frame(height: 26)
                 .foregroundStyle(active ? Color.sbAccent : (dimmed ? Color.secondary : Color.primary))
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(active ? Color.sbAccent.opacity(0.14) : (dimmed && !hover ? Color.clear : Color.primary.opacity(hover ? 0.09 : 0.04))))
+                    .fill(active ? Color.sbAccent.opacity(0.14) : ((dimmed || flat) && !hover ? Color.clear : Color.primary.opacity(hover ? 0.09 : 0.04))))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(active ? Color.sbAccent.opacity(0.55) : Color.primary.opacity(0.1), lineWidth: 1))
+                    .strokeBorder(active ? Color.sbAccent.opacity(0.55) : (flat ? Color.clear : Color.primary.opacity(0.1)), lineWidth: 1))
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)

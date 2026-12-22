@@ -3,6 +3,7 @@ import SwiftUI
 struct RowView: View {
     let row: Row
     let chat: ChatSession
+    var join: (prev: Bool, next: Bool) = (false, false)
 
     var body: some View {
         switch row.kind {
@@ -14,7 +15,7 @@ struct RowView: View {
         case .agentMessage: AgentMessageCard(row: row, chat: chat)
         case .system: SystemLine(row: row)
         case .error: ErrorRow(text: row.text)
-        case .git: GitCard(row: row, chat: chat)
+        case .git: GitCard(row: row, chat: chat, joinPrev: join.prev, joinNext: join.next)
         case .artifact: ArtifactCard(row: row)
         case .agentCard: AgentCard(row: row)
         case .consult: ConsultCard(row: row)
@@ -501,36 +502,54 @@ struct CompactionLine: View {
     }
 }
 
+/// A pushed branch or an opened pull request: one line, how the request stands (pr_status).
+/// Rows next to each other form one card. #number title · by the agent · state chips · links.
 struct GitCard: View {
     @Environment(AppStore.self) private var store
     let row: Row
     let chat: ChatSession
+    var joinPrev = false
+    var joinNext = false
+    @State private var hover = false
 
     var body: some View {
         let p = row.payload
         let status = p["status"].exists ? p["status"] : p
         let isPR = p["number"].exists
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: isPR ? PRStatusChips.icon(status["state"].string) : "arrow.up.circle")
-                .font(.title3).foregroundStyle(isPR ? PRStatusChips.color(status["state"].string) : Color.sbAccent)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.title).fontWeight(.semibold)
-                Text(isPR ? "\(p["repo"].string) · \(p["title"].string)" : (p["url"].string.isEmpty ? p["repo"].string : p["url"].string))
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
-                if isPR { PRStatusChips(pr: status) }
-                if chat.isMain, !row.linkThread.isEmpty {
-                    Text("by \(store.threads[row.linkThread].map(store.chatLabel) ?? "an agent")").font(.caption).foregroundStyle(.secondary)
-                }
+        let url = URL(string: p["url"].string).flatMap { p["url"].string.isEmpty ? nil : $0 }
+        let title = isPR && !p["title"].string.isEmpty ? p["title"].string : row.title
+        let by = chat.isMain && !row.linkThread.isEmpty ? (store.threads[row.linkThread].map(store.chatLabel) ?? "an agent") : ""
+        let r: CGFloat = 10
+        let shape = UnevenRoundedRectangle(topLeadingRadius: joinPrev ? 0 : r, bottomLeadingRadius: joinNext ? 0 : r,
+                                           bottomTrailingRadius: joinNext ? 0 : r, topTrailingRadius: joinPrev ? 0 : r, style: .continuous)
+        HStack(spacing: 9) {
+            Image(systemName: isPR ? PRStatusChips.icon(status["state"].string) : "icloud.and.arrow.up")
+                .font(.system(size: 14)).foregroundStyle(isPR ? PRStatusChips.color(status["state"].string) : Color.sbAccent)
+            if isPR && !p["number"].string.isEmpty || p["number"].int > 0 {
+                Text("#\(p["number"].int > 0 ? String(p["number"].int) : p["number"].string)").foregroundStyle(.secondary).monospacedDigit()
             }
-            Spacer()
-            if let u = URL(string: p["url"].string), !p["url"].string.isEmpty {
-                if isPR { CopyButton(text: p["url"].string, label: "Copy link") }
-                Button("Open") { store.openLink(u) }.controlSize(.small)
+            Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+            if !by.isEmpty {
+                Button { store.openChat(row.linkThread) } label: { Text("by \(by)").lineLimit(1) }
+                    .buttonStyle(.link).font(.caption).foregroundStyle(.secondary)
+                    .help("Open \(by)")
+            }
+            Spacer(minLength: 4)
+            if isPR { PRStatusChips(pr: status).fixedSize() }
+            if let url {
+                CopyButton(text: url.absoluteString, label: "Copy link").opacity(hover ? 1 : 0)
+                Image(systemName: "arrow.up.right.square").foregroundStyle(hover ? Color.sbAccent : .secondary)
             }
         }
-        .padding(12)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary))
+        .padding(.horizontal, 12).frame(minHeight: 40)
+        .background(.background.secondary, in: shape)
+        .overlay(shape.strokeBorder(.quaternary))
+        .contentShape(shape)
+        .onTapGesture { if let url { store.openLink(url) } }
+        .onHover { hover = $0 }
+        .help([isPR ? p["repo"].string : "", p["url"].string].filter { !$0.isEmpty }.joined(separator: "\n"))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel((isPR ? "Pull request " : "") + title)
     }
 }
 
@@ -616,6 +635,9 @@ enum ArtifactKind {
     }
 }
 
+/// An agent this chat started: one line, its state live; opens its chat. State · title · what it's
+/// at (working: steps and the current one; reported: by which model; needs you: the badge). The
+/// task, model and price are in its tip.
 struct AgentCard: View {
     @Environment(AppStore.self) private var store
     let row: Row
@@ -625,66 +647,55 @@ struct AgentCard: View {
         let id = row.linkThread
         let t = store.threads[id]
         let st = t.map(store.stateOf) ?? .idle
-        let todos = store.todos[id] ?? []
-        let done = todos.filter(\.isDone).count
         let p = row.payload
-        let working = st == .working || st == .starting
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                IconTile(symbol: Self.symbol(p["role"].string), color: Palette.role(p["role"].string == "" ? "agent" : p["role"].string), size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t?.title.isEmpty == false ? t!.title : row.title).fontWeight(.semibold).lineLimit(1)
-                    Text(subtitle(p)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if !grantWords(p).isEmpty {
-                    Text(grantWords(p) + " allowed").font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.sbYellow.opacity(0.2), in: .capsule)
-                        .help("Your message allowed this, so it happens without asking (on this agent's own branch only)")
-                }
-                Spacer()
-                if hover {
-                    if let t, !t.isWorking, t.doneBy.isEmpty, row.status != "done" {
-                        Button("Mark Done") { store.markDone(id) }.controlSize(.small)
-                    }
-                    Button("Open") { store.openChat(id) }.controlSize(.small)
-                } else {
-                    switch st {
-                    case .needs: StatusCapsule(text: "Needs you", color: .sbRed, symbol: "exclamationmark", filled: true)
-                    case .working, .starting: StatusCapsule(text: st.word, color: .sbAccent, symbol: "circle.dotted")
-                    case .done: StatusCapsule(text: st.word, color: .sbGreen, symbol: "checkmark")
-                    case .error: StatusCapsule(text: st.word, color: .sbRed, symbol: "xmark")
-                    case .waiting: StatusCapsule(text: "waiting", color: .secondary, symbol: "cable.connector.slash")
-                    default: StatusCapsule(text: st.word, color: .secondary)
-                    }
-                }
+        let busy = st == .working || st == .starting
+        let needs = st == .needs
+        let finished = (row.status == "reported" || row.status == "done") && !busy && !needs
+        let meta = Self.meta(busy: busy, finished: finished, needs: needs, status: row.status,
+                             todos: (store.todos[id] ?? []).map { ($0.isDone, $0.status == "in_progress" ? $0.content : nil) }, activity: store.activity[id],
+                             model: p["model"].string.isEmpty ? "" : store.modelLabel(p["model"].string))
+        let canDone = hover && !busy && row.status != "done" && t.map { !$0.isWorking && $0.doneBy.isEmpty } == true
+        HStack(spacing: 9) {
+            StateGlyph(state: finished ? .done : st)
+            Text(t?.title.isEmpty == false ? t!.title : row.title).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
+            if !grantWords(p).isEmpty {
+                Text(grantWords(p) + " allowed").font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.sbYellow.opacity(0.2), in: .capsule)
+                    .help("Your message allowed this, so it happens without asking (on this agent's own branch only)")
             }
-            Text(row.text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            if !todos.isEmpty {
-                ProgressView(value: Double(done), total: Double(todos.count)).tint(done == todos.count ? .sbGreen : .sbAccent)
-                Text(done == todos.count ? "All steps done" : "\(done) / \(todos.count) › " + (todos.first { $0.status == "in_progress" }?.content ?? ""))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 4)
+            if canDone {
+                Button("Mark Done") { store.markDone(id) }.controlSize(.small)
+                    .help("Archive this agent with its agents and free their containers and files. Its transcript, artifacts and committed branch stay.")
+            } else if !meta.isEmpty {
+                Text(meta).font(.caption).foregroundStyle(finished ? Color.sbGreen : .secondary).lineLimit(1).truncationMode(.tail)
             }
-            if working, let a = store.activity[id] {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text(a.stage).font(.caption)
-                    Text(a.subject).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                }
-            } else if !working && (row.status == "reported" || row.status == "done") {
-                Label(row.status == "done" ? "Done · container and files freed" : "Reported back", systemImage: "checkmark.circle.fill")
-                    .font(.caption).foregroundStyle(.sbGreen)
-            }
+            if needs { StatusCapsule(text: "Needs you", color: .sbRed, symbol: "exclamationmark", filled: true) }
         }
-        .padding(14)
-        .cardSurface(tint: st == .needs ? .sbRed : working ? .sbAccent : nil,
-                     stroke: st == .needs ? Color.sbRed.opacity(0.55) : working ? Color.sbAccent.opacity(0.5) : nil)
-        .scaleEffect(hover ? 1.004 : 1)
-        .animation(.easeOut(duration: 0.15), value: hover)
+        .padding(.horizontal, 12).frame(height: 40)
+        .cardSurface(radius: 10, tint: needs ? .sbRed : busy ? .sbAccent : nil,
+                     stroke: needs ? Color.sbRed.opacity(0.55) : busy ? Color.sbAccent.opacity(0.5) : nil)
         .contentShape(Rectangle())
         .onTapGesture { store.openChat(id) }
         .onHover { hover = $0 }
+        .help([row.text, subtitle(p)].filter { !$0.isEmpty }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// What it's at: working, its steps and the current one; finished, done or reported and by
+    /// which model; else the model (nothing while it needs you: the badge says it).
+    static func meta(busy: Bool, finished: Bool, needs: Bool, status: String, todos: [(done: Bool, current: String?)],
+                     activity: (stage: String, subject: String)?, model: String) -> String {
+        if busy {
+            let done = todos.filter { $0.done }.count
+            var cur = todos.compactMap { $0.current }.first ?? ""
+            if cur.isEmpty, let a = activity { cur = a.subject.isEmpty ? a.stage : a.stage + " " + a.subject }
+            let steps = todos.isEmpty ? "" : "\(done)/\(todos.count)"
+            return [steps, cur].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        if finished { return (status == "done" ? "done" : "reported") + (model.isEmpty ? "" : " · \(model)") }
+        return needs ? "" : model
     }
 
     /// A symbol for what an agent does, from its role.

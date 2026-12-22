@@ -7,10 +7,10 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             ChatHeader(chat: chat)
-            ChatDock(chat: chat)
             Divider()
             TranscriptView(chat: chat)
             if let banner = chat.doneBanner { DoneBanner(chat: chat, banner: banner) }
+            PlanRibbon(chat: chat)
             if chat.thread?.consult == "ended" {
                 ConsultEndedNote(chat: chat)
             } else {
@@ -110,10 +110,10 @@ struct ChatHeader: View {
             if chat.stats != nil || measuring { SpeedReadout(stats: chat.stats, measuring: measuring) }
             if !t.automation.isEmpty { AutomationChip(id: t.automation, tight: tight) }
             if !measuring { ResourceChipSlot(chat: chat, tight: tight) }
+            ChatDock(chat: chat)
             // the room left over: everything else is laid out first (the model's name elides only
             // under a real shortage)
             Spacer(minLength: 8).layoutPriority(-1)
-            PlanPanel(chat: chat, compact: tight)
             if let m = store.models.first(where: { $0.id == t.modelID }), m.untested || m.testing {
                 Button { store.testModel(m.id) } label: {
                     HStack(spacing: 4) {
@@ -135,7 +135,6 @@ struct ChatHeader: View {
                     .fixedSize()
             }
             if !tight { TimersChip(chat: chat) }
-            ModelChip(chat: chat, tight: tight)
             if t.isWorking && t.consult != "ended" {
                 Button { chat.stop(tree: !(t.parentID.isEmpty == false)) } label: {
                     Image(systemName: "stop.fill").foregroundStyle(.sbRed)
@@ -280,42 +279,52 @@ struct AutomationChip: View {
     }
 }
 
-/// The model and the effort in effect (a divider, five bars and the level); opens the model picker.
-/// At the tight form the effort leaves it (the ••• menu says it). A consult agent's is static.
-struct ModelChip: View {
+/// The chat's model and the effort in effect, in the composer's tools row: the one model control
+/// (⌘K opens the same picker). A consult agent's is the model it was asked of: static.
+struct ComposerModelChip: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
-    let tight: Bool
+    @State private var hover = false
 
     var body: some View {
         if let t = chat.thread {
-            let model = store.modelLabel(t.modelID)
-            let eff = ModelChip.effort(store, t)
-            let content = HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                Text(model).lineLimit(1).truncationMode(.tail)
-                if let eff, !tight {
-                    Rectangle().fill(.separator).frame(width: 1, height: 12)
+            let id = t.modelID.isEmpty ? (store.project(t.projectID)?.defaultModel ?? "") : t.modelID
+            let label = store.modelLabel(id)
+            let model = label.isEmpty ? "Default model" : label
+            let locked = !t.consult.isEmpty
+            let eff = locked ? nil : ModelChip.effort(store, t)
+            let effText = eff.map { $0.level.isEmpty ? "Default" : Steps.effortName($0.level).capitalized }
+            let content = HStack(spacing: 7) {
+                Circle().fill(Color.sbGreen).frame(width: 6, height: 6)
+                Text(model).lineLimit(1).truncationMode(.tail).frame(maxWidth: 200, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                if let eff, let effText {
                     EffortBars(level: eff.level, own: eff.own, levels: eff.levels)
-                    Text(eff.level.isEmpty ? "Default" : Steps.effortName(eff.level).capitalized)
-                        .foregroundStyle(eff.own ? Color.sbAccent : .secondary)
+                    Text(effText).foregroundStyle(.secondary)
                 }
+                if !locked { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(hover ? .primary : .secondary) }
             }
-            .font(.callout)
-            let name = "Model: \(store.providerName(store.models.first { $0.id == t.modelID }?.providerID ?? "")) · \(model)"
-                + (eff.map { ", reasoning effort: " + ($0.level.isEmpty ? "Default" : Steps.effortName($0.level).capitalized) } ?? "")
-            if !t.consult.isEmpty {
-                content.padding(.horizontal, 6).foregroundStyle(.secondary)
+            .font(.system(size: 12))
+            .padding(.horizontal, 10).frame(height: 26)
+            .background(Capsule().fill(hover && !locked ? Color.primary.opacity(0.08) : .clear))
+            .overlay(Capsule().strokeBorder(hover && !locked ? Color.primary.opacity(0.12) : .clear))
+            .contentShape(Capsule())
+            let name = "Model: \(model)" + (effText.map { ", reasoning effort: \($0)" } ?? "")
+            if locked {
+                content.help("The model this consult agent was asked of")
                     .accessibilityElement(children: .ignore).accessibilityLabel(name)
             } else {
                 Button { store.showModelPicker = true } label: { content }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.plain)
+                    .onHover { hover = $0 }
                     .help(eff == nil ? "Switch model (⌘K)" : "Switch model or effort (⌘K)")
                     .accessibilityLabel(name)
             }
         }
     }
+}
 
+/// The effort in effect for a chat (MODEL-006).
+@MainActor enum ModelChip {
     /// The level in effect: the chat's own when the model takes it, else the project's default
     /// when it takes that, else "" (Default). Nil for a model without levels.
     static func effort(_ store: AppStore, _ t: ChatThread) -> (level: String, own: Bool, levels: [String])? {
@@ -383,12 +392,6 @@ struct OverflowMenu: View {
                     }
                 }
                 Section("This chat") {
-                    if t.consult.isEmpty {
-                        let eff = ModelChip.effort(store, t)
-                        Button { store.showModelPicker = true } label: {
-                            Label(eff == nil ? "Model…" : title("Model & effort…", eff!.level.isEmpty ? "Default" : Steps.effortName(eff!.level).capitalized), systemImage: "cpu")
-                        }
-                    }
                     if t.parentID.isEmpty, let p = store.project(pid) {
                         Button { store.projectSettingsFor = p } label: { Label("Project settings…", systemImage: "gearshape") }
                     }
