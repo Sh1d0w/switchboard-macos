@@ -130,6 +130,8 @@ final class AppStore {
     var projectSettingsSection: ProjectDraft.Section? = nil
     var showHelp = false
     var showModelPicker = false
+    /// ⌘E's switcher or ⌘P's actions (one at a time).
+    var palette: PaletteKind? = nil
     /// The open chat's Resources list (its header chip, or the ••• menu's row).
     var showResources = false
     var openArtifactID: String? = nil

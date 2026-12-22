@@ -24,6 +24,8 @@ struct HelpView: View {
         ]),
         ("Panels", [
             Shortcut(keys: ["⇧⌘O"], what: "Operator: ask the server's assistant"),
+            Shortcut(keys: ["⌘E"], what: "Go to a coordinator or agent: any project's, filtered as you type"),
+            Shortcut(keys: ["⌘P"], what: "The project's and the chat's actions: pull requests, artifacts, memory, skills, settings"),
             Shortcut(keys: ["⇧⌘R"], what: "Control Room: workflow runs, questions and workflows (↑↓ move, Return opens, Esc goes back)"),
             Shortcut(keys: ["⇧⌘L"], what: "Overview panel in the coordinator's chat"),
             Shortcut(keys: ["⇧⌘D"], what: "Changes on the chat's branch"),

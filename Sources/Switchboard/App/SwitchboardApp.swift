@@ -89,6 +89,13 @@ struct AppCommands: Commands {
             Toggle("Show Every Tool Call and Thought", isOn: Binding(get: { store.showDetails }, set: { store.showDetails = $0 }))
         }
         CommandGroup(after: .sidebar) {
+            Button("Go to Coordinator or Agent…") { store.palette = store.palette == .switcher ? nil : .switcher }
+                .keyboardShortcut("e")
+                .disabled(store.client == nil)
+            Button("Project Actions…") { store.palette = store.palette == .actions ? nil : .actions }
+                .keyboardShortcut("p")
+                .disabled(store.currentProject == nil)
+            Divider()
             Button("Dashboard") { store.showDashboard.toggle() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Operator") { store.showOperator.toggle() }

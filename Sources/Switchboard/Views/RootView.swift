@@ -106,6 +106,7 @@ struct RootView: View {
         }
         .toolbar { MainToolbar() }
         .sheet(isPresented: $store.showNewProject) { ProjectEditor(project: nil) }
+        .sheet(item: $store.palette) { k in PaletteView(kind: k) }
         .sheet(item: $store.projectSettingsFor, onDismiss: { store.projectSettingsSection = nil }) { p in
             ProjectEditor(project: p, section: store.projectSettingsSection ?? .general)
         }

@@ -138,6 +138,8 @@ This file maps the desktop app's features (`features.md` in switchboard-core) to
   - ⌘K switches model; ⌘. stops; ⇧⌘. stops with agents.
   - ⌘I opens Needs you; ⇧⌘H the Dashboard; ⇧⌘O Operator; ⇧⌘T Automations; ⇧⌘F the artifacts browser; ⇧⌘L the Overview.
   - ⌥⌘↑ and ⌥⌘↓ go to the previous and next chat; ⌘/ shows Help.
+  - ⇧⌘R opens the Control Room.
+  - **Adapted (desktop 1.8.5's window keys).** The desktop replaced its window keys with Ctrl+D/O/A/E/M/,/P. The Mac keeps its menu keys above (each in the View or Chat menu, so they can be found and rebound in System Settings) and adds the two palettes: ⌘E goes to any project's coordinator or one of its agents at work (needs you, working, queued, waiting), grouped by project with the open one first, filtered by a project's name, "coordinator", or an agent's title and role, opening on the row after the open chat; ⌘P runs one of the open project's and chat's actions (pull requests, artifacts, memory, skills, connected tools, project settings, ask coordinator, changes, switch model, ask Operator, stop). ↑↓ move, Return goes, Esc closes; each says what's empty. Timers stay in the chat header.
 - **Icons.** SF Symbols replace the Lucide icons.
 - **Look.** Light and dark mode follow the system. Floating controls use Liquid Glass.
 - **Settings.** A standard Settings window with a sidebar.
