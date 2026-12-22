@@ -148,8 +148,11 @@ struct UsagePane: View {
         var input: Int64, output: Int64, cached: Int64, cacheWrite: Int64, cost: Double, requests: Int64
         /// Operator's own requests (no project): shown as "Operator"
         var op = false
+        /// Every token, cache reads and writes too (the server's total, else the sum).
+        var tokens: Int64 = -1
+        var allTokens: Int64 { tokens >= 0 ? tokens : input + cacheWrite + cached + output }
     }
-    @State private var days = 30
+    @State private var days = 1  // (as the Dashboard's Today card)
     @State private var rows: [Row] = []
     @State private var loaded = false
     @State private var err = ""
@@ -172,7 +175,7 @@ struct UsagePane: View {
                     tile("Cached", Fmt.tokens(sum(\.cached)), "tokens read again", "square.stack.3d.up")
                     tile("Output", Fmt.tokens(sum(\.output)), "tokens", "arrow.down")
                 }
-                Text(sum(\.requests) == 1 ? "1 request" : "\(sum(\.requests)) requests").font(.caption).foregroundStyle(.secondary)
+                Text("\(Fmt.tokens(sum(\.allTokens))) tokens  ·  " + (sum(\.requests) == 1 ? "1 request" : "\(sum(\.requests)) requests")).font(.caption).foregroundStyle(.secondary)
             }
             Section("Project and model") {
                 if loaded && rows.isEmpty {
@@ -252,7 +255,7 @@ struct UsagePane: View {
         j.array.map {
             Row(project: $0["project_id"].string, model: $0["model_id"].string, input: $0["input"].int64, output: $0["output"].int64,
                 cached: $0["cached"].int64, cacheWrite: $0["cache_write"].int64, cost: $0["cost"].double, requests: $0["requests"].int64,
-                op: $0["operator"].bool)
+                op: $0["operator"].bool, tokens: $0["tokens"].intOrNil.map(Int64.init) ?? -1)
         }
     }
 }

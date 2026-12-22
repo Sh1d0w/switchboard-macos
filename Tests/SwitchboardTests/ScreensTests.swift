@@ -119,3 +119,43 @@ import Testing
         #expect(ScreensLogic.reading(.null).hasDisk == false)
     }
 }
+
+@MainActor @Suite struct DashboardReworkTests {
+    @Test func tiles() {
+        let t = ScreensLogic.tiles(inboxKinds: ["question", "push", "mcp_auth", "resource", "question"], later: 1,
+                                   working: 2, queued: 1, done: 3, cost: 1.5, tokens: 1_250_000)
+        #expect(t.need == 6)
+        #expect(t.needReason == "2 approvals, 2 questions, 1 sign-in, 1 notice")
+        #expect(t.atWork == 3 && t.atWorkReason == "1 queued for a slot")
+        #expect(t.done == 3 && t.doneReason == "$1.50 · 1.25M tokens")
+        let quiet = ScreensLogic.tiles(inboxKinds: [], later: 0, working: 0, queued: 0, done: 0, cost: 0, tokens: 1)
+        #expect(quiet.needReason == "nothing waiting" && quiet.atWorkReason == "no agent at work" && quiet.doneReason == "$0.00 · 1 token")
+        #expect(ScreensLogic.tiles(inboxKinds: [], later: 0, working: 2, queued: 0, done: 0, cost: 0, tokens: 0).atWorkReason == "none queued")
+    }
+
+    @Test func tokensCountTheCache() {
+        #expect(ScreensLogic.usageTokens(["input": 10, "cache_write": 5, "cached": 100, "output": 20]) == 135)
+        #expect(ScreensLogic.usageTokens(["tokens": 7, "input": 10]) == 7)
+    }
+
+    @Test func movingNowOrder() {
+        func t(_ id: String, _ up: Int64) -> ChatThread { ChatThread(["id": .string(id), "updated": .num(Int(up))]) }
+        let rows = ScreensLogic.moving([(t("idle-steps", 9), .idle), (t("q", 5), .queued), (t("w-old", 1), .working),
+                                        (t("w-new", 8), .working), (t("idle", 10), .idle), (t("needs", 11), .needs)],
+                                       stepsLeft: { $0 == "idle-steps" }, failedAutos: [Automation(["id": "a1", "name": "Nightly"])])
+        #expect(rows.map(\.id) == ["w-new", "w-old", "q", "idle-steps", "auto/a1"])
+    }
+
+    @Test func lowDiskFloorAndLoad() {
+        let gib: Int64 = 1 << 30
+        #expect(ScreensLogic.lowDiskFloor(20 * gib) == 5 * gib)        // 15% of 20 is 3: at least 5
+        #expect(ScreensLogic.lowDiskFloor(100 * gib) == 15 * gib)
+        #expect(ScreensLogic.lowDiskFloor(2000 * gib) == 100 * gib)    // at most 100
+        let r = ScreensLogic.reading(["cpu": ["percent": 95], "memory": ["used": 4, "total": 8],
+                                      "disks": [["roles": ["docker"], "free": .num(Int(10 * gib)), "total": .num(Int(100 * gib))]]])
+        #expect(r.diskLow)
+        let parts = ScreensLogic.load(r)
+        #expect(parts.map { $0.text } == ["CPU 95%", "RAM 50%", "disk 90%"])
+        #expect(parts.map { $0.bad } == [true, false, true])
+    }
+}

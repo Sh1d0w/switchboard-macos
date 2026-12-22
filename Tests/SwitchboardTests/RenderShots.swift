@@ -55,4 +55,20 @@ import Testing
         }, dark: true)
         chat.close()
     }
+
+    @Test(.enabled(if: dir != nil)) func dashboard() {
+        _ = NSApplication.shared
+        let store = AppStore.shared
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        store.projects = [Project(["id": "p1", "name": "Shop"]), Project(["id": "p2", "name": "Docs"])]
+        store.threads = [
+            "t1": ChatThread(["id": "t1", "project_id": "p1", "kind": "chat", "title": "Checkout flow", "status": "running", "updated": .num(Int(now - 60_000))]),
+            "t2": ChatThread(["id": "t2", "project_id": "p1", "kind": "chat", "title": "Fix the cart badge", "status": "queued", "updated": .num(Int(now - 300_000))]),
+            "t3": ChatThread(["id": "t3", "project_id": "p2", "kind": "chat", "title": "Write the API guide", "status": "done", "updated": .num(Int(now - 600_000))]),
+        ]
+        store.todos["t1"] = [TodoItem(id: "1", content: "Read the code", status: "completed"), TodoItem(id: "2", content: "Add the payment step", status: "in_progress")]
+        store.machines = [Machine(["id": "local", "online": true]), Machine(["id": "m2", "name": "builder", "online": false, "last_seen": .num(Int(now - 7_200_000))])]
+        store.inbox = [InboxItem(["id": "i1", "project_id": "p1", "thread_id": "t1", "kind": "question", "body": ["text": "Which payment provider?"], "created": .num(Int(now - 120_000))])]
+        save("dashboard", DashboardView(scrolls: false), width: 1300)
+    }
 }

@@ -57,6 +57,69 @@ enum ScreensLogic {
         return b
     }
 
+    /// The three tiles' second lines (the desktop's board).
+    struct Tiles: Equatable {
+        var need = 0, needReason = ""
+        var atWork = 0, atWorkReason = ""
+        var done = 0, doneReason = ""
+    }
+
+    /// Need you: the inbox and the approvals put off (by kind); At work: working and queued;
+    /// Done today: the scope's chats finished today, with today's cost and tokens.
+    static func tiles(inboxKinds: [String], later: Int, working: Int, queued: Int, done: Int, cost: Double, tokens: Int) -> Tiles {
+        var t = Tiles()
+        var ap = later, q = 0, si = 0, no = 0
+        for k in inboxKinds {
+            switch k {
+            case "question": q += 1
+            case "mcp_auth": si += 1
+            case "automation", "resource": no += 1
+            default: ap += 1
+            }
+        }
+        var parts: [String] = []
+        if ap > 0 { parts.append(ap == 1 ? "1 approval" : "\(ap) approvals") }
+        if q > 0 { parts.append(q == 1 ? "1 question" : "\(q) questions") }
+        if si > 0 { parts.append(si == 1 ? "1 sign-in" : "\(si) sign-ins") }
+        if no > 0 { parts.append(no == 1 ? "1 notice" : "\(no) notices") }
+        t.need = inboxKinds.count + later
+        t.needReason = parts.isEmpty ? "nothing waiting" : parts.joined(separator: ", ")
+        t.atWork = working + queued
+        t.atWorkReason = queued > 0 ? "\(queued) queued for a slot" : working > 0 ? "none queued" : "no agent at work"
+        t.done = done
+        t.doneReason = fmtCost(cost) + " · " + (tokens == 1 ? "1 token" : "\(fmtTokens(tokens)) tokens")
+        return t
+    }
+
+    /// Every token of a usage row, cache reads and writes too (an older server sends no total).
+    static func usageTokens(_ u: JSON) -> Int {
+        if let n = u["tokens"].intOrNil { return n }
+        return u["input"].int + u["cache_write"].int + u["cached"].int + u["output"].int
+    }
+
+    /// Moving now: chats at work, then queued, then any with steps left (newest first in each),
+    /// then automations whose last run failed and that aren't running.
+    static func moving(_ chats: [(ChatThread, AgentState)], stepsLeft: (String) -> Bool, failedAutos: [Automation]) -> [MovingRow] {
+        var ranked: [(ChatThread, AgentState, Int)] = []
+        for (t, st) in chats {
+            let r = st == .working ? 0 : st == .queued ? 1 : stepsLeft(t.id) ? 2 : -1
+            if r >= 0 { ranked.append((t, st, r)) }
+        }
+        ranked.sort { $0.2 != $1.2 ? $0.2 < $1.2 : $0.0.updated > $1.0.updated }
+        return ranked.map { MovingRow.chat($0.0, $0.1) } + failedAutos.map { MovingRow.automation($0) }
+    }
+
+    enum MovingRow: Identifiable {
+        case chat(ChatThread, AgentState)
+        case automation(Automation)
+        var id: String {
+            switch self {
+            case .chat(let t, _): return t.id
+            case .automation(let a): return "auto/" + a.id
+            }
+        }
+    }
+
     static func finishedToday(_ chats: [ChatThread], dayStart: Int64) -> [ChatThread] {
         chats.filter { $0.status == "done" && $0.updated >= dayStart }.sorted { $0.updated > $1.updated }
     }
@@ -163,6 +226,19 @@ enum ScreensLogic {
 
     // MARK: Machines
 
+    /// The server's low-disk floor: 15% of the disk, at least 5 GiB, at most 100 GiB.
+    static func lowDiskFloor(_ total: Int64) -> Int64 {
+        let gib: Int64 = 1 << 30
+        return min(max(Int64(Double(total) * 0.15), 5 * gib), 100 * gib)
+    }
+
+    /// "CPU 12% · RAM 40% · disk 70%" (or "disk –"); which part is in trouble (≥ 90%, or low disk).
+    static func load(_ r: MachineReading) -> [(text: String, bad: Bool)] {
+        func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+        return [("CPU " + pct(r.cpu), r.cpu >= 0.9), ("RAM " + pct(r.mem), r.mem >= 0.9),
+                r.hasDisk ? ("disk " + pct(r.disk), r.diskLow) : ("disk –", false)]
+    }
+
     struct MachineReading: Equatable {
         var cpu: Double = 0, mem: Double = 0, disk: Double = 0
         var hasDisk = false, diskLow = false
@@ -181,7 +257,7 @@ enum ScreensLogic {
             r.hasDisk = true
             r.diskFree = d["free"].int64; r.diskTotal = d["total"].int64
             r.disk = r.diskTotal > 0 ? 1 - Double(r.diskFree) / Double(r.diskTotal) : 0
-            r.diskLow = r.diskTotal > 0 && r.diskFree < 5 * 1024 * 1024 * 1024
+            r.diskLow = r.diskTotal > 0 && r.diskFree < lowDiskFloor(r.diskTotal)
         }
         return r
     }

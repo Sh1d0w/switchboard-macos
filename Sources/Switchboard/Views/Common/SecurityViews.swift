@@ -228,7 +228,7 @@ struct ApprovalRequestView: View {
 
     var body: some View {
         let sec = store.sec
-        if let card = sec.approvals.first {
+        if let card = sec.shownApprovals.first {
             let id = card["id"].string
             let ended = sec.approvalEnded[id]
             VStack(alignment: .leading, spacing: 12) {
@@ -236,7 +236,7 @@ struct ApprovalRequestView: View {
                     IconTile(symbol: "person.badge.shield.checkmark", color: .sbIndigo, size: 28)
                     Text("Approve a change from \(card["device_name"].string)?").font(.headline)
                     Spacer()
-                    if sec.approvals.count > 1 { Text("1 of \(sec.approvals.count)").font(.caption).foregroundStyle(.secondary) }
+                    if sec.shownApprovals.count > 1 { Text("1 of \(sec.shownApprovals.count)").font(.caption).foregroundStyle(.secondary) }
                 }
                 Text("The server runs it only once an Owner device approves.").font(.callout).foregroundStyle(.secondary)
                 HStack(spacing: 6) {
@@ -260,7 +260,8 @@ struct ApprovalRequestView: View {
                         Spacer()
                         Button("Close") { sec.dismissApproval(id) }.keyboardShortcut(.defaultAction)
                     } else {
-                        Button("Later") { sec.dismissApproval(id) }.keyboardShortcut(.cancelAction)
+                        Button("Later") { sec.deferApproval(id) }.keyboardShortcut(.cancelAction)
+                            .help("Put it off: it waits in the Dashboard's Needs you")
                         Spacer()
                         Button("Deny", role: .destructive) { Task { await sec.answer(id, approve: false) } }.disabled(sec.approvalBusy)
                         Button("Approve") { Task { await sec.answer(id, approve: true) } }
@@ -283,7 +284,7 @@ struct SecurityPanelsDriver: View {
                 if shown { FloatingPanels.shared.show("confirm", title: "Confirm") { ConfirmDialog() } }
                 else { FloatingPanels.shared.close("confirm") }
             }
-            .onChange(of: store.sec.approvals.first?["id"].string, initial: true) { _, id in
+            .onChange(of: store.sec.shownApprovals.first?["id"].string, initial: true) { _, id in
                 if id != nil { FloatingPanels.shared.show("approval", title: "Approval request", width: 500) { ApprovalRequestView() } }
                 else { FloatingPanels.shared.close("approval") }
             }

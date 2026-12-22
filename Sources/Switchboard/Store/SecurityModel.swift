@@ -288,6 +288,15 @@ final class SecurityModel: Confirmer {
     /// What the sheet shows when a card ended elsewhere while it was up ("Approved on …").
     var approvalEnded: [String: String] = [:]
     var approvalBusy = false
+    /// Cards put off with Later: no panel for them, listed in the Dashboard's Needs you until answered.
+    var later: Set<String> = []
+    /// The cards the approval panel goes through (Later's left out).
+    var shownApprovals: [JSON] { approvals.filter { !later.contains($0["id"].string) } }
+    /// Later's cards still waiting.
+    var laterApprovals: [JSON] { approvals.filter { later.contains($0["id"].string) && approvalEnded[$0["id"].string] == nil } }
+    func deferApproval(_ id: String) { later.insert(id) }
+    /// A put-off card's panel again.
+    func reviewApproval(_ id: String) { later.remove(id) }
     @ObservationIgnored private var approvalSeq = 0
     @ObservationIgnored private var approvalTimer: Timer?
     @ObservationIgnored private var notified: Set<String> = []
@@ -317,6 +326,7 @@ final class SecurityModel: Confirmer {
         }
         // a card that was showing and has gone was answered (or ended) elsewhere
         let ids = Set(rows.map { $0["id"].string })
+        later.formIntersection(ids)
         for old in approvals where !ids.contains(old["id"].string) && approvalEnded[old["id"].string] == nil {
             approvalEnded[old["id"].string] = "No longer waiting"
         }
@@ -404,7 +414,7 @@ final class SecurityModel: Confirmer {
 
     private func dropOwnerData() {
         devices = []; confirmations = []; audit = []; vault = .null; vaultLoaded = false; vaultError = ""; loaded = false; pairCode = .null
-        approvals = []; approvalEnded = [:]
+        approvals = []; approvalEnded = [:]; later = []
         approvalTimer?.invalidate(); approvalTimer = nil
     }
 

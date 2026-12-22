@@ -21,10 +21,35 @@ struct DashPull: Identifiable, Hashable {
     @ObservationIgnored private var gen = 0
     @ObservationIgnored private var todosInFlight: Set<String> = []
 
+    @ObservationIgnored private var usageGen = 0
+    @ObservationIgnored private var usageLanded = 0
+    /// The newest chat change seen (a real change re-reads today's usage).
+    @ObservationIgnored var chatsAt: Int64 = 0
+
     var todayCost: Double { usage.reduce(0) { $0 + $1["cost"].double } }
-    var todayIn: Int { usage.reduce(0) { $0 + $1["input"].int } }
+    /// Every token, the cache included (as the server counts them).
+    var todayTokens: Int { usage.reduce(0) { $0 + ScreensLogic.usageTokens($1) } }
     var todayOut: Int { usage.reduce(0) { $0 + $1["output"].int } }
+    var todayCached: Int { usage.reduce(0) { $0 + $1["cached"].int } }
+    var todayIn: Int { todayTokens - todayOut - todayCached }
     var todayRequests: Int { usage.reduce(0) { $0 + $1["requests"].int } }
+    func scopedCost(_ scope: String) -> Double { usage.filter { scope.isEmpty || $0["project_id"].string == scope }.reduce(0) { $0 + $1["cost"].double } }
+    func scopedTokens(_ scope: String) -> Int { usage.filter { scope.isEmpty || $0["project_id"].string == scope }.reduce(0) { $0 + ScreensLogic.usageTokens($1) } }
+
+    /// GET /usage?days=1: every newer answer lands, an older one that comes after it doesn't.
+    func readUsage(_ store: AppStore) async {
+        guard let c = store.client else { return }
+        usageGen += 1
+        let mine = usageGen
+        guard let j = try? await c.get("/usage", query: ["days": "1"]), mine > usageLanded else { return }
+        usageLanded = mine
+        usage = j.array
+    }
+
+    /// The newest change among the chats (created or updated).
+    static func newestChange(_ threads: some Collection<ChatThread>) -> Int64 {
+        threads.reduce(0) { max($0, $1.updated, $1.created) }
+    }
 
     func refresh(_ store: AppStore) async {
         gen += 1
@@ -33,9 +58,7 @@ struct DashPull: Identifiable, Hashable {
         guard let c = store.client else { return }
         loadTodos(store)
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in
-                if let j = try? await c.get("/usage", query: ["days": "1"]), mine == self.gen { self.usage = j.array }
-            }
+            group.addTask { @MainActor in await self.readUsage(store) }
             group.addTask { @MainActor in await store.loadAutomations() }
             group.addTask { @MainActor in await self.loadPulls(store, c, mine) }
             group.addTask { @MainActor in await self.loadMachines(store, c, mine) }
