@@ -162,5 +162,11 @@ import Testing
         print("after stop:", store.wf.run["status"].string)
         #expect(store.wf.run["status"].string == "cancelled")
         _ = try await c.call("DELETE", "/workflows/\(wid)")
+        // (and the machine's storage, as Settings → Machines words it)
+        if let st = try? await c.call("GET", "/machines/local/storage", timeout: 180) {
+            print("storage:", st["totals"]["tidy"].exists, ScreensLogic.freeText(st["totals"]), "low:", ScreensLogic.lowDisk(free: st["disk"]["free"].int64, total: st["disk"]["total"].int64),
+                  "chats:", st["chats"].array.map { $0["state"].string })
+            #expect(st["totals"]["tidy"].exists)
+        } else { print("storage: not readable here") }
     }
 }

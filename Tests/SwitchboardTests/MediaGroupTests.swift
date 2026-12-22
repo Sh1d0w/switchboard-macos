@@ -83,3 +83,24 @@ struct NewToolWordsTests {
         #expect(Steps.stageWords.contains("Reading a message") && Steps.stageWords.contains("Dropping a pending agent"))
     }
 }
+
+/// A machine's storage: what Tidy now frees, and the server's low-disk floor.
+struct StorageWordsTests {
+    @Test func freeText() {
+        #expect(ScreensLogic.freeText(["reclaimable": 0]) == "Nothing to free here now.")
+        #expect(ScreensLogic.freeText(["reclaimable": 2_000_000]).hasPrefix("Up to 2"))
+        #expect(ScreensLogic.freeText(["reclaimable": 0, "tidy": 0]) == "Tidy now has nothing to free.")
+        let t = ScreensLogic.freeText(["reclaimable": 5_000_000_000, "tidy": 1_000_000_000])
+        #expect(t.hasPrefix("Tidy now frees about 1") && t.contains("The buttons below free up to 5"))
+        #expect(!ScreensLogic.freeText(["reclaimable": 1_000, "tidy": 1_000]).contains("buttons"))
+    }
+
+    @Test func lowDisk() {
+        let gib: Int64 = 1 << 30
+        #expect(ScreensLogic.lowDisk(free: 20 * gib, total: 200 * gib))          // 15% of 200 is 30
+        #expect(!ScreensLogic.lowDisk(free: 6 * gib, total: 20 * gib))           // floor 5 GiB
+        #expect(ScreensLogic.lowDisk(free: 4 * gib, total: 20 * gib))
+        #expect(!ScreensLogic.lowDisk(free: 101 * gib, total: 2000 * gib))       // at most 100 GiB
+        #expect(!ScreensLogic.lowDisk(free: 0, total: 0))
+    }
+}

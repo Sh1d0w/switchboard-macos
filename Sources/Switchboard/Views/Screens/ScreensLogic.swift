@@ -228,6 +228,23 @@ enum ScreensLogic {
     // MARK: Machines
 
     /// The server's low-disk floor: 15% of the disk, at least 5 GiB, at most 100 GiB.
+    /// What a machine's storage says it can free: what Tidy now frees (a server from before
+    /// `totals.tidy`: what the buttons free in all).
+    static func freeText(_ t: JSON) -> String {
+        guard t["tidy"].exists else {
+            return t["reclaimable"].int64 > 0
+                ? "Up to \(Fmt.bytes(t["reclaimable"].int64)) can be freed with the buttons below; everything removed comes back by itself when a chat needs it."
+                : "Nothing to free here now."
+        }
+        let tidy = t["tidy"].int64, all = t["reclaimable"].int64
+        let more = all > tidy ? " The buttons below free up to \(Fmt.bytes(all)) in all." : ""
+        return (tidy > 0 ? "Tidy now frees about \(Fmt.bytes(tidy)); what chats start from stays." : "Tidy now has nothing to free.") + more
+    }
+
+    static let tidyNote = "Removes what this machine no longer needs: copies of finished and deleted chats, projects none of whose chats needs them here (their images too), earlier images, the build cache unused for a day, and the stopped Docker, browser and device disks of done chats and of chats idle for a day. What chats here start from stays: their current images, the shared image cache, package caches under their cap."
+
+    static func lowDisk(free: Int64, total: Int64) -> Bool { total > 0 && free < lowDiskFloor(total) }
+
     static func lowDiskFloor(_ total: Int64) -> Int64 {
         let gib: Int64 = 1 << 30
         return min(max(Int64(Double(total) * 0.15), 5 * gib), 100 * gib)

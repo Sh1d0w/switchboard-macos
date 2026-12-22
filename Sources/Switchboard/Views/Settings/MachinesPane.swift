@@ -385,7 +385,11 @@ private struct MachineInspectSheet: View {
                 Text(storageErr).foregroundStyle(.secondary)
                 // Tidy needs no reading; not offered to a machine that must be updated first
                 if !storage.exists, !storageErr.lowercased().contains("update this machine") {
-                    HStack { Spacer(); cleanButton("Tidy up now", kind: "tidy", id: "", ok: true) }
+                    HStack {
+                        Text("Tidy now still frees what this machine no longer needs.").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        cleanButton("Tidy now", kind: "tidy", id: "", ok: true).help(ScreensLogic.tidyNote)
+                    }
                 }
             }
             if storage.exists {
@@ -394,10 +398,14 @@ private struct MachineInspectSheet: View {
                 LabeledContent("Images · projects · chats") {
                     Text("\(Fmt.bytes(t["images"].int64)) · \(Fmt.bytes(t["projects"].int64)) · \(Fmt.bytes(t["chats"].int64))").monospacedDigit()
                 }
+                if ScreensLogic.lowDisk(free: d["free"].int64, total: d["total"].int64) {
+                    Label("Low on disk: below 15% free (5 to 100 GB), Switchboard tidies this machine at once, and new chats start elsewhere when they can.",
+                          systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.sbYellow)
+                }
                 HStack {
-                    Text("The offered clean-ups free \(Fmt.bytes(t["reclaimable"].int64)).")
+                    Text(ScreensLogic.freeText(t)).font(.callout).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    cleanButton("Tidy up now", kind: "tidy", id: "", ok: true)
+                    cleanButton("Tidy now", kind: "tidy", id: "", ok: true).help(ScreensLogic.tidyNote)
                     cleanButton("Clear build cache", kind: "build_cache", id: "", ok: storage["build_cache"]["clean"]["ok"].bool)
                 }
                 if storage["partial"].bool { Text("Part of it couldn't be measured in time: sizes are at least these.").font(.caption).foregroundStyle(.sbYellow) }
@@ -419,7 +427,7 @@ private struct MachineInspectSheet: View {
                 }
                 ForEach(storage["chats"].array, id: \.self) { ch in
                     item(title: ch["title"].string.isEmpty ? ch["id"].string : ch["title"].string,
-                         sub: "chat · \(ch["state"].string) · \(Fmt.bytes(ch["size"].int64))", clean: ch["clean_cache"], kind: "chat_cache", id: ch["id"].string)
+                         sub: "chat · \(ch["state"].string) · \(Fmt.bytes(ch["size"].int64))", warn: ["deleted", "unknown"].contains(ch["state"].string), clean: ch["clean_cache"], kind: "chat_cache", id: ch["id"].string)
                 }
             }
         } header: { Text("Storage") } footer: {
@@ -427,11 +435,11 @@ private struct MachineInspectSheet: View {
         }
     }
 
-    private func item(title: String, sub: String, clean: JSON, kind: String, id: String, extra: (String, String)? = nil, about: JSON = .null) -> some View {
+    private func item(title: String, sub: String, warn: Bool = false, clean: JSON, kind: String, id: String, extra: (String, String)? = nil, about: JSON = .null) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).lineLimit(1)
-                Text(sub).font(.caption).foregroundStyle(.secondary)
+                Text(title).lineLimit(1).foregroundStyle(warn ? .secondary : .primary)
+                Text(sub).font(.caption).foregroundStyle(warn ? Color.sbYellow : .secondary)
                 Text(clean["ok"].bool ? clean["note"].string : clean["why_not"].string).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
             }
             Spacer()
