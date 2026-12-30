@@ -469,7 +469,8 @@ struct StateGlyph: View {
             case .needs:
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.white, .sbRed)
                     .symbolEffect(.pulse, options: .repeating)
-            case .queued: Image(systemName: "clock.fill").foregroundStyle(.white, .sbOrange)
+            // One colour: this symbol has a single layer, so a second one is never drawn.
+            case .queued: Image(systemName: "clock.fill").foregroundStyle(Color.sbOrange)
             case .idle: Circle().strokeBorder(.secondary, lineWidth: 1.2).frame(width: 8, height: 8)
             case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, .sbGreen)
             case .stopped: RoundedRectangle(cornerRadius: 1.5).fill(.secondary).frame(width: 7, height: 7)

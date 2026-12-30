@@ -36,7 +36,7 @@ contract (API level 6, and servers from level 1 up). The Android app is
 
 ### See every agent at once
 
-<img src="docs/images/dashboard.png" width="100%" alt="The Dashboard: counters for 1 working, 3 need you, 0 queued, 2 idle and 1 done today; On it now lists each agent with its state, project and progress; Needs you lists a question about bumping the minimum iOS version, an approval to push sb/safari and a question about when to run an index migration, each with an Answer or Review button; Tasks in flight shows each agent's progress (2 of 5, 2 of 4, 1 of 3); Machines shows this machine's CPU, memory and disk.">
+<img src="docs/images/dashboard.png" width="100%" alt="The Dashboard, with a card per project. Booking site asks when an index migration may run, with the answers Tonight at 02:00, Now and Something else; below it, Fix the Safari date picker has a Review and Merge button and Booking e2e suite is being worked on. Mobile app asks whether to bump the minimum iOS version. Infra has the Terraform 1.9 upgrade ready to merge. At the top: $1.21 spent today, and a switch between All and Needs you (2). The sidebar has Dashboard, Operator, Automations and the three projects.">
 
 The **Dashboard** (⇧⌘H) has a card per project, the one that needs you first: questions you can
 answer on the spot, requests ready to merge, new results and what is being worked on, with your
@@ -46,7 +46,7 @@ Notification Center when the app is in the background.
 Each project has a **Work** tab: every piece of work with its outcome, proof, pull requests and
 who checked it, new until you've looked.
 
-<img src="docs/images/dashboard-more.png" width="100%" alt="Further down the Dashboard: upcoming automations (Nightly dependency check, Monday changelog, an Hourly issue triage whose last run failed, Certificate expiry watch); pull requests with their checks (#129 running, #128 passing, #57 failing); and Today: $0.69 spent, 1.49M tokens, 8 chats started, 41 model requests.">
+<img src="docs/images/work.png" width="100%" alt="The Work tab of Booking site: on the left its work in groups (Needs you, Ready to merge, Working); on the right the selected one, Fix the Safari date picker: its outcome, pull request #128 with its checks passing and a Review and Merge button, what changed (the cause, the fix and the test), and what is new.">
 
 ### Set up a server from your Mac
 
@@ -84,7 +84,7 @@ runs with their own model, permissions and run history (⇧⌘T).
 
 ### Any model, and the keys stay on the server
 
-<img src="docs/images/settings.png" width="100%" alt="Settings, in the style of System Settings: a sidebar of coloured icons (Models, Connections, Web search, Chat, Notifications; Server, Machines, Backups, Usage, Export). The Models pane shows a self-hosted provider named Home GPU with one model, the Advisor (second opinions) setting, Memory search by meaning, and tabs to add a Self-hosted, Anthropic, OpenAI, Google or OpenRouter provider.">
+<img src="docs/images/settings.png" width="100%" alt="Settings, in the style of System Settings: a sidebar of coloured icons (Models, Connections, Web search, Chat, Archived chats, Notifications, Operator; Security, Server, Machines, Docker &amp; devices, Backups, Usage, Export). The Models pane lists three providers: Personal, a Claude subscription, with its token set; Work, the Anthropic API, with its key set; and Home GPU, a self-hosted server. Below are Memory search by meaning, and tabs to add a Self-hosted, Anthropic, OpenAI, Google or OpenRouter provider.">
 
 Anthropic (with an API key or your Claude subscription), OpenAI (with an API key or your ChatGPT
 plan), Google, OpenRouter, or your own
