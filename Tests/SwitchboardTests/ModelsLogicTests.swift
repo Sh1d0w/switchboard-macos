@@ -62,7 +62,7 @@ import Foundation
                   m("4", "claude-sonnet-5-5"), m("5", "gpt-5"), m("6", "gpt-5-mini"), m("7", "llama"), m("8", "claude-haiku-4-5")]
         #expect(ModelsLogic.olderIDs(ms) { _ in false } == ["1", "3"])
         #expect(ModelsLogic.olderIDs(ms) { $0.id == "1" } == ["3"])  // the advisor stays in sight
-        #expect(ModelsLogic.family("claude-sonnet-4-5-20250929").key == "claude-sonnet")
+        #expect(ModelNames.family("claude-sonnet-4-5-20250929").key == "claude-sonnet")
     }
 }
 

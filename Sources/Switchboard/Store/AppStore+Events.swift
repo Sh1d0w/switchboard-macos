@@ -12,6 +12,9 @@ import Foundation
         let s = { (k: String) in p[k].string }
         let isOpenProject = e.projectID == currentProjectID
 
+        if e.type == "chat_stats" || e.type == "run_finished" { useMark &+= 1 }
+        archive.event(e, store: self)  // (what archived chats hold, and a bulk delete's end)
+
         switch e.type {
         case "thread":
             var t = ChatThread(p)
@@ -70,11 +73,13 @@ import Foundation
             // (6 hours) with nothing but that row; its record says whether it still waits
             if p["kind"].string != "model_unreachable", threads[e.threadID]?.modelWait.exists == true { askModelWait(e.threadID) }
         case "question", "answer", "approval", "approval_resolved", "mcp_auth", "automation_notice", "resource_notice":
+            if ["answer", "approval_resolved"].contains(e.type) { settle(s("id")) }
             Task { await loadInbox() }
             if e.type == "mcp_auth" { NotificationCenter.default.post(name: .dockData, object: "tools") }
         case "project_mcp":
             if p["project_id"].stringOrNil.map({ $0 == currentProjectID }) ?? true { NotificationCenter.default.post(name: .dockData, object: "tools") }
         case "inbox_resolved":
+            settle(s("id"))
             Task { await loadInbox(); await loadMcpServers() }
         case "machines":
             Task {
@@ -114,6 +119,8 @@ import Foundation
             if e.type == "artifacts_deleted" { VideoManifests.shared.markGone(p["ids"].strings) }
         case "build":
             Task { await loadProjects() }
+        case "work":
+            work.moved(e.projectID, store: self)
         case "feed":
             feed.event(e.payload, store: self)
         case "auth_confirmation":
@@ -128,15 +135,13 @@ import Foundation
             if p["notify"].bool { toast("\(p["automation"]["name"].stringOrNil ?? s("name")): \(s("reason").isEmpty ? s("action") : s("reason"))") }
         case "skill_saved", "skill_deleted":
             NotificationCenter.default.post(name: .skillsChanged, object: nil)
-        case "archive_deleted":
-            let skipped = p["skipped"].array
-            if skipped.count == 1 { toast("An archived chat wasn't deleted: " + skipped[0]["reason"].string) }
-            else if skipped.count > 1 { toast("\(skipped.count) archived chats weren't deleted: they changed meanwhile, or failed") }
         default:
             break
         }
 
+        work.streamEvent(e, store: self)
         DockStore.shared.event(e)
+        if e.type == "backup" || e.type == "backup_config" { Task { await loadBackup() } }
         if ["advisor", "backup", "backup_config", "websearch"].contains(e.type) {
             NotificationCenter.default.post(name: .init("sb.settings.\(e.type)"), object: nil)
         }

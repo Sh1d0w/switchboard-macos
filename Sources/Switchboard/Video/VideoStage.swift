@@ -2,8 +2,8 @@ import AVFoundation
 import AppKit
 import SwiftUI
 
-/// The video itself, drawn by an AVPlayerLayer (never the server's URL: the review copy is a local
-/// file), with the marks over it. Marks are fractions of the picture, not of the view: the picture
+/// The video itself, drawn by an AVPlayerLayer (never the server's URL: the review copy plays through
+/// the app, BlobPlayer), with the marks over it. Marks are fractions of the picture, not of the view: the picture
 /// is fitted inside, with bars around it.
 struct VideoStage: View {
     @Bindable var model: VideoViewerModel
@@ -13,14 +13,14 @@ struct VideoStage: View {
             let rect = Self.fit(CGSize(width: max(1, model.manifest.width), height: max(1, model.manifest.height)), in: geo.size)
             ZStack(alignment: .topLeading) {
                 Color.black
-                if model.load != .ready {
-                    // the poster while the preview comes
+                PlayerLayerView(blob: model.blob)
+                    .allowsHitTesting(false)  // (clicks go to the marks layer and the tap over it)
+                if !model.blob.framed {
+                    // the poster until the preview's first frame shows
                     PosterImage(sha: model.manifest.poster.sha, failed: .constant(false))  // (strict: a damaged one stays black)
                         .frame(width: rect.width, height: rect.height).clipped()
                         .offset(x: rect.minX, y: rect.minY)
                 }
-                PlayerLayerView(player: model.player)
-                    .allowsHitTesting(false)  // (clicks go to the marks layer and the tap over it)
                 marks(rect)
                 // clicks and drags on the video, taken in AppKit: the first click counts even when the
                 // window isn't active (SwiftUI's gestures pass it by), and a drag tracks outside the view
@@ -85,19 +85,18 @@ struct VideoStage: View {
     @ViewBuilder private var loadingOverlay: some View {
         switch model.load {
         case .loading(let done, let total):
-            VStack(spacing: 10) {
-                ProgressView(value: total > 0 ? Double(done) / Double(total) : 0).frame(width: 240).tint(.white)
-                Text("Loading the preview · \(UploadText.fileSize(done)) of \(UploadText.fileSize(total))")
-                    .font(.callout).foregroundStyle(.white.opacity(0.85)).monospacedDigit()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.black.opacity(0.55))
+            VideoProgress(received: done, total: total, text: model.loadLine)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .ready where model.blob.waiting:
+            VideoProgress(received: model.blob.received, total: model.blob.total)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)  // (a click still pauses)
         case .failed(let why):
             VStack(spacing: 10) {
                 Text("Couldn't load the preview").font(.headline).foregroundStyle(.white)
                 Text(why).font(.callout).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
                 HStack {
-                    Button("Try Again") { model.startLoading() }
+                    Button("Try Again") { model.tryAgain() }
                     if let f = model.manifest.file {
                         Button("Download the file instead") { model.save(sha: f.sha, name: f.name, size: f.size) }
                     }
@@ -150,18 +149,19 @@ struct StageInput: NSViewRepresentable {
     }
 }
 
-/// An AVPlayerLayer in a view.
+/// An AVPlayerLayer in a view; it tells the player when a frame shows.
 struct PlayerLayerView: NSViewRepresentable {
-    let player: AVPlayer
-    func makeNSView(context: Context) -> NSView {
-        let v = LayerHost()
-        v.playerLayer.player = player
-        return v
+    let blob: BlobPlayer
+    func makeNSView(context: Context) -> LayerHost { LayerHost() }
+    func updateNSView(_ v: LayerHost, context: Context) {
+        guard v.playerLayer.player !== blob.player else { return }
+        v.playerLayer.player = blob.player
+        v.shows = blob.watchFrames(v.playerLayer, \.isReadyForDisplay)
     }
-    func updateNSView(_ v: NSView, context: Context) { (v as? LayerHost)?.playerLayer.player = player }
 
     final class LayerHost: NSView {
         let playerLayer = AVPlayerLayer()
+        var shows: NSKeyValueObservation?
         override init(frame: NSRect) {
             super.init(frame: frame)
             wantsLayer = true
@@ -234,6 +234,13 @@ struct VideoScrubber: View {
             let x = { (t: Double) -> CGFloat in model.duration > 0 ? CGFloat(t / model.duration) * w : 0 }
             ZStack(alignment: .leading) {
                 Capsule().fill(.quaternary).frame(height: 6)
+                // what is downloaded, lighter (once all of it is, the plain bar)
+                if model.blob.downloaded != [0...1] {
+                    ForEach(model.blob.downloaded, id: \.lowerBound) { r in
+                        Capsule().fill(.quaternary).frame(width: CGFloat(r.upperBound - r.lowerBound) * w, height: 6)
+                            .offset(x: CGFloat(r.lowerBound) * w)
+                    }
+                }
                 Capsule().fill(Color.sbAccent).frame(width: max(0, x(model.time)), height: 6)
                 if let a = model.rangeIn {
                     let b = model.rangeOut ?? model.time

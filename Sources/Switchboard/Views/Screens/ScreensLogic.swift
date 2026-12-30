@@ -13,115 +13,15 @@ enum ScreensLogic {
 
     static func fmtCost(_ c: Double) -> String { String(format: "$%.2f", c) }
 
-    // MARK: Header
-
-    static func greeting(hour: Int) -> String {
-        hour < 5 ? "Working late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
-    }
-
-    static func headline(greeting: String, needs: Int, working: Int) -> String {
-        if needs > 0 { return "\(greeting). \(needs) waiting on you, \(working) at work." }
-        if working > 0 { return "\(greeting). \(working) at work, nothing waiting on you." }
-        return "\(greeting). All quiet."
-    }
-
-    /// Local midnight of the day `now` falls in, in unix milliseconds.
-    static func dayStart(_ now: Date, calendar: Calendar = .current) -> Int64 {
-        Int64(calendar.startOfDay(for: now).timeIntervalSince1970 * 1000)
-    }
-
     // MARK: Board
 
-    /// The Dashboard's state for a chat: the sidebar's, with starting counted as working
-    /// (Backend::stateOf on the desktop).
+    /// The state a chat counts as: the sidebar's, with starting counted as working.
     static func boardState(_ s: AgentState) -> AgentState { s == .starting ? .working : s }
-
-    struct Board: Equatable {
-        var working = 0, needs = 0, queued = 0, idle = 0, doneToday = 0
-    }
-
-    /// The five tiles: states of the live (not archived) chats, and the chats finished today
-    /// (archived ones too: finishing a chat archives it).
-    static func board(live: [(ChatThread, AgentState)], every: [ChatThread], dayStart: Int64) -> Board {
-        var b = Board()
-        for (_, s) in live {
-            switch boardState(s) {
-            case .working: b.working += 1
-            case .needs: b.needs += 1
-            case .queued: b.queued += 1
-            case .idle: b.idle += 1
-            default: break
-            }
-        }
-        b.doneToday = finishedToday(every, dayStart: dayStart).count
-        return b
-    }
-
-    /// The three tiles' second lines (the desktop's board).
-    struct Tiles: Equatable {
-        var need = 0, needReason = ""
-        var atWork = 0, atWorkReason = ""
-        var done = 0, doneReason = ""
-    }
-
-    /// Need you: the inbox and the approvals put off (by kind); At work: working and queued;
-    /// Done today: the scope's chats finished today, with today's cost and tokens.
-    static func tiles(inboxKinds: [String], later: Int, working: Int, queued: Int, done: Int, cost: Double, tokens: Int) -> Tiles {
-        var t = Tiles()
-        var ap = later, q = 0, si = 0, no = 0
-        for k in inboxKinds {
-            switch k {
-            case "question": q += 1
-            case "mcp_auth": si += 1
-            case "automation", "resource": no += 1
-            default: ap += 1
-            }
-        }
-        var parts: [String] = []
-        if ap > 0 { parts.append(ap == 1 ? "1 approval" : "\(ap) approvals") }
-        if q > 0 { parts.append(q == 1 ? "1 question" : "\(q) questions") }
-        if si > 0 { parts.append(si == 1 ? "1 sign-in" : "\(si) sign-ins") }
-        if no > 0 { parts.append(no == 1 ? "1 notice" : "\(no) notices") }
-        t.need = inboxKinds.count + later
-        t.needReason = parts.isEmpty ? "nothing waiting" : parts.joined(separator: ", ")
-        t.atWork = working + queued
-        t.atWorkReason = queued > 0 ? "\(queued) queued for a slot" : working > 0 ? "none queued" : "no agent at work"
-        t.done = done
-        t.doneReason = fmtCost(cost) + " · " + (tokens == 1 ? "1 token" : "\(fmtTokens(tokens)) tokens")
-        return t
-    }
 
     /// Every token of a usage row, cache reads and writes too (an older server sends no total).
     static func usageTokens(_ u: JSON) -> Int {
         if let n = u["tokens"].intOrNil { return n }
         return u["input"].int + u["cache_write"].int + u["cached"].int + u["output"].int
-    }
-
-    /// Moving now: chats at work, then queued, then any with steps left (newest first in each),
-    /// then automations whose last run failed and that aren't running.
-    static func moving(_ chats: [(ChatThread, AgentState)], stepsLeft: (String) -> Bool, failedAutos: [Automation]) -> [MovingRow] {
-        var ranked: [(ChatThread, AgentState, Int)] = []
-        for (t, st) in chats {
-            let r = st == .working ? 0 : st == .queued ? 1 : stepsLeft(t.id) ? 2 : -1
-            if r >= 0 { ranked.append((t, st, r)) }
-        }
-        ranked.sort { $0.2 != $1.2 ? $0.2 < $1.2 : $0.0.updated > $1.0.updated }
-        return ranked.map { MovingRow.chat($0.0, $0.1) } + failedAutos.map { MovingRow.automation($0) }
-    }
-
-    enum MovingRow: Identifiable {
-        case chat(ChatThread, AgentState)
-        case automation(Automation)
-        var id: String {
-            switch self {
-            case .chat(let t, _): return t.id
-            case .automation(let a): return "auto/" + a.id
-            }
-        }
-    }
-
-    static func finishedToday(_ chats: [ChatThread], dayStart: Int64) -> [ChatThread] {
-        chats.filter { $0.status == "done" && $0.updated >= dayStart }.sorted { $0.updated > $1.updated }
     }
 
     // MARK: Needs you items
@@ -132,7 +32,7 @@ enum ScreensLogic {
         case "question": return ("questionmark.circle", "Answer")
         case "mcp_auth": return ("person.badge.key", "Sign in")
         case "automation": return ("calendar.badge.clock", "Open")
-        case "resource": return ("shippingbox", "Open")
+        case "resource": return ("exclamationmark.triangle", "Open")
         default: return ("checkmark.shield", "Review")
         }
     }
@@ -211,19 +111,6 @@ enum ScreensLogic {
         return PRLook(text: "Open", symbol: "arrow.triangle.pull", tone: .ok)
     }
 
-    static func checksShort(_ s: String) -> String {
-        ["passing": "passing", "failing": "failing", "pending": "running", "none": "no checks"][s] ?? ""
-    }
-
-    /// Open first, then merged, then closed; newest number first within each.
-    static func sortPulls<T>(_ list: [T], state: (T) -> String, number: (T) -> Int) -> [T] {
-        let ord = ["open": 0, "merged": 1, "closed": 2]
-        return list.sorted {
-            let a = ord[state($0)] ?? 3, b = ord[state($1)] ?? 3
-            return a != b ? a < b : number($0) > number($1)
-        }
-    }
-
     // MARK: Machines
 
     /// The server's low-disk floor: 15% of the disk, at least 5 GiB, at most 100 GiB.
@@ -247,13 +134,6 @@ enum ScreensLogic {
     static func lowDiskFloor(_ total: Int64) -> Int64 {
         let gib: Int64 = 1 << 30
         return min(max(Int64(Double(total) * 0.15), 5 * gib), 100 * gib)
-    }
-
-    /// "CPU 12% · RAM 40% · disk 70%" (or "disk –"); which part is in trouble (≥ 90%, or low disk).
-    static func load(_ r: MachineReading) -> [(text: String, bad: Bool)] {
-        func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
-        return [("CPU " + pct(r.cpu), r.cpu >= 0.9), ("RAM " + pct(r.mem), r.mem >= 0.9),
-                r.hasDisk ? ("disk " + pct(r.disk), r.diskLow) : ("disk –", false)]
     }
 
     struct MachineReading: Equatable {

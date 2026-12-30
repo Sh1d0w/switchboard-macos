@@ -32,9 +32,11 @@ import Testing
     }
 
     @Test func compareApi() {
-        #expect(AppStore.compare(api: 2, apiMin: 1) == .same)
-        #expect(AppStore.compare(api: 3, apiMin: 1) == .appOlder)
-        #expect(AppStore.compare(api: 3, apiMin: 3) == .appTooOld)
+        #expect(APIClient.clientApi == 6)  // the pinned server's level (compat.json)
+        #expect(AppStore.compare(api: 6, apiMin: 1) == .same)
+        #expect(AppStore.compare(api: 7, apiMin: 1) == .appOlder)
+        #expect(AppStore.compare(api: 7, apiMin: 7) == .appTooOld)
+        #expect(AppStore.compare(api: 2, apiMin: 1) == .serverOlder)
         #expect(AppStore.compare(api: 1, apiMin: nil) == .serverOlder)
         #expect(AppStore.compare(api: 0, apiMin: 0) == .unknown)
         #expect(AppStore.compare(api: nil, apiMin: nil) == .unknown)

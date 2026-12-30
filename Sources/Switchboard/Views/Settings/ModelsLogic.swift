@@ -47,6 +47,7 @@ enum ModelsLogic {
     /// The provider's second line: its address or API, and a subscription's token's end when near.
     static func providerLine(_ p: Provider, kindName: String, now: Int64) -> String {
         if p.kind == "openai-compatible" { return p.baseURL }
+        if p.kind == "chatgpt-plan" { return ["ChatGPT plan", p.chatgptPlan["account"].string].filter { !$0.isEmpty }.joined(separator: " · ") }
         if !p.subscription { return "\(kindName) API" }
         switch tokenState(p, now: now) {
         case .expired: return "Claude subscription · token expired on \(date(p.expires))"
@@ -112,35 +113,9 @@ enum ModelsLogic {
 
     // MARK: Older models fold
 
-    /// A model's family: its name without version numbers (claude-opus-4-6 and claude-opus-5-5 are
-    /// one; gpt-5 and gpt-5-mini two), and its version. A date is no version.
-    static func family(_ name: String) -> (key: String, ver: [Int]) {
-        var fam: [String] = [], ver: [Int] = []
-        for t in name.lowercased().split(whereSeparator: { "-_.:/".contains($0) }).map(String.init) {
-            if t.count <= 4, t.allSatisfy(\.isNumber) { ver.append(Int(t) ?? 0) }
-            else if !(t.count >= 6 && t.allSatisfy(\.isNumber)) { fam.append(t) }
-        }
-        return (fam.joined(separator: "-"), ver)
-    }
-
-    static func newer(_ a: [Int], _ b: [Int]) -> Bool {
-        for i in 0..<max(a.count, b.count) {
-            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
-            if x != y { return x > y }
-        }
-        return false
-    }
-
     /// Within a family all but the highest version fold, unless kept in sight (the advisor, or
     /// one whose test failed). A name with no version never folds.
     static func olderIDs(_ ms: [LLMModel], keep: (LLMModel) -> Bool) -> Set<String> {
-        let fams = ms.map { family($0.name) }
-        var out = Set<String>()
-        for (i, m) in ms.enumerated() {
-            let f = fams[i]
-            if f.key.isEmpty || f.ver.isEmpty || keep(m) { continue }
-            if fams.indices.contains(where: { $0 != i && fams[$0].key == f.key && newer(fams[$0].ver, f.ver) }) { out.insert(m.id) }
-        }
-        return out
+        ModelNames.olderIDs(ms.map { ($0.id, $0.name) }, keep: Set(ms.filter(keep).map(\.id)))
     }
 }

@@ -294,6 +294,8 @@ final class SecurityModel: Confirmer {
     var shownApprovals: [JSON] { approvals.filter { !later.contains($0["id"].string) } }
     /// Later's cards still waiting.
     var laterApprovals: [JSON] { approvals.filter { later.contains($0["id"].string) && approvalEnded[$0["id"].string] == nil } }
+    /// Every card still waiting (a tapped-away panel leaves it in Needs you).
+    var waitingApprovals: [JSON] { approvals.filter { approvalEnded[$0["id"].string] == nil } }
     func deferApproval(_ id: String) { later.insert(id) }
     /// A put-off card's panel again.
     func reviewApproval(_ id: String) { later.remove(id) }

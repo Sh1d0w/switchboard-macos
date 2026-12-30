@@ -67,6 +67,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var lastEscape = Date.distantPast
 
     let sandbox = SandboxController()
+    @ObservationIgnored private var answeringPlan = false
 
     private var store: AppStore { AppStore.shared }
 
@@ -411,7 +412,46 @@ import UniformTypeIdentifiers
     }
     private func fire(_ fn: String, _ args: [JSON] = []) { Task { _ = await call(fn, args) } }
 
+    /// A click on an answer in a plan's page: `sb-plan {"t":"answer","q":0,"a":1}`, whole numbers
+    /// from 0 to 9 only. The server has the words: it sends the message and marks the plan.
+    static func planAnswer(_ line: String) -> (q: Int, a: Int)? {
+        guard let m = line.wholeMatch(of: #/sb-plan \{"t":"answer","q":([0-9]),"a":([0-9])\}/#), let q = Int(m.1), let a = Int(m.2) else { return nil }
+        return (q, a)
+    }
+
+    private func answerPlan(_ d: ArtifactDoc, q: Int, a: Int) {
+        let retry = { [sandbox] in Task { _ = await sandbox.evaluate("sbPlan.retry()") } }
+        if answeringPlan { _ = retry(); return }  // (another plan's answer is still on its way)
+        guard let c = store.client, let to = commentTarget else {
+            store.toast("Not sent: open a chat of this project first.", error: true)
+            _ = retry()
+            return
+        }
+        answeringPlan = true
+        Task {
+            var next: ArtifactDoc?, why = ""
+            do {
+                next = ArtifactDoc(try await c.call("POST", "/artifacts/\(d.id)/answer",
+                                                    body: ["version": .num(d.version), "q": .num(q), "a": .num(a), "thread_id": .string(to.id)]))
+                store.toast("Answer sent to \(to.title)")
+            } catch {
+                why = error.localizedDescription
+                store.toast(why == "version conflict" ? "Not sent: the plan changed or was answered meanwhile." : "Not sent: \(why)", error: true)
+            }
+            answeringPlan = false
+            guard doc?.id == d.id, doc?.version == d.version else { return }
+            if let next, !next.page.isEmpty, next.page != d.page {
+                sandbox.inPlace = true
+                apply(next, wasLatest: true)
+            } else {  // (not sent, or sent but the plan isn't marked: the same page)
+                _ = retry()
+                if !why.isEmpty { open(d.id, version: 0) }
+            }
+        }
+    }
+
     func bridge(_ line: String) {
+        if let d = doc, d.planPage, let m = Self.planAnswer(line) { answerPlan(d, q: m.q, a: m.a); return }
         guard let d = doc, d.kind == "html", let m = CanvasLine.parse(line) else { return }
         switch m {
         case .ready(let v, let b, let image):

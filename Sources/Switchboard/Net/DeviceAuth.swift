@@ -71,11 +71,9 @@ enum DeviceTokenStore {
 
 /// What the server says about device auth (`/whoami` → `security`).
 struct SecurityState: Equatable {
-    var mode = ""          // none, locked, optional, grace, enforced ("" from a server before it)
+    var mode = ""          // none, locked, enforced; optional or grace from an older server ("" from one before it)
     var claimed = false
     var claimAvailable = false
-    var graceUntil: Int64 = 0
-    var graceExpired = false
     var device: JSON = .null   // the caller's own device, for a paired caller
 
     init() {}
@@ -83,8 +81,6 @@ struct SecurityState: Equatable {
         mode = j["mode"].string
         claimed = j["claimed"].bool
         claimAvailable = j["claim_available"].bool
-        graceUntil = j["grace_until"].int64
-        graceExpired = j["grace_expired"].bool
         device = j["device"]
     }
     /// A server that checks devices at all.
@@ -102,22 +98,18 @@ enum SecurityGate: Equatable {
 
     static let signedOut = "This device was signed out. Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer."
 
-    /// The desktop's applySecurity: the gate follows the server's mode alone. Locked and enforced
-    /// refuse unpaired callers; optional and grace serve them (grace's planned end is a banner's
-    /// date, never a cutoff). A device whose token was refused stays gated until it pairs again.
+    /// The desktop's applySecurity: an app that isn't paired is never let in, whatever the mode
+    /// (a server from before 2026-12-26 still answers it in `optional` and `grace`). A server
+    /// with no Owner yet is claimed; any other is paired with.
     static func decide(_ s: SecurityState, paired: Bool, revoked: Bool) -> SecurityGate? {
-        guard s.checks else { return nil }
-        let claimOpen = s.claimAvailable && !s.claimed
-        if claimOpen && !paired && s.mode == "locked" {
+        guard s.checks, !paired else { return nil }
+        if revoked { return .pair(signedOut) }
+        if s.claimAvailable && !s.claimed {
             return .claim("This server has no device yet. Enter the bootstrap secret it printed at its first start.")
         }
-        if !paired && revoked { return .pair(signedOut) }
-        if !paired && (s.mode == "locked" || s.mode == "enforced") {
-            return .pair(s.claimAvailable
-                         ? "Pair this app with an Owner device, or enter the bootstrap secret."
-                         : "Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer.")
-        }
-        return nil
+        return .pair(s.claimAvailable
+                     ? "Pair this app with an Owner device, or enter the bootstrap secret."
+                     : "Pair this app with a code from an Owner device. If no Owner device is left, run swbctl auth recover on the server's computer.")
     }
 }
 

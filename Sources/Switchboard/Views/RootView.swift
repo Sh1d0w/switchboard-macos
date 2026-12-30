@@ -23,7 +23,7 @@ struct RootView: View {
 
     /// The Overview column shows beside an orchestrator chat only.
     private var overviewShown: Bool {
-        store.showOverview && !store.showDashboard && !store.showOperator && store.chat?.thread?.kind == "orchestrator"
+        store.showOverview && store.showsChat && store.chat?.thread?.kind == "orchestrator"
     }
 
     var body: some View {
@@ -56,7 +56,6 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 230, ideal: 290, max: 400)
         } detail: {
             VStack(spacing: 0) {
-            GraceBanner()
             ZStack {
                 if let gate = firstRunGate {
                     FirstRunCard(gate: gate)
@@ -64,6 +63,8 @@ struct RootView: View {
                     OperatorView()
                 } else if store.showDashboard {
                     DashboardView()
+                } else if store.showsWork && store.currentProjectID != nil {
+                    WorkPage().id(store.currentProjectID)
                 } else if let chat = store.chat {
                     ChatView(chat: chat)
                         .id(chat.threadID)
@@ -84,9 +85,10 @@ struct RootView: View {
             }
             .frame(maxHeight: .infinity)
             }
-            // the Overview column: only beside an orchestrator chat
-            .inspector(isPresented: Binding(get: { overviewShown }, set: { if !$0 { store.showOverview = false } })) {
-                DockOverview()
+            .frame(minWidth: 0, idealWidth: Self.chatMinWidth, maxWidth: .infinity)
+            // the project's work beside an orchestrator chat (the Overview, on a server without Work cards)
+            .inspector(isPresented: Binding(get: { overviewShown }, set: { if !$0 && overviewShown { store.showOverview = false } })) {
+                Group { if store.work.supported { SlimWork() } else { DockOverview() } }
                     .inspectorColumnWidth(min: Self.inspectorMin, ideal: 420, max: inspectorMax)
             }
         }
@@ -103,6 +105,12 @@ struct RootView: View {
             DockSheet(panel: p, size: DockSheet.size(p, window: windowSize))
         }
         .toolbar { MainToolbar() }
+        .sheet(item: $store.pullOpen) { p in
+            PullDetailView(projectID: p.project, repo: p.repo, number: p.number, row: p.row, onBack: { store.pullOpen = nil },
+                           onOther: { r, n in store.pullOpen = PullRef(project: p.project, repo: r, number: n) })
+                .frame(width: max(700, min(1100, windowSize.width - 80)), height: max(520, windowSize.height - 60))
+                .presentationSizing(.fitted)
+        }
         .sheet(isPresented: $store.showNewProject) { ProjectEditor(project: nil) }
         .sheet(item: $store.palette) { k in PaletteView(kind: k) }
         .sheet(item: $store.projectSettingsFor, onDismiss: { store.projectSettingsSection = nil }) { p in
@@ -154,48 +162,14 @@ struct MainToolbar: ToolbarContent {
     @Environment(AppStore.self) private var store
 
     var body: some ToolbarContent {
-        @Bindable var store = store
-        ToolbarItem(placement: .navigation) {
-            Button {
-                store.showDashboard.toggle()
-            } label: {
-                Label("Dashboard", systemImage: store.showDashboard ? "square.grid.2x2.fill" : "square.grid.2x2")
-            }
-            .help("Dashboard: every project at a glance (⇧⌘H)")
+        if store.work.supported && (store.showsWork || (store.showsChat && store.chat?.thread?.isCoordinator == true)) {
+            ToolbarItem(placement: .principal) { ProjectTabs() }
         }
-        if store.op.supported {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    store.showOperator.toggle()
-                } label: {
-                    Label("Operator", systemImage: store.op.anyRunning ? "headset.circle.fill" : "headset")
-                }
-                .badge(store.op.waiting)
-                .help(store.op.waiting > 0
-                      ? "Ask the server's assistant · \(store.op.waiting == 1 ? "1 change waits" : "\(store.op.waiting) changes wait") for you (⇧⌘O)"
-                      : "Ask the server's assistant about agents, models and machines (⇧⌘O)")
-            }
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                store.showInbox.toggle()
-            } label: {
-                Label("Needs You", systemImage: store.inbox.isEmpty ? "tray" : "tray.full.fill")
-            }
-            .badge(store.inbox.count)
-            .help(store.inbox.isEmpty ? "Nothing needs you" : (store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you"))
-            .popover(isPresented: $store.showInbox, arrowEdge: .bottom) {
-                InboxView().frame(width: 520, height: 600)
-            }
-        }
-        ToolbarItem(placement: .primaryAction) {
-            Button { store.showAutomations = true } label: { Label("Automations", systemImage: "calendar.badge.clock") }
-                .help("Automations (⇧⌘T)")
-        }
-        if store.chat?.thread?.kind == "orchestrator" && !store.showDashboard && !store.showOperator {
+        if store.chat?.thread?.kind == "orchestrator" && store.showsChat {
+            let what = store.work.supported ? "work" : "Overview"
             ToolbarItem(placement: .primaryAction) {
-                Button { store.showOverview.toggle() } label: { Label("Overview", systemImage: "sidebar.right") }
-                    .help(store.showOverview ? "Hide the Overview (⇧⌘L)" : "Show the Overview (⇧⌘L)")
+                Button { store.showOverview.toggle() } label: { Label(store.work.supported ? "Work Column" : "Overview", systemImage: "sidebar.right") }
+                    .help(store.showOverview ? "Hide the \(what) beside the chat (⇧⌘L)" : "Show the \(what) beside the chat (⇧⌘L)")
             }
         }
     }

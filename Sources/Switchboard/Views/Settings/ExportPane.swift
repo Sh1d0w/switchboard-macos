@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Settings → Export: chats active in a time range, optionally only some projects or models, as
-/// a zip of JSON Lines files.
+/// a zip of JSON Lines files, with a training dataset made from the same chats on a server that
+/// writes one (SET-007, /whoami `export_training`).
 struct ExportPane: View {
     @Environment(AppStore.self) private var store
     @State private var range = "7"     // 1, 7, 30, custom
@@ -36,6 +37,18 @@ struct ExportPane: View {
             + projects.map { URLQueryItem(name: "project", value: $0) } + models.map { URLQueryItem(name: "model", value: $0) }
         return (c.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
     }
+
+    /// What the zip holds, and what was masked in it: with the training dataset when the server writes it.
+    static func holds(training: Bool) -> String {
+        let events = "A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage)"
+        return training ? events + ", a manifest, and a training dataset (training/train.jsonl, eval.jsonl and stats.json: single-turn user → assistant examples, ready for fine-tuning)."
+            : events + " and a manifest."
+    }
+    static func masked(training: Bool) -> String {
+        training ? "Secret values were masked when the chats were recorded; nothing else is removed from the events.jsonl files. The training dataset is redacted further (secrets, home paths and internal ids in the text). Check the export before you share it."
+            : "Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it."
+    }
+    private var training: Bool { store.whoami["export_training"].bool }
 
     var q: String {
         let (a, b) = Self.bounds(range, from: from, to: to, now: now)
@@ -71,7 +84,7 @@ struct ExportPane: View {
                         Text(!loaded ? "Counting…" : preview["chats"].int == 0 ? "Nothing to export"
                              : "\(preview["chats"].int) chat\(preview["chats"].int == 1 ? "" : "s") · \(preview["events"].int) event\(preview["events"].int == 1 ? "" : "s")")
                             .fontWeight(.medium)
-                        Text("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage) and a manifest.")
+                        Text(Self.holds(training: training))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -91,7 +104,7 @@ struct ExportPane: View {
                         Button("Show in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([saved]) }
                     }
                 }
-                Text("Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it.")
+                Text(Self.masked(training: training))
                     .font(.caption).foregroundStyle(.secondary)
                 ErrorLine(text: $err)
             }

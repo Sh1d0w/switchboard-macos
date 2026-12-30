@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// Operator's page (OPS-001..004), in place of the chat (⇧⌘O): what a conversation is about (the
-/// server or one project), the earlier conversations, a new one; what keeps it from answering;
+/// Operator's page (OPS-001..010), in place of the chat (⇧⌘O): over every project (an older server's
+/// conversation is about the server or one project, picked in the header), the earlier conversations, a new one; what keeps it from answering;
 /// its transcript (its text with no way out of the app, deep links as buttons, changes it
-/// proposes as cards, its health check, its feed posts); and a composer that queues while it works.
+/// proposes as cards, its health check, its feed posts, news of the chats it follows); the chats it
+/// follows; and a composer that queues while it works and takes files.
 struct OperatorView: View {
     @Environment(AppStore.self) private var store
-    @State private var text = ""
     @State private var showConvs = false
+    @State private var showFileImporter = false
+    @State private var selection: TextSelection? = nil
     @FocusState private var focused: Bool
+    @State private var page = PageWindow()
+    @State private var focusing: Task<Void, Never>?
 
     private var op: OperatorStore { store.op }
 
@@ -17,21 +21,55 @@ struct OperatorView: View {
             header
             Divider()
             if !op.blocker.isEmpty { blocker }
-            if op.rows.isEmpty && !op.historyLoading && !op.running {
+            OperatorElsewhereBar()
+            if op.rows.isEmpty && !op.historyLoading && !op.running && !op.readOnly {
                 empty
             } else {
                 transcript
             }
-            composer
+            if op.readOnly { OperatorReadOnlyNote(project: scopeName) } else { composer }
         }
         .background(Color(nsColor: .textBackgroundColor))
-        .onAppear {
-            // (the first time: a new conversation about the open project)
-            if op.convID.isEmpty && op.rows.isEmpty { op.new(scope: store.currentProjectID ?? "") }
-            focused = true
+        .dropDestination(for: URL.self) { urls, _ in
+            let files = urls.filter(\.isFileURL)
+            guard op.takesFiles, !op.readOnly, !files.isEmpty else { return false }
+            op.box.attach(urls: files)
+            focusEnd()
+            return true
         }
-        .onChange(of: op.bounced) { _, t in
-            if let t { text = t; op.bounced = nil }
+        .background(page)
+        .onAppear { op.start(); focusEnd() }
+        .onDisappear { focusing?.cancel() }
+        .onChange(of: op.focusAsked) { focusEnd() }
+        // (the field is held while a send waits for its uploads)
+        .onChange(of: op.box.state.sendQueued) { _, held in if !held { focusEnd() } }
+    }
+
+    /// The keyboard in the message box, the caret after its text. The field selects all of it when
+    /// it takes the keyboard, and a sheet or menu on its way out (⌘P, the chat's •••) takes the
+    /// keyboard back: said again until both have settled, unless something is typed
+    /// meanwhile, and not while a palette is open (the keys are its own then).
+    private func focusEnd() {
+        guard !op.readOnly else { return }
+        focused = true
+        let text = op.draft
+        focusing?.cancel()
+        focusing = Task { @MainActor in
+            // (eight turns once nothing is over the page: a sheet takes its time to go on a busy Mac)
+            var turns = 0
+            let end = Date().addingTimeInterval(5)
+            while turns < 8, Date() < end {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled, op.draft == text, !op.readOnly else { return }
+                if store.palette != nil || page.view.window?.attachedSheet != nil { continue }
+                turns += 1
+                if focused, let w = page.view.window, !(w.firstResponder is NSTextView) {
+                    focused = false  // (asked for under the sheet, which took the keyboard with it: asked for again)
+                    continue
+                }
+                if !focused { focused = true }
+                selection = TextSelection(insertionPoint: text.endIndex)
+            }
         }
     }
 
@@ -53,6 +91,11 @@ struct OperatorView: View {
         HStack(spacing: 10) {
             Image(systemName: "headset").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.accentColor)
             Text("Operator").font(.title3.weight(.semibold))
+            if op.global {
+                if !op.conv["title"].string.isEmpty {
+                    Text(op.conv["title"].string).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else {
             Menu {
                 Section("A new conversation about") {
                     Button { op.new(scope: "") } label: {
@@ -69,6 +112,7 @@ struct OperatorView: View {
             }
             .menuStyle(.button).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).fixedSize()
             .help("What this conversation is about: the server, or one project")
+            }
             if !aboutChat.isEmpty {
                 Label(aboutChat, systemImage: "bubble.left").font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -77,16 +121,16 @@ struct OperatorView: View {
                 ProgressView().controlSize(.small)
             }
             Button { showConvs.toggle() } label: {
-                Label(op.conversations.isEmpty ? "Conversations" : "\(op.conversations.count)", systemImage: "clock.arrow.circlepath")
+                Label(op.list.isEmpty ? "Conversations" : "\(op.list.count)", systemImage: "clock.arrow.circlepath")
             }
             .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
             .help("Earlier conversations")
             .accessibilityLabel("Earlier conversations")
-            .disabled(op.conversations.isEmpty)
+            .disabled(op.list.isEmpty)
             .popover(isPresented: $showConvs, arrowEdge: .bottom) {
                 OperatorConversations { showConvs = false }
             }
-            Button { op.new(scope: op.scope); focused = true } label: { Image(systemName: "square.and.pencil") }
+            Button { op.new(scope: op.scope); focusEnd() } label: { Image(systemName: "square.and.pencil") }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
                 .help("New conversation")
                 .accessibilityLabel("New Conversation")
@@ -115,6 +159,7 @@ struct OperatorView: View {
             Image(systemName: "headset").font(.system(size: 40, weight: .light)).foregroundStyle(Color.accentColor)
             Text("Operator here. Which line is giving you trouble?").font(.title3.weight(.semibold))
             Text(!aboutChat.isEmpty ? "Ask about \(aboutChat): why it is stuck, what it did, what it costs."
+                 : op.global ? "Ask about any project, its agents or the server. It can message agents and start work once you approve."
                  : op.scope.isEmpty ? "Ask about the server: its health, models, machines and what agents cost."
                  : "Ask about \(scopeName): its agents, why one is stuck, its settings.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -122,7 +167,7 @@ struct OperatorView: View {
                 ForEach(OperatorTranscript.suggestions, id: \.self) { s in
                     Button(s) { op.send(s) }
                         .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                        .disabled(!op.blocker.isEmpty)
+                        .disabled(!op.blocker.isEmpty || op.creating || op.sending > 0)
                 }
             }
             .frame(maxWidth: 560)
@@ -157,6 +202,7 @@ struct OperatorView: View {
                 .frame(maxWidth: .infinity)
             }
             .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: op.convID) { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: rows.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: rows.last?.text.count) { proxy.scrollTo("end", anchor: .bottom) }
         }
@@ -165,50 +211,88 @@ struct OperatorView: View {
     // MARK: Composer
 
     private var composer: some View {
-        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: 6) {
-            TextField(op.running ? "Queued until Operator's turn ends" : "Ask Operator about your server, agents or settings",
-                      text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.body)
-                .lineLimit(1...8)
-                .focused($focused)
-                .onKeyPress(.return, phases: .down) { k in
-                    if k.modifiers.contains(.shift) { return .ignored }
-                    send(); return .handled
-                }
-                .padding(.leading, 6)
-                .padding(.vertical, ComposerBox.textInset)
-                .frame(minHeight: ComposerBox.row)
-            if op.running {
-                Button { op.stop() } label: {
-                    Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.sbRed)
-                        .frame(width: ComposerBox.row, height: ComposerBox.row)
-                }
-                .buttonStyle(.plain)
-                .help("Stop Operator's turn").accessibilityLabel("Stop")
+        @Bindable var op = store.op
+        let files = op.box.state
+        return VStack(alignment: .leading, spacing: 6) {
+            OperatorFollowingLine()
+            if !files.files.isEmpty { AttachmentStrip(files: files.files) { op.box.remove($0) } }
+            ForEach(Array(op.fileNotes.enumerated()), id: \.offset) { _, n in
+                Label(n, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            let can = !empty && !op.creating && op.blocker.isEmpty
-            Button { send() } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
-                    .foregroundStyle(can ? Color.sbAccent : Color.secondary.opacity(0.45))
-                    .frame(width: ComposerBox.row, height: ComposerBox.row)
+            VStack(alignment: .leading, spacing: 2) {
+                TextField(placeholder, text: $op.draft, selection: $selection, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.body)
+                    .lineLimit(1...8)
+                    .focused($focused)
+                    .disabled(files.sendQueued)
+                    .onKeyPress(phases: .down, action: key)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, ComposerBox.textInset)
+                    .frame(minHeight: ComposerBox.row)
+                    .accessibilityLabel("Message to Operator")
+                HStack(spacing: 6) {
+                    if op.takesFiles {
+                        Button { showFileImporter = true } label: {
+                            Image(systemName: "paperclip").font(.system(size: 15, weight: .medium))
+                                .frame(width: ComposerBox.row, height: ComposerBox.row).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .help("Attach files").accessibilityLabel("Attach files")
+                    }
+                    if op.global && op.loaded { OperatorModelMenu() }
+                    Spacer(minLength: 0)
+                    if op.running {
+                        Button { op.stop() } label: {
+                            Image(systemName: "stop.circle.fill").font(.system(size: 26)).foregroundStyle(.sbRed)
+                                .frame(width: ComposerBox.row, height: ComposerBox.row)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Stop Operator's turn").accessibilityLabel("Stop")
+                    }
+                    Button { op.submit() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 26))
+                            .foregroundStyle(op.canSend ? Color.sbAccent : Color.secondary.opacity(0.45))
+                            .frame(width: ComposerBox.row, height: ComposerBox.row)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!op.canSend)
+                    .help("Send (Return)").accessibilityLabel("Send")
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!can)
-            .help("Send (Return)").accessibilityLabel("Send")
+            .composerBox(focused: focused)
+            if op.box.anyFailed {
+                Text("Remove the files that couldn't be attached to send").font(.caption).foregroundStyle(.sbRed)
+            } else if files.sendQueued {
+                Text("Sending once the files are uploaded…").font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .composerBox(focused: focused)
         .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 14)
         .frame(maxWidth: 900)
         .frame(maxWidth: .infinity)
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r {
+                for u in urls { _ = u.startAccessingSecurityScopedResource() }
+                op.box.attach(urls: urls)
+                focusEnd()
+            }
+        }
     }
 
-    private func send() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !op.creating, op.blocker.isEmpty else { return }
-        text = ""
-        op.send(t)
+    private var placeholder: String {
+        op.running ? "Queued until Operator's turn ends"
+            : op.global ? "Ask Operator about your projects, agents or server" : "Ask Operator about your server, agents or settings"
+    }
+
+    private func key(_ k: KeyPress) -> KeyPress.Result {
+        if k.key == .return {
+            if k.modifiers.contains(.shift) { return .ignored }
+            if op.canSend { op.submit() }
+            return .handled
+        }
+        if k.characters == "v" && k.modifiers.contains(.command) && op.takesFiles { return op.box.paste() ? .handled : .ignored }
+        return .ignored
     }
 }
 
@@ -244,8 +328,9 @@ struct OperatorConversations: View {
                     Text(c["title"].string.isEmpty ? "New conversation" : c["title"].string).lineLimit(1)
                         .fontWeight(open ? .semibold : .regular)
                     HStack(spacing: 6) {
-                        Text(c["scope_name"].string.isEmpty ? (c["scope"].string.isEmpty ? "Server" : c["scope"].string) : c["scope_name"].string)
-                        if c["updated"].int64 > 0 { Text("·"); Text(relativeAge(c["updated"].int64)) }
+                        let sub = Self.about(c, global: store.op.global)
+                        if !sub.isEmpty { Text(sub).lineLimit(1) }
+                        if c["updated"].int64 > 0 { if !sub.isEmpty { Text("·") }; Text(relativeAge(c["updated"].int64)) }
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
@@ -263,6 +348,18 @@ struct OperatorConversations: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 6).fill(open ? Color.accentColor.opacity(0.12) : .clear))
+    }
+
+    /// What a conversation is about, under its title: its scope, or over every project the chats it
+    /// follows, else where it was opened from.
+    static func about(_ c: JSON, global: Bool) -> String {
+        if !global || !c["scope"].string.isEmpty {
+            let scope = c["scope_name"].string.isEmpty ? (c["scope"].string.isEmpty ? "Server" : c["scope"].string) : c["scope_name"].string
+            return c["read_only"].bool ? scope + " · only to read" : scope
+        }
+        let n = c["following"].array.count
+        if n > 0 { return n == 1 ? "Following 1 chat" : "Following \(n) chats" }
+        return c["origin_name"].string.isEmpty ? "" : "From \(c["origin_name"].string)"
     }
 
     private func relativeAge(_ ms: Int64) -> String {
@@ -284,10 +381,15 @@ struct OperatorRowView: View {
         case .user:
             HStack {
                 Spacer(minLength: 80)
-                Text(row.text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 13).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.14)))
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !row.files.isEmpty { AttachmentGrid(files: row.files, chat: nil, maxColumns: 3, alignTrailing: true) }
+                    if !row.text.isEmpty {
+                        Text(row.text)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 13).padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.14)))
+                    }
+                }
             }
         case .assistant:
             let (md, links) = OperatorLinks.prepare(row.text)
@@ -322,6 +424,9 @@ struct OperatorRowView: View {
                         Text(s.title.isEmpty ? "A step" : s.title).lineLimit(1)
                     }
                     .font(.callout).foregroundStyle(.secondary)
+                    if !s.output.isEmpty {  // (why it failed: a file it can't read, say)
+                        Text(s.output).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.leading, 23)
+                    }
                 }
             }
         case .note:
@@ -335,6 +440,8 @@ struct OperatorRowView: View {
             OperatorHealthCard(meta: row.meta, ask: ask)
         case .post:
             OperatorPostRow(meta: row.meta)
+        case .news:
+            OperatorNewsRow(row: row)
         }
     }
 
@@ -364,7 +471,8 @@ struct OperatorRowView: View {
     }
 }
 
-/// A change Operator proposes: what changes where, the change as a diff (a message whole), what it
+/// A change Operator proposes: what changes where, the change as a diff (a text whole, as plain text:
+/// it is what Approve sends; a new thing's fields a line each), what it
 /// does, a red line when it sends data somewhere new, then Operator's note, dimmed; Approve / Deny
 /// while it waits, else how it ended. One card, one answer.
 struct OperatorChangeCard: View {
@@ -374,7 +482,6 @@ struct OperatorChangeCard: View {
 
     private var phase: String { proposal["state"].string.isEmpty ? "waiting" : proposal["state"].string }
     private var waiting: Bool { phase == "waiting" }
-    private var message: Bool { proposal["kind"].string == "send_message" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -386,20 +493,7 @@ struct OperatorChangeCard: View {
                 }
             }
             ForEach(Array(proposal["changes"].array.enumerated()), id: \.offset) { _, c in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(c["label"].string.isEmpty ? c["field"].string : c["label"].string)
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    if message {
-                        Text(Self.value(c["after"]))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor.opacity(0.3)))
-                    } else {
-                        diff("−", Self.value(c["before"]), .sbRed)
-                        diff("+", Self.value(c["after"]), .sbGreen)
-                    }
-                }
+                change(c)
             }
             ForEach(proposal["effects"].strings, id: \.self) { e in
                 Text(e).font(.callout).foregroundStyle(.secondary)
@@ -410,6 +504,9 @@ struct OperatorChangeCard: View {
             }
             if !proposal["note"].string.isEmpty {
                 Text(verbatim: "Operator: " + proposal["note"].string).font(.callout).foregroundStyle(.secondary).opacity(0.85)
+            }
+            if waiting && proposal["confirm"].bool {
+                Text("Approving asks for your second device").font(.callout).foregroundStyle(.secondary)
             }
             if waiting {
                 HStack(spacing: 8) {
@@ -427,6 +524,10 @@ struct OperatorChangeCard: View {
                     if phase == "failed" && !proposal["error"].string.isEmpty {
                         Text(proposal["error"].string).font(.callout).foregroundStyle(.sbRed).textSelection(.enabled)
                     }
+                    if phase == "applied" && !proposal["chat"].string.isEmpty {
+                        Button("Open Chat") { store.op.openChat(proposal["chat"].string) }.controlSize(.small)
+                            .help("The chat it started, or gave work to")
+                    }
                 }
             }
         }
@@ -438,6 +539,41 @@ struct OperatorChangeCard: View {
 
     private var stateColor: Color {
         phase == "applied" ? .sbGreen : phase == "failed" ? .sbRed : phase == "stale" ? .sbOrange : .secondary
+    }
+
+    @ViewBuilder private func change(_ c: JSON) -> some View {
+        let label = c["label"].string.isEmpty ? c["field"].string : c["label"].string
+        let before = Self.value(c["before"]), after = Self.value(c["after"])
+        switch OperatorTranscript.changeForm(kind: proposal["kind"].string, c) {
+        case .line:
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(label).foregroundStyle(.secondary).frame(width: 140, alignment: .leading)
+                Text(verbatim: after).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.callout)
+        case .text:
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                if !before.isEmpty { whole(before, gone: true) }
+                if !after.isEmpty { whole(after, gone: c["field"].string == "old") }
+            }
+        case .diff:
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                diff("−", before, .sbRed)
+                diff("+", after, .sbGreen)
+            }
+        }
+    }
+
+    private func whole(_ t: String, gone: Bool) -> some View {
+        Text(verbatim: t)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 6).fill(gone ? Color.sbRed.opacity(0.08) : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(gone ? Color.sbRed.opacity(0.3) : Color.accentColor.opacity(0.3)))
     }
 
     private func diff(_ sign: String, _ v: String, _ tint: Color) -> some View {
@@ -466,12 +602,13 @@ struct OperatorChangeCard: View {
         guard !busy else { return }
         busy = true
         let id = proposal["id"].string
-        Task { await store.op.answer(id, a); busy = false }
+        Task { await store.op.answer(id, a, title: proposal["title"].string); busy = false }
     }
 }
 
 /// Operator's health check: one line per area (the server's data, no model text), each with "look into it".
 struct OperatorHealthCard: View {
+    @Environment(AppStore.self) private var store
     let meta: JSON
     var ask: (String) -> Void
 
@@ -494,6 +631,7 @@ struct OperatorHealthCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("look into it") { ask("Look into \(a["area"].string): \(a["text"].string)") }
                         .buttonStyle(.link).font(.callout)
+                        .disabled(store.op.readOnly)
                         .accessibilityLabel("Look into \(OperatorTranscript.areaName(a["area"].string))")
                 }
                 .font(.callout)
@@ -525,4 +663,11 @@ struct OperatorPostRow: View {
         }
         .font(.callout)
     }
+}
+
+/// Which window a page is in.
+private struct PageWindow: NSViewRepresentable {
+    let view = NSView()
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ v: NSView, context: Context) {}
 }

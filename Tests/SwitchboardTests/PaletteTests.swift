@@ -39,7 +39,7 @@ import Testing
         let s = seed()
         s.chat = nil
         let none = PaletteLogic.actionRows(s, query: "").rows.map(\.id)
-        #expect(none == ["tools", "project", "coordinator"])               // no chat: the project's only
+        #expect(none == ["tools", "archived", "project", "coordinator"])               // no chat: the project's only
         #expect(PaletteLogic.actionRows(s, query: "SETT").rows.map(\.id) == ["project"])
         // what a row does
         PaletteLogic.run("project", s)

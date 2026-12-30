@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// One request, previewed in full (the server's /pulls/{repo}/{n}/preview; the desktop's
-/// PullDetail): its description, commits and files, checks (a failing one opened up), reviews
-/// and threads (read-only), the agent, the related requests in merge order, and the merge bar.
+/// PullDetail), in three tabs: Overview (gates, description, checks, reviews, commits, the agent,
+/// the related requests), Changes (each file's diff, with line comments for the agent) and
+/// Comments (the conversation, and a box to answer in), over the merge bar.
 /// A merge is only ever this click, at the head the user has seen, with every gate green: a
 /// push while the user reads asks them to look at the new commit first.
 struct PullDetailView: View {
@@ -27,7 +28,17 @@ struct PullDetailView: View {
     @State private var mergeError = ""
     @State private var pendingLink: URL? = nil
     @State private var now = Date()
-    @State private var at: String? = "overview"
+    enum Tab: String { case overview, changes, comments }
+    @State private var tab = Tab.overview
+    @State private var again = false
+    /// GET …/diff, on a server with `pull_review`; else the agent's branch as it is now shows.
+    @State private var diff: JSON = .null
+    @State private var diffError = ""
+    @State private var diffLoading = false
+    @State private var diffPath = ""
+    @State private var posting = false
+    @State private var postError = ""
+    @State private var posted = 0
     @State private var desc = SandboxController()
     @State private var descHeight: CGFloat = 60
     @FocusState private var focused: Bool
@@ -42,7 +53,6 @@ struct PullDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if has { gates }
             if has && !error.isEmpty {
                 HStack {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.sbRed)
@@ -53,28 +63,30 @@ struct PullDetailView: View {
                 .padding(.horizontal, 14).padding(.top, 6)
             }
             if has {
-                jumps
+                tabs
                 Divider()
-                ScrollViewReader { proxy in
+                // (each tab stays as it was left while another shows)
+                ZStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            overview.id("overview")
-                            commitsSection.id("commits")
-                            checksSection.id("checks")
-                            reviewsSection.id("reviews")
-                            agentSection.id("agent")
-                            if pv["related"].array.count > 1 { relatedSection.id("related") }
+                            gates
+                            overview
+                            checksSection
+                            reviewsSection
+                            commitsSection
+                            agentSection
+                            if pv["related"].array.count > 1 { relatedSection }
                         }
-                        .scrollTargetLayout()
                         .padding(14)
                     }
-                    .scrollPosition(id: $at, anchor: .top)
-                    .onChange(of: jumpTo) { _, t in
-                        guard let t else { return }
-                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(t, anchor: .top) }
-                        jumpTo = nil
-                    }
+                    .shown(tab == .overview)
+                    if tab == .changes { changes }
+                    PullCommentsView(pv: pv, draftKey: draftKey, canComment: hostReviews, canAsk: !agentThread.isEmpty, busy: posting, error: postError,
+                                     now: now, posted: posted, onComment: { t in Task { await comment(t) } }, onAsk: { t in Task { await ask(t) } },
+                                     onLine: { p, l in diffPath = p; DockStore.shared.reveal = DiffReveal(path: p, side: "new", line: l); tab = .changes })
+                        .shown(tab == .comments)
                 }
+                .frame(maxHeight: .infinity)
             } else {
                 Spacer()
                 Text(error.isEmpty ? "Reading the request from GitHub/GitLab…" : error)
@@ -85,10 +97,11 @@ struct PullDetailView: View {
             if has { mergeBar }
         }
         .focusable().focused($focused).focusEffectDisabled()
-        .onKeyPress(.escape) {
-            if confirming { confirming = false; return .handled }
-            onBack(); return .handled
-        }
+        .onEscape { if confirming { confirming = false } else { onBack() } }
+        .onChange(of: tab) { _, t in if t == .changes { Task { await loadDiff(false) } } }
+        .onChange(of: pv["head_sha"].string) { _, h in if !h.isEmpty { Task { await loadDiff(false) } } }
+        // (a turn's end publishes the branch)
+        .onChange(of: store.threads[agentThread]?.isWorking ?? false) { _, w in if !w && tab == .changes { Task { await loadDiff(false) } } }
         .task(id: "\(repo)#\(number)") { reset(); await load(false) }
         // a push, a check or a review while the user reads: seen on the next look
         .task(id: "\(repo)#\(number)|poll") {
@@ -117,7 +130,90 @@ struct PullDetailView: View {
         .onDisappear { desc.clear() }
     }
 
-    @State private var jumpTo: String? = nil
+    private var hostReviews: Bool { store.whoami["pull_review"].bool }
+    private var isOpen: Bool { pv["state"].string == "open" }
+    private var agentThread: String { let t = pv["agent"]["thread_id"].string; return store.threads[t] == nil ? "" : t }
+    private var draftKey: String { "\(projectID)/\(repo)#\(number)" }
+
+    // MARK: Changes
+
+    private var branch: JSON { agentThread.isEmpty ? .null : DockStore.shared.state(agentThread).repos.first { $0["repo"].string == repo } ?? .null }
+
+    private var changes: some View {
+        let st = DockStore.shared.state(agentThread), br = branch
+        let head = hostReviews ? diff["head_sha"].string : br["head"].string
+        let files = hostReviews ? PullLogic.diffFiles(diff) : br["files"].array
+        // line comments live on the agent's branch: only while it is what the diff shows
+        let reviewable = isOpen && !agentThread.isEmpty && !head.isEmpty && br["head"].string == head
+        var note = ""
+        if hostReviews && diff["files_truncated"].bool {
+            note = "Only the first \(files.count) files are listed: the rest are on GitHub/GitLab."
+        } else if head != pv["head_sha"].string {
+            note = !hostReviews ? "The agent's branch as it is now; the request is at \(PullLogic.short(pv["head_sha"].string))."
+                : diffError.isEmpty ? "A new commit came in: reading it…" : "The new commit's changes couldn't be read: \(diffError)"
+        } else if isOpen && !br["head"].string.isEmpty && br["head"].string != head {
+            note = "The agent's branch and this request are at different commits: lines take comments again once it is pushed."
+        }
+        return DiffFilesView(tid: agentThread, repo: repo, commit: head, files: files, truncated: !hostReviews && br["truncated"].bool, reviewable: reviewable,
+                             loading: hostReviews ? diffLoading : st.loading,
+                             error: hostReviews ? diffError : br["error"].string.isEmpty ? st.error : br["error"].string,
+                             emptyText: hostReviews ? "This request changes no files."
+                                : isOpen && !agentThread.isEmpty ? "The agent's branch has no changes to show." : "Update the server to read this request's changes here.",
+                             note: note, hostURL: pv["url"].string, path: $diffPath, onRetry: { Task { await loadDiff(true) } })
+    }
+
+    private func loadDiff(_ refresh: Bool) async {
+        guard has, let c = store.client else { return }
+        if tab == .changes && !agentThread.isEmpty && (isOpen || !hostReviews) { DockStore.shared.fetchChanges(store, agentThread) }
+        let head = pv["head_sha"].string
+        guard hostReviews, !diffLoading, refresh || diff["head_sha"].string != head else { return }
+        diffLoading = true
+        let want = draftKey
+        do {
+            let j = try await c.get(path + "/diff", query: refresh ? ["refresh": "1"] : [:])
+            guard want == draftKey else { return }
+            diffError = j["files_note"].string
+            if diffError.isEmpty { diff = j }
+        } catch {
+            guard want == draftKey else { return }
+            diffError = error.localizedDescription
+        }
+        diffLoading = false
+        if pv["head_sha"].string != head { await loadDiff(false) }  // (a push while it was read)
+    }
+
+    // MARK: Comments
+
+    private func post(_ path: String, _ body: JSON) async -> JSON? {
+        guard !posting, let c = store.client else { return nil }
+        posting = true; postError = ""
+        let key = draftKey
+        do {
+            let j = try await c.call("POST", path, body: body)
+            DockStore.shared.pullDrafts[key] = nil
+            guard key == draftKey else { return nil }
+            posting = false
+            return j
+        } catch {
+            guard key == draftKey else { return nil }
+            posting = false; postError = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func comment(_ text: String) async {
+        guard let c = await post(path + "/comments", ["body": .string(text)]) else { return }
+        var o = pv.object
+        o["comments"] = .array(pv["comments"].array + [c])
+        pv = .object(o)
+        posted += 1
+        await load(true)
+    }
+
+    private func ask(_ text: String) async {
+        let about = "About \(repo) #\(number) “\(pv["title"].string)” (\(pv["url"].string)):"
+        if await post("/threads/\(agentThread)/messages", ["text": .string(about + "\n\n" + text)]) != nil { store.toast("Sent to the agent") }
+    }
 
     // MARK: Header and gates
 
@@ -150,12 +246,12 @@ struct PullDetailView: View {
             }
             Spacer(minLength: 4)
             if has && !tid.isEmpty && store.threads[tid] != nil {
-                DockIconButton(label: "Open chat", symbol: "bubble.left") { store.openChat(tid) }
+                Button("Open Chat", systemImage: "bubble.left") { store.pullOpen = nil; store.dock = nil; store.openChat(tid) }
             }
             if let u = URL(string: pv["url"].string), has, !pv["url"].string.isEmpty {
                 DockIconButton(label: "Open on GitHub/GitLab", symbol: "arrow.up.forward.square") { store.openLink(u) }
             }
-            Button { Task { await load(true) } } label: {
+            Button { Task { await load(true) }; Task { await loadDiff(true) } } label: {
                 if loading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
             }
             .buttonStyle(.borderless).disabled(loading).help("Check again on GitHub/GitLab").accessibilityLabel("Check again on GitHub/GitLab")
@@ -164,55 +260,43 @@ struct PullDetailView: View {
     }
 
     private var gates: some View {
-        let failing = PullLogic.runs(pv, "failing"), pending = PullLogic.runs(pv, "pending")
-        return FlowChips(spacing: 6) {
-            ForEach(Array(pv["gates"].array.filter { $0["key"].string != "open" }.enumerated()), id: \.offset) { _, g in
-                let ok = g["ok"].bool
-                let running = !ok && g["key"].string == "checks" && !pending.isEmpty && failing.isEmpty
-                let tint: Color = ok ? .sbGreen : ["advisor", "draft"].contains(g["key"].string) || running ? .sbYellow : .sbRed
-                HStack(spacing: 3) {
-                    Image(systemName: ok ? "checkmark.circle" : running ? "circle.dotted" : "xmark.circle")
+        FlowChips(spacing: 16) {
+            ForEach(Array(PullLogic.shownGates(pv).enumerated()), id: \.offset) { _, g in
+                let ok = g["ok"].bool, state = PullLogic.gateState(g, pv)
+                let tint: Color = ok ? .sbGreen : ["advisor", "draft"].contains(g["key"].string) ? .sbYellow : .sbRed
+                HStack(spacing: 5) {
+                    if state.isEmpty { Image(systemName: ok ? "checkmark.circle" : "xmark.circle").foregroundStyle(tint) } else { StageIcon(state: state) }
                     Text(PullLogic.gateText(g, pv)).lineLimit(1)
                 }
-                .font(.caption.weight(.medium)).padding(.horizontal, 7).padding(.vertical, 3)
-                .background(tint.opacity(0.13), in: .capsule).foregroundStyle(tint)
                 .help(g["detail"].string)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14).padding(.top, 8)
     }
 
-    private var jumps: some View {
-        let items: [(id: String, label: String, n: Int)] = [
-            ("overview", "Overview", -1), ("commits", "Commits & files", pv["commits"].array.count),
-            ("checks", "Checks", runs.count), ("reviews", "Reviews", pv["reviews"].array.count + pv["threads"].array.count),
-            ("agent", "Agent", -1),
-        ] + (pv["related"].array.count > 1 ? [("related", "Related", pv["related"].array.count)] : [])
-        return ScrollView(.horizontal) {
-            HStack(spacing: 2) {
-                ForEach(items, id: \.id) { it in
-                    let current = (at ?? "overview") == it.id
-                    Button { jumpTo = it.id } label: {
-                        Text(it.label + (it.n > 0 ? "  \(it.n)" : ""))
-                            .font(.callout.weight(current ? .semibold : .regular))
-                            .foregroundStyle(current ? .primary : .secondary)
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .overlay(alignment: .bottom) { if current { Capsule().fill(Color.sbAccent).frame(height: 2).padding(.horizontal, 8) } }
-                    }
-                    .buttonStyle(.plain)
+    private var tabs: some View {
+        let items: [(Tab, String, Int)] = [(.overview, "Overview", 0), (.changes, "Changes", pv["changed_files"].int),
+                                           (.comments, "Comments", PullCommentsView.items(pv).count)]
+        return HStack(spacing: 2) {
+            ForEach(items, id: \.0) { t, label, n in
+                Button { tab = t } label: {
+                    Text(label + (n > 0 ? "  \(n)" : "")).fontWeight(tab == t ? .semibold : .regular).foregroundStyle(tab == t ? .primary : .secondary)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .overlay(alignment: .bottom) { if tab == t { Capsule().fill(Color.sbAccent).frame(height: 2).padding(.horizontal, 10) } }
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == t ? .isSelected : [])
             }
-            .padding(.horizontal, 8)
+            Spacer()
         }
-        .scrollIndicators(.never)
-        .padding(.top, 6)
+        .padding(.horizontal, 8).padding(.top, 6)
     }
 
     // MARK: Sections
 
     private func label(_ s: String) -> some View {
-        Text(s.uppercased()).font(.caption.weight(.medium)).tracking(0.6).foregroundStyle(.secondary).lineLimit(1)
+        Text(s).fontWeight(.semibold).lineLimit(1).accessibilityAddTraits(.isHeader)
     }
 
     private func card<C: View>(@ViewBuilder _ c: () -> C) -> some View {
@@ -264,23 +348,6 @@ struct PullDetailView: View {
                     .padding(.horizontal, 12).padding(.vertical, 7)
                 }
             }
-            label("Files · \(pv["changed_files"].int)   +\(pv["additions"].int) −\(pv["deletions"].int)").padding(.top, 6)
-            card {
-                ForEach(Array(pv["files"].array.enumerated()), id: \.offset) { i, f in
-                    if i > 0 { Divider().padding(.leading, 12) }
-                    HStack(spacing: 8) {
-                        Image(systemName: "doc").foregroundStyle(.secondary).font(.caption)
-                        Text(f["path"].string).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("+\(f["additions"].int)").font(.caption.monospaced()).foregroundStyle(.sbGreen)
-                        Text("−\(f["deletions"].int)").font(.caption.monospaced()).foregroundStyle(.sbRed)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 5)
-                }
-            }
-            if pv["files_truncated"].bool {
-                Text("Only the first files are listed: the rest are on GitHub/GitLab.").font(.caption).foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -290,7 +357,7 @@ struct PullDetailView: View {
         return VStack(alignment: .leading, spacing: 8) {
             label(runs.isEmpty ? "Checks" : "Checks · \(passed) of \(runs.count) passed on \(PullLogic.short(pv["head_sha"].string))")
             if runs.isEmpty || !pv["checks"]["note"].string.isEmpty {
-                Text(pv["checks"]["note"].string.isEmpty ? "No checks ran on this commit" : pv["checks"]["note"].string).foregroundStyle(.secondary)
+                Text(pv["checks"]["note"].string.isEmpty ? PullLogic.checksEmpty(pv) : pv["checks"]["note"].string).foregroundStyle(.secondary)
             }
             ForEach(Array(failing.enumerated()), id: \.offset) { _, r in
                 VStack(alignment: .leading, spacing: 8) {
@@ -333,7 +400,7 @@ struct PullDetailView: View {
                         if i > 0 { Divider().padding(.leading, 12) }
                         let pending = r["status"].string == "pending"
                         HStack(spacing: 8) {
-                            Image(systemName: pending ? "circle.dotted" : "checkmark.circle").foregroundStyle(pending ? Color.sbYellow : .sbGreen)
+                            StageIcon(state: pending ? "running" : "passed")
                             Text(r["name"].string).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                             Text(pending ? "running" : PullLogic.duration(r["seconds"].int)).font(.caption).foregroundStyle(.secondary)
                         }
@@ -349,7 +416,7 @@ struct PullDetailView: View {
         var parts = ["Reviews"]
         if !th.isEmpty { parts.append(un > 0 ? (un == 1 ? "1 thread open" : "\(un) threads open") : th.count == 1 ? "1 thread, resolved" : "\(th.count) threads, resolved") }
         return VStack(alignment: .leading, spacing: 8) {
-            label(parts.joined(separator: " · ") + "   read-only")
+            label(parts.joined(separator: " · "))
             if pv["reviews"].array.isEmpty && th.isEmpty {
                 Text(pv["threads_note"].string.isEmpty ? "No reviews yet" : pv["threads_note"].string).foregroundStyle(.secondary)
             }
@@ -364,30 +431,8 @@ struct PullDetailView: View {
                     Text(PullLogic.ago(r["at"].string, now: now)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            ForEach(Array(th.enumerated()), id: \.offset) { _, t in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text((t["path"].string.isEmpty ? "The request" : t["path"].string) + (t["line"].int > 0 ? "  ·  line \(t["line"].int)" : ""))
-                            .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Text(t["resolved"].bool ? "resolved" : "open").font(.caption2.weight(.medium)).padding(.horizontal, 6).padding(.vertical, 2)
-                            .background((t["resolved"].bool ? Color.sbGreen : .sbYellow).opacity(0.15), in: .capsule)
-                            .foregroundStyle(t["resolved"].bool ? Color.sbGreen : .sbYellow)
-                    }
-                    ForEach(Array(t["comments"].array.enumerated()), id: \.offset) { _, c in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(String(c["author"].string.first ?? "?").uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                .frame(width: 22, height: 22).background(.quaternary, in: Circle())
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(c["body"].string).textSelection(.enabled)
-                                Text([c["author"].string, PullLogic.ago(c["at"].string, now: now)].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+            if !th.isEmpty {
+                Button(un == 1 ? "Read the Open Thread" : un > 1 ? "Read the \(un) Open Threads" : "Read the Threads") { tab = .comments }
             }
         }
     }
@@ -400,7 +445,7 @@ struct PullDetailView: View {
                 IconTile(symbol: "cpu", color: .sbPurple, size: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(a["title"].string.isEmpty ? "An agent" : a["title"].string).fontWeight(.semibold).lineLimit(1)
-                    Text([a["role"].string, a["status"].string, PullLogic.advisorWords(a["advisor"].string)].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                    Text([a["role"].string, a["status"].string, PullLogic.planWords(a), PullLogic.advisorWords(a["advisor"].string)].filter { !$0.isEmpty }.joined(separator: "  ·  "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -491,7 +536,7 @@ struct PullDetailView: View {
                     HStack(spacing: 8) {
                         Spacer()
                         if m == .moved {
-                            Button("Review new commit") { seen = pv["head_sha"].string; confirming = false; jumpTo = "commits" }
+                            Button("Review new commit") { seen = pv["head_sha"].string; confirming = false; tab = .changes }
                                 .buttonStyle(.borderedProminent)
                         }
                         if m == .confirm { Button("Cancel") { confirming = false }.keyboardShortcut(.cancelAction) }
@@ -517,11 +562,13 @@ struct PullDetailView: View {
 
     private func reset() {
         pv = .null; error = ""; seen = ""; mergeError = ""; pendingLink = nil; merging = false; confirming = false
-        method = "squash"; loading = false; at = "overview"; descHeight = 60
+        method = "squash"; loading = false; again = false; descHeight = 60
+        tab = .overview; diff = .null; diffError = ""; diffLoading = false; diffPath = ""; posting = false; postError = ""
     }
 
     private func load(_ refresh: Bool) async {
-        guard let c = store.client, !loading else { return }
+        guard let c = store.client else { return }
+        if loading { if refresh { again = true }; return }
         loading = true
         let want = "\(repo)#\(number)"
         defer { if want == "\(repo)#\(number)" { loading = false } }
@@ -529,9 +576,13 @@ struct PullDetailView: View {
             let j = try await c.get(path + "/preview", query: refresh ? ["refresh": "1"] : [:])
             guard want == "\(repo)#\(number)" else { return }
             now = Date()
+            if again { again = false; loading = false; await load(true); return }
             error = ""
-            pv = j
+            // (the same answer rebuilds nothing: a text selection and the scroll stay)
+            var o = j.object; o["fetched"] = nil
+            if pv != .object(o) { pv = .object(o) }
             if seen.isEmpty { seen = j["head_sha"].string }
+            if DockStore.shared.reveal != nil { tab = .changes }  // (opened by a comment's link)
         } catch {
             if error is CancellationError { return }
             guard want == "\(repo)#\(number)" else { return }
@@ -550,7 +601,7 @@ struct PullDetailView: View {
                                           purpose: "Merge \(repo) #\(number)", timeout: 120)
             guard want == "\(repo)#\(number)" else { return }
             merging = false
-            if j.exists { pv = j }
+            if j.exists { var o = j.object; o["fetched"] = nil; pv = .object(o) }
             await store.loadPulls()
         } catch {
             guard want == "\(repo)#\(number)" else { return }
@@ -560,4 +611,9 @@ struct PullDetailView: View {
             await load(true)
         }
     }
+}
+
+private extension View {
+    /// Kept in place, unseen and out of reach, while another tab shows.
+    func shown(_ on: Bool) -> some View { opacity(on ? 1 : 0).allowsHitTesting(on).disabled(!on).accessibilityHidden(!on) }
 }

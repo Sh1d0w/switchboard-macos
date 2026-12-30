@@ -1,64 +1,69 @@
 import SwiftUI
 
-/// The Dashboard (CHAT-011): one page over every project, or one from the scope menu. It
-/// stands in place of the chat; picking a chat, Esc or ⇧⌘H again leaves it.
+/// The Dashboard (CHAT-011): a card per project, the one that needs the user first, what waits on
+/// the server itself, and the feed beside them. Needs you shows everything that waits, in full.
+/// It stands in place of the chat; picking a chat, Esc or ⇧⌘H again leaves it.
 struct DashboardView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.openSettings) private var openSettings
     @State private var model = DashboardModel()
+    @State private var settle = Settle()
     /// Off only for rendering the page offscreen (an image renderer draws no scroll view's content).
     var scrolls = true
     @State private var width: CGFloat = 1000
 
-    // MARK: Data
+    private var work: WorkModel { store.work }
 
-    private var allChats: [ChatThread] { store.threads.values.filter { !$0.archived } }
-    private var chats: [ChatThread] { model.scope.isEmpty ? allChats : allChats.filter { $0.projectID == model.scope } }
-    private var everyScoped: [ChatThread] {
-        model.scope.isEmpty ? Array(store.threads.values) : store.threads.values.filter { $0.projectID == model.scope }
-    }
-    private var inbox: [InboxItem] { store.inbox.filter { model.scope.isEmpty || $0.projectID == model.scope } }
-    private var autos: [Automation] { store.automations.filter { model.scope.isEmpty || $0.projectID == model.scope } }
-    private var dayStart: Int64 { ScreensLogic.dayStart(model.now) }
-    private var nowMS: Int64 { Int64(model.now.timeIntervalSince1970 * 1000) }
-
-    private func state(_ t: ChatThread) -> AgentState { ScreensLogic.boardState(store.stateOf(t)) }
-    private func projectName(_ id: String) -> String {
-        store.project(id).map { $0.name.isEmpty ? $0.id : $0.name } ?? id
+    /// The projects as the server sorts them; one made a moment ago isn't in the answer yet.
+    private var projects: [WorkProject] {
+        let known = Set(store.projects.map(\.id))
+        let list = work.projects.filter { known.contains($0.id) }
+        guard work.allLoaded else { return list }
+        let have = Set(list.map(\.id))
+        return list + store.projects.filter { !have.contains($0.id) }.map { WorkProject(id: $0.id, updated: $0.created) }
     }
 
-    /// Working, then needing you, then queued (the desktop's order), newest activity first in each.
+    /// Alerts that are a row of their project's card aren't said twice in the feed.
+    private var alertRows: Set<String> { Set(work.projects.flatMap { $0.rows.filter { $0.kind == "alert" }.map(\.id) }) }
+
     var body: some View {
-        let board = ScreensLogic.board(live: chats.map { ($0, state($0)) }, every: everyScoped, dayStart: dayStart)
-        let feed = store.whoami["feed"].bool
-        Group {
-            if scrolls { ScrollView { page(board, feed: feed) } } else { page(board, feed: feed) }
+        ZStack {
+            if let p = model.piece, !store.needsYou {
+                DashPiece(ref: p) { model.piece = nil }.id(p)
+            } else {
+                VStack(spacing: 0) {
+                    bar
+                    if store.needsYou { InboxView() } else { all }
+                }
+            }
         }
-        // The page asks the split view for no width of its own, and a new width changes the layout
-        // after the window's layout pass, not inside it: changing the split view's minimum while
-        // AppKit updates constraints (the window leaving full screen, from the wide layout's fixed
-        // column) raised an exception that ended the app.
+        // (as wide as the detail column gives; a new width lands after the window's layout pass:
+        // changing the split view's minimum while AppKit updates constraints ended the app)
         .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
             DispatchQueue.main.async { if width != w { width = w } }
         }
         .accentBackdrop()
         .background {
-            Button("Leave the Dashboard") { store.showDashboard = false }
-                .keyboardShortcut(.cancelAction)
+            Button("Leave the Dashboard") { if model.piece == nil { store.leaveDashboard() } }
+                .keyboardShortcut(model.piece == nil ? .cancelAction : nil)
                 .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         }
+        .onAppear { work.showAll(after: 400) }
+        .onDisappear { work.showAll(after: -1) }
         // (again once the store connects or the projects change: the page may show before either)
-        .task(id: "\(store.connected)|" + store.projects.map(\.id).joined(separator: ",")) { await model.refresh(store) }
-        // the feed's page for the scope: again on a reconnect (which reloads rather than replays)
+        .task(id: "\(store.connected)|\(store.whoami.exists)|" + store.projects.map(\.id).joined(separator: ",")) {
+            await work.loadAll()
+            await model.readUsage(store)
+            if !work.allSupported { model.loadTodos(store) }
+        }
         .task(id: "\(store.connected)|\(store.whoami["feed"].bool)|\(model.scope)") {
             if store.connected { await store.feed.load(store, scope: model.scope) }
         }
-        // the clock, and today's usage, every 30 s (not while the window is minimized)
+        // the clock, and today's usage, every 30 s (the server sends no event when it meters a request)
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
-                if NSApp.windows.contains(where: { $0.isVisible && !$0.isMiniaturized && $0.isMainWindow || $0.isKeyWindow }) || NSApp.isActive {
+                if NSApp.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) {
                     model.now = Date()
                     await model.readUsage(store)
                 }
@@ -72,601 +77,347 @@ struct DashboardView: View {
             try? await Task.sleep(for: .milliseconds(1500))
             if !Task.isCancelled { await model.readUsage(store) }
         }
-        .onChange(of: model.scope) { Task { await model.refresh(store) } }
-        .onChange(of: store.threads.count) { model.loadTodos(store) }
-        .onChange(of: store.inbox.count) { model.loadTodos(store) }
-        .navigationTitle("Dashboard")
+        .onChange(of: store.threads.count) { if !work.allSupported { model.loadTodos(store) } }
+        .navigationTitle("Dashboard").navigationSubtitle("")
     }
 
-    /// The page itself (the test renders it without the scroll view).
-    private func page(_ board: ScreensLogic.Board, feed: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header(board)
-            tiles(board)
-            // the feed | moving now | needs you and machines: one fixed height, each scrolling
-            // inside itself, so the row never grows with what they hold (stacked when narrow)
-            if width >= 1200 {
-                HStack(alignment: .top, spacing: 12) {
-                    if feed { feedCard.frame(maxWidth: .infinity) }
-                    movingCard.frame(maxWidth: .infinity)
-                    rightColumn.frame(width: 360)
-                }
-                .frame(height: Self.rowH)
-            } else {
-                if feed { feedCard.frame(height: Self.rowH) }
-                movingCard.frame(height: Self.rowH)
-                rightColumn.frame(height: Self.rowH)
-            }
-            if width >= 900 {
-                HStack(alignment: .top, spacing: 12) {
-                    pullsCard.frame(maxWidth: .infinity)
-                    todayCard.frame(maxWidth: .infinity)
-                }
-            } else {
-                pullsCard
-                todayCard
-            }
-            // a server from before the feed (said once /whoami has answered)
-            if !feed && store.whoami.exists {
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle").foregroundStyle(.secondary)
-                    Text("The feed needs a newer server.").foregroundStyle(.secondary)
-                    Button("Update in Settings › Server") { store.settingsPane = "server"; openSettings() }.buttonStyle(.link)
-                }
-                .font(.caption)
-            }
-        }
-        .padding(.horizontal, 28).padding(.vertical, 24)
-    }
+    // MARK: The bar
 
-    // MARK: Header
-
-    private func header(_ b: ScreensLogic.Board) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
-                    .font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(.tint)
-                Text("Dashboard").font(.largeTitle.bold())
-                Text(ScreensLogic.headline(greeting: ScreensLogic.greeting(hour: Calendar.current.component(.hour, from: model.now)),
-                                           needs: b.needs, working: b.working))
-                    .foregroundStyle(.secondary)
-            }
+    private var bar: some View {
+        let n = store.needsCount
+        return HStack(spacing: 16) {
+            Text("Dashboard").font(.title.weight(.semibold)).lineLimit(1)
             Spacer()
-            scopeMenu
-            Button { Task { await model.refresh(store) } } label: {
-                Label(model.now.formatted(date: .omitted, time: .shortened), systemImage: "arrow.clockwise")
-                    .monospacedDigit()
-            }
-            .help("Reload the dashboard")
-            .accessibilityLabel("Reload the dashboard")
-        }
-    }
-
-    private var scopeMenu: some View {
-        Menu {
-            Section("Show work from") {
-                scopeItem(id: "", name: "All projects")
-                ForEach(store.projects) { p in scopeItem(id: p.id, name: p.name.isEmpty ? p.id : p.name) }
-            }
-        } label: {
-            Label(model.scope.isEmpty ? "All projects" : projectName(model.scope),
-                  systemImage: model.scope.isEmpty ? "square.stack.3d.up" : "folder")
-        }
-        .fixedSize()
-        .tint(model.scope.isEmpty ? nil : .sbAccent)
-        .help("Show work from every project, or one")
-    }
-
-    private func scopeItem(id: String, name: String) -> some View {
-        let cs = id.isEmpty ? allChats : allChats.filter { $0.projectID == id }
-        let working = cs.filter { state($0) == .working }.count
-        let needs = cs.filter { state($0) == .needs }.count
-        var extra: [String] = []
-        if working > 0 { extra.append("\(working) working") }
-        if needs > 0 { extra.append("\(needs) need you") }
-        return Button {
-            model.scope = id
-        } label: {
-            if model.scope == id { Image(systemName: "checkmark") }
-            Text(name)
-            if !extra.isEmpty { Text(extra.joined(separator: " · ")) }
-        }
-    }
-
-    // MARK: Status board
-
-    private func tiles(_ b: ScreensLogic.Board) -> some View {
-        let t = ScreensLogic.tiles(inboxKinds: inbox.map(\.kind), later: store.sec.laterApprovals.count,
-                                   working: b.working, queued: b.queued, done: b.doneToday,
-                                   cost: model.scopedCost(model.scope), tokens: model.scopedTokens(model.scope))
-        return HStack(spacing: 12) {
-            StatTile(n: t.need, label: "Need you", reason: t.needReason, state: .needs)
-            StatTile(n: t.atWork, label: "At work", reason: t.atWorkReason, state: .working)
-            StatTile(n: t.done, label: "Done today", reason: t.doneReason, state: .done)
-        }
-    }
-
-    static let rowH: CGFloat = 440
-
-    private var feedCard: some View {
-        FeedCard(scope: model.scope, now: model.now, projectName: projectName)
-    }
-
-    // MARK: Moving now
-
-    private var movingRows: [ScreensLogic.MovingRow] {
-        let failed = autos.filter { $0.raw["failing"].bool && $0.raw["running_thread"].string.isEmpty }
-        return ScreensLogic.moving(chats.map { ($0, state($0)) }, stepsLeft: { id in
-            let todos = store.todos[id] ?? []
-            return !todos.isEmpty && todos.filter(\.isDone).count < todos.count
-        }, failedAutos: failed)
-    }
-
-    private var movingCard: some View {
-        let rows = movingRows
-        let ids = Set(rows.map(\.id))
-        let finished = rows.count < 8 ? Array(ScreensLogic.finishedToday(everyScoped, dayStart: dayStart).filter { !ids.contains($0.id) }.prefix(8 - rows.count)) : []
-        return DashCard(title: "Moving now", symbol: "waveform.path.ecg", count: rows.count, scrolls: true,
-                        empty: rows.isEmpty && finished.isEmpty, emptyText: "Nothing moving", emptySymbol: "cpu") {
-            ForEach(rows.prefix(8)) { r in
-                switch r {
-                case .chat(let t, let st): DashRow(action: { store.openChat(t.id) }) { movingRow(t, state: st) }
-                case .automation(let a): DashRow(action: { OnbAutomationsFocus.shared.selectID = a.id; store.showAutomations = true }) { autoRow(a) }
+            if model.todayTokens > 0 && width >= 520 {
+                Button(model.todayCost > 0 ? "\(ScreensLogic.fmtCost(model.todayCost)) today" : "\(ScreensLogic.fmtTokens(model.todayTokens)) tokens today") {
+                    store.settingsPane = "usage"; SettingsOpener.open()
                 }
+                .buttonStyle(.borderless).monospacedDigit()
+                .help("\(ScreensLogic.fmtTokens(model.todayTokens)) tokens today: open Usage")
             }
-            if !finished.isEmpty {
-                HStack(spacing: 8) {
-                    Text("finished today").font(.caption.monospaced()).foregroundStyle(.secondary)
-                    VStack { Divider() }
+            Picker("Show", selection: Binding(get: { store.needsYou }, set: { v in model.piece = nil; store.needsMark = ""; store.needsYou = v })) {
+                Text("All").tag(false)
+                Text(n > 0 ? "Needs you \(n)" : "Needs you").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+        .padding(.horizontal, 24).frame(height: 60)
+    }
+
+    // MARK: Every project
+
+    private var feedWanted: Bool { FeedColumn.wanted(store, scope: model.scope, elsewhere: alertRows) }
+
+    @ViewBuilder private var all: some View {
+        let beside = feedWanted && width >= 960
+        let cards = VStack(alignment: .leading, spacing: 16) {
+            if !work.allError.isEmpty { errorLine }
+            ServerCard()
+            if !work.allLoaded && work.allError.isEmpty { ForEach(0..<3, id: \.self) { _ in skeleton } }
+            ForEach(projects) { p in
+                DashProject(project: p, now: model.now, onPiece: { model.piece = PieceRef(project: p.id, chat: p.chat, id: $0) }, onAnswered: { settle.hold() })
+            }
+            if feedWanted && !beside { feed.padding(.top, 8) }
+            if store.whoami.exists && !store.whoami["feed"].bool {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                    Text("The feed needs a newer server.")
+                    Button("Update in Settings › Server") { store.settingsPane = "server"; SettingsOpener.open() }.buttonStyle(.link)
                 }
-                .padding(.horizontal, 8).padding(.top, rows.isEmpty ? 2 : 10)
-                ForEach(finished) { t in
-                    DashRow(action: { store.openChat(t.id) }) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark.circle").foregroundStyle(.sbGreen).frame(width: 16)
-                            Text(store.chatLabel(t)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            if !t.role.isEmpty { Text(t.role).font(.caption.monospaced()).foregroundStyle(.secondary) }
-                            Text(Steps.ago(t.updated, now: nowMS)).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                .frame(minWidth: 34, alignment: .trailing)
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
+                .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 24).padding(.trailing, beside ? 0 : 24).padding(.top, 4).padding(.bottom, 28)
+        HStack(alignment: .top, spacing: 0) {
+            if scrolls { ScrollView { cards }.allowsHitTesting(!settle.holding) } else { cards }
+            if beside {
+                if scrolls { ScrollView { feed.padding(.horizontal, 24).padding(.bottom, 28) }.frame(width: 336) } else { feed.padding(.horizontal, 24).frame(width: 336) }
             }
         }
     }
 
-    private func movingRow(_ t: ChatThread, state st: AgentState) -> some View {
-        let todos = store.todos[t.id] ?? []
-        let done = todos.filter(\.isDone).count
-        let current = todos.first { $0.status == "in_progress" }?.content ?? ""
-        let act = store.activity[t.id]
-        let line = !current.isEmpty ? current
-            : act.map { $0.stage + ($0.subject.isEmpty ? "" : " · " + $0.subject) }
-            ?? (st == .queued ? "Queued: waiting for a free slot" : st == .needs ? "Waiting on you"
-                : st == .idle ? (nowMS - t.updated < 60_000 ? "last message just now" : "last message \(Steps.ago(t.updated, now: nowMS)) ago") : "")
-        let right = [todos.isEmpty ? "" : "\(done)/\(todos.count)", t.role].filter { !$0.isEmpty }.joined(separator: " · ")
-        return HStack(spacing: 10) {
-            Group {
-                if st == .working { StateGlyph(state: .working) } else { Circle().fill(tone(st)).frame(width: 8, height: 8) }
-            }
-            .frame(width: 16)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(store.chatLabel(t)).fontWeight(.medium).lineLimit(1)
-                if !line.isEmpty { Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(1)
-            if !todos.isEmpty {
-                ProgressView(value: Double(done), total: Double(todos.count)).tint(tone(st)).frame(width: 72)
-            }
-            if !right.isEmpty { Text(right).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1) }
-            Text(Steps.ago(t.updated, now: nowMS)).font(.caption.monospaced()).foregroundStyle(.secondary)
-                .frame(minWidth: 34, alignment: .trailing)
-        }
-        .padding(.vertical, 5)
-    }
+    private var feed: some View { FeedColumn(model: model, elsewhere: alertRows) }
 
-    private func autoRow(_ a: Automation) -> some View {
+    private var errorLine: some View {
         HStack(spacing: 10) {
-            Image(systemName: "xmark.circle").foregroundStyle(.sbRed).frame(width: 16)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(a.name).fontWeight(.medium).lineLimit(1)
-                Text("Automation · last run failed").font(.caption).foregroundStyle(.sbRed).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(projectName(a.projectID)).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-            Text("Open").font(.caption).padding(.horizontal, 8).padding(.vertical, 3)
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary))
-        }
-        .padding(.vertical, 5)
-    }
-
-    private func tone(_ s: AgentState) -> Color {
-        switch s {
-        case .working, .starting: return .sbAccent
-        case .needs, .error: return .sbRed
-        case .queued: return .sbYellow
-        case .done: return .sbGreen
-        default: return .secondary
+            Image(systemName: "exclamationmark.circle").foregroundStyle(.sbRed)
+            Text("The work couldn't be read: \(work.allError)").frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Button("Try Again") { Task { await work.loadAll() } }
         }
     }
 
-    // MARK: Right column
-
-    private var rightColumn: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                needsYouCard
-                machinesCard
-            }
+    /// The first answer is on its way: cards of the same shape.
+    private var skeleton: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach([140, 320, 260], id: \.self) { w in Capsule().fill(.quaternary).frame(width: CGFloat(w), height: 10) }
         }
-        .scrollIndicators(.never)
-    }
-
-    private var needsYouCard: some View {
-        let later = store.sec.laterApprovals
-        return DashCard(title: "Needs you", symbol: "tray.full", tint: .sbRed, count: inbox.count + later.count,
-                 more: "Inbox (⌘I)", onMore: { store.showInbox = true },
-                 empty: inbox.isEmpty && later.isEmpty, emptyText: "Nothing waiting on you", emptySymbol: "checkmark.circle") {
-            // approval requests put off with Later: a click brings their panel back
-            ForEach(later, id: \.self) { c in
-                DashRow(action: { store.sec.reviewApproval(c["id"].string) }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.shield").foregroundStyle(.sbYellow)
-                            .frame(width: 26, height: 26).background(Color.sbYellow.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Approval request from \(c["device_name"].string)").font(.callout.weight(.medium)).lineLimit(1)
-                            Text(c["method"].string + " " + c["path"].string).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.vertical, 3)
-                }
-            }
-            ForEach(inbox.prefix(4)) { item in
-                let look = ScreensLogic.inboxLook(kind: item.kind)
-                let tint: Color = item.kind == "question" ? .sbRed : .sbOrange
-                DashRow(action: { store.showInbox = true }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: look.symbol).foregroundStyle(tint)
-                            .frame(width: 26, height: 26).background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(ScreensLogic.inboxTitle(kind: item.kind, bodyText: item.bodyText, body: item.body))
-                                .font(.callout.weight(.medium)).lineLimit(1)
-                            Text(where_(item) + " · " + Steps.ago(item.created, now: nowMS))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(look.action).font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Color.sbAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
-                            .foregroundStyle(.tint)
-                    }
-                    .padding(.vertical, 3)
-                }
-            }
-        }
-    }
-
-    private func where_(_ item: InboxItem) -> String {
-        if let t = store.threads[item.threadID] { return store.chatLabel(t) }
-        return projectName(item.projectID)
-    }
-
-    private var machinesCard: some View {
-        let ms = store.machines
-        return DashCard(title: "Machines", symbol: "server.rack", tint: .sbTeal,
-                        countText: ms.isEmpty ? nil : "\(ms.filter(\.online).count) of \(ms.count) online",
-                        empty: ms.isEmpty, emptyText: "No machines yet", emptySymbol: "externaldrive") {
-            ForEach(ms) { m in MachineRow(machine: m, usage: model.machUsage[m.id],
-                                          chats: allChats.filter { $0.machineID == m.id }.count,
-                                          runs: Res.machineLine(totals: m.raw["resources"], known: store.res.machine(m.id)),
-                                          now: nowMS) }
-        }
-    }
-
-    // MARK: Bottom row
-
-    private var pullsFailedText: String {
-        let names = model.pullsFailed.map { projectName($0) }
-        return "Couldn't read the pull requests of " + (names.count <= 2 ? names.joined(separator: " and ") : "\(names.count) projects")
-    }
-    private var pullsEmptyText: String {
-        if !model.pullsKnown { return "Loading pull requests…" }
-        if !model.pullsFailed.isEmpty { return pullsFailedText }
-        return "No pull requests"
-    }
-
-    private var pullsCard: some View {
-        let sorted = ScreensLogic.sortPulls(model.pulls, state: { $0.pr.state }, number: { $0.pr.number })
-        return DashCard(title: "Pull requests", symbol: "arrow.triangle.pull", tint: .sbGreen,
-                        count: model.pulls.filter { $0.pr.state == "open" }.count,
-                        empty: model.pulls.isEmpty, emptyText: pullsEmptyText,
-                        emptySymbol: !model.pullsFailed.isEmpty ? "exclamationmark.triangle" : "arrow.triangle.pull") {
-            if !model.pullsFailed.isEmpty && !model.pulls.isEmpty {
-                Label(pullsFailedText, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(.sbYellow).lineLimit(2)
-                    .padding(.horizontal, 14).padding(.vertical, 4)
-            }
-            ForEach(sorted.prefix(6)) { p in
-                let look = ScreensLogic.prLook(state: p.pr.state, draft: p.pr.draft)
-                let checks = ScreensLogic.checksShort(p.pr.checks)
-                DashRow(action: { if let u = URL(string: p.pr.url), !p.pr.url.isEmpty { store.openLink(u) } }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: look.symbol).foregroundStyle(color(look.tone))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(p.pr.title).font(.callout.weight(.medium)).lineLimit(1)
-                            HStack(spacing: 6) {
-                                Text("\(projectName(p.projectID))#\(p.pr.number)").font(.caption.monospaced()).foregroundStyle(.secondary)
-                                if !checks.isEmpty {
-                                    Text("· " + checks).font(.caption)
-                                        .foregroundStyle(p.pr.checks == "passing" ? .sbGreen : p.pr.checks == "failing" ? .sbRed : .secondary)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        DashTag(text: look.text, tone: color(look.tone))
-                    }
-                    .padding(.vertical, 3)
-                }
-                .help(p.pr.url)
-            }
-        }
-    }
-
-    private func color(_ t: ScreensLogic.Tone) -> Color {
-        switch t {
-        case .ok: return .sbGreen
-        case .bad: return .sbRed
-        case .merged: return .sbPurple
-        case .plain: return .secondary
-        }
-    }
-
-    /// Server-wide, like Machines: not narrowed by the scope.
-    private var todayCard: some View {
-        let every = Array(store.threads.values)
-        let tin = model.todayIn, tout = model.todayOut, cached = model.todayCached
-        return DashCard(title: "Today", symbol: "bolt", tint: .sbYellow) {
-            VStack(alignment: .leading, spacing: 12) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-                    GridRow {
-                        Stat(value: ScreensLogic.fmtCost(model.todayCost), label: "cost today", tone: .sbAccent)
-                        Stat(value: ScreensLogic.fmtTokens(model.todayTokens), label: "tokens")
-                    }
-                }
-                VStack(spacing: 5) {
-                    GeometryReader { g in
-                        let all = max(1, tin + cached + tout)
-                        let any = tin + cached + tout > 0
-                        HStack(spacing: 0) {
-                            Rectangle().fill(Color.sbTeal).frame(width: g.size.width * Double(tin) / Double(all))
-                            Rectangle().fill(Color.secondary.opacity(0.5)).frame(width: g.size.width * Double(cached) / Double(all))
-                            Rectangle().fill(Color.sbPurple.opacity(any ? 0.7 : 0.15))
-                        }
-                        .clipShape(Capsule())
-                    }
-                    .frame(height: 4)
-                    HStack {
-                        Text("in " + ScreensLogic.fmtTokens(tin)).foregroundStyle(.sbTeal)
-                        if cached > 0 { Text("· cached " + ScreensLogic.fmtTokens(cached)).foregroundStyle(.secondary) }
-                        Spacer()
-                        Text("out " + ScreensLogic.fmtTokens(tout)).foregroundStyle(.sbPurple)
-                    }
-                    .font(.caption.monospaced())
-                }
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
-                    GridRow {
-                        Stat(value: "\(every.filter { $0.created >= dayStart }.count)", label: "chats started")
-                        Stat(value: "\(model.todayRequests)", label: "model requests")
-                    }
-                    GridRow {
-                        Stat(value: "\(store.machines.filter(\.online).count)", label: "machines online")
-                        Stat(value: "\(ScreensLogic.finishedToday(every, dayStart: dayStart).count)", label: "chats finished")
-                    }
-                }
-            }
-            .padding(8)
-        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading).cardSurface().accessibilityHidden(true)
     }
 }
 
-// MARK: - Pieces
-
-private struct StatTile: View {
-    let n: Int
-    let label: String
-    let reason: String
-    let state: AgentState
-
-    var body: some View {
-        let lit = n > 0
-        let tone: Color = switch state {
-        case .working: .sbAccent
-        case .needs: .sbRed
-        case .done: .sbGreen
-        default: .secondary
-        }
-        HStack(spacing: 14) {
-            Text("\(n)").font(.system(size: 28, weight: .bold, design: .monospaced))
-                .foregroundStyle(lit ? AnyShapeStyle(tone) : AnyShapeStyle(.tertiary))
-                .contentTransition(.numericText())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.body.weight(.semibold)).lineLimit(1)
-                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 15)
-        .cardSurface(tint: lit ? tone : nil, stroke: lit && state == .needs ? tone.opacity(0.5) : nil)
-        .overlay {
-            // the bar follows the card's corners: drawn across the top, clipped to the card
-            VStack(spacing: 0) {
-                Rectangle().fill(lit ? AnyShapeStyle(tone.gradient) : AnyShapeStyle(Color.secondary.opacity(0.25))).frame(height: 3)
-                Spacer(minLength: 0)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(n) \(label), \(reason)")
-    }
+/// A piece of work opened over the Dashboard: its project, that project's coordinator, its chat.
+struct PieceRef: Hashable {
+    var project: String
+    var chat: String
+    var id: String
 }
 
-/// A Dashboard card: a header with its symbol, title, count and link, then rows (or, while
-/// it has none, a quiet empty note).
-private struct DashCard<Content: View>: View {
-    let title: String
-    let symbol: String
-    var tint: Color = .sbAccent
-    var countText: String? = nil
-    var more: String? = nil
-    var onMore: () -> Void = {}
-    var empty = false
-    var emptyText = "Nothing here yet"
-    var emptySymbol = "circle.dashed"
-    /// It fills the height it's given and its rows scroll inside it.
-    var scrolls = false
-    @ViewBuilder var content: Content
-
-    init(title: String, symbol: String, tint: Color = .sbAccent, count: Int? = nil, scrolls: Bool = false, countText: String? = nil,
-         more: String? = nil, onMore: @escaping () -> Void = {}, empty: Bool = false,
-         emptyText: String = "Nothing here yet", emptySymbol: String = "circle.dashed", @ViewBuilder content: () -> Content) {
-        self.title = title; self.symbol = symbol; self.tint = tint
-        self.countText = countText ?? count.flatMap { $0 > 0 ? "\($0)" : nil }
-        self.more = more; self.onMore = onMore; self.empty = empty; self.scrolls = scrolls
-        self.emptyText = emptyText; self.emptySymbol = emptySymbol; self.content = content()
-    }
+/// A project on the Dashboard: its top pieces of work and how many more it has. A quiet one is a
+/// line that says since when.
+private struct DashProject: View {
+    @Environment(AppStore.self) private var store
+    let project: WorkProject
+    let now: Date
+    var onPiece: (String) -> Void
+    var onAnswered: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                IconTile(symbol: symbol, color: tint, size: 24)
-                Text(title).font(.headline)
-                if let c = countText, c != "0" {
-                    Text(c).font(.caption.monospaced().weight(.semibold)).foregroundStyle(tint)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+        let name = store.project(project.id).map { $0.name.isEmpty ? $0.id : $0.name } ?? project.id
+        let quiet = project.rows.isEmpty && project.error.isEmpty
+        VStack(alignment: .leading, spacing: 2) {
+            HoverRow(action: { store.openProject(project.id) }) {
+                Text(verbatim: name).font(quiet ? .body.weight(.semibold) : .title3.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if quiet { Text(WorkLogic.since(project.updated, now: now)).foregroundStyle(.secondary) }
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            if !project.error.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(.sbRed)
+                    Text("Its work couldn't be read: \(project.error)").frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    Button("Try Again") { Task { await store.work.loadAll() } }
                 }
-                Spacer()
-                if let more {
-                    Button(action: onMore) {
-                        HStack(spacing: 4) { Text(more); Image(systemName: "arrow.right") }.font(.caption)
-                    }
-                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                .padding(8)
+            }
+            ForEach(project.rows, id: \.key) { r in
+                DashRowView(card: r, project: project.id, now: now, onOpen: { open(r) }, onAnswered: onAnswered)
+            }
+            if project.more > 0 {
+                HoverRow(action: { store.openProject(project.id) }) {
+                    Text("\(project.more) more").foregroundStyle(.secondary).padding(.leading, 28)
+                    Spacer()
                 }
             }
-            .padding(.horizontal, 14).frame(height: 44)
-            Divider()
-            if empty {
-                VStack(spacing: 8) {
-                    SoftIcon(symbol: emptySymbol, color: tint, size: 38)
-                    Text(emptyText).font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity).padding(.vertical, 28)
-            } else if scrolls {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) { content }.padding(8)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 2) { content }.padding(8)
-            }
-            if scrolls { Spacer(minLength: 0) }
         }
+        .padding(quiet ? 2 : 8)
         .cardSurface()
     }
+
+    /// An agent's piece opens over the Dashboard; anything else where it lives.
+    private func open(_ r: WorkCard) {
+        switch r.kind {
+        case "automation": OnbAutomationsFocus.shared.selectID = r.id; store.showAutomations = true
+        case "agent" where store.work.supported && !project.chat.isEmpty: onPiece(r.id)
+        default: store.openChat(r.id)
+        }
+    }
 }
 
-/// A card's row: lit while the pointer is on it, a click acts (GlanceRow.qml).
-private struct DashRow<Content: View>: View {
+/// A row that lights under the pointer and acts on a click.
+private struct HoverRow<C: View>: View {
     let action: () -> Void
-    @ViewBuilder var content: Content
+    @ViewBuilder let content: () -> C
     @State private var hover = false
-
     var body: some View {
         Button(action: action) {
-            content
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) { content() }
+                .padding(.horizontal, 10).padding(.vertical, 9)
+                .background(hover ? Color.primary.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
-                .background(hover ? Color.sbAccent.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .buttonStyle(.plain).onHover { hover = $0 }
     }
 }
 
-private struct DashTag: View {
-    let text: String
-    var tone: Color = .secondary
-    var mono = false
-    var body: some View {
-        Text(text).font(mono ? .caption.monospaced() : .caption).lineLimit(1)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .foregroundStyle(tone)
-            .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
-    }
-}
+/// A piece of work on a project's card: what it asks is answered under it, an urgent alert is read
+/// under it, and one ready to merge has its way there.
+private struct DashRowView: View {
+    @Environment(AppStore.self) private var store
+    let card: WorkCard
+    let project: String
+    let now: Date
+    var onOpen: () -> Void
+    var onAnswered: () -> Void
+    @State private var reading = false
+    @State private var fetched: FeedItem? = nil
 
-private struct Stat: View {
-    let value: String
-    let label: String
-    var tone: Color = .primary
+    private var post: FeedItem? { store.feed.items.first { $0.id == card.id } ?? fetched }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(tone)
-            Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let ready = WorkLogic.ready(card), alert = card.kind == "alert"
+        VStack(alignment: .leading, spacing: 4) {
+            if card.asks.isEmpty {
+                HStack(spacing: 8) {
+                    WorkRow(card: card, now: now, plain: false) {
+                        if alert { read() } else if card.kind == "pull", let p = ready.first ?? card.pulls.first { store.openPull(p, project: project) } else { onOpen() }
+                    }
+                    if !ready.isEmpty {
+                        Button("Review and Merge") { if ready.count == 1 { store.openPull(ready[0], project: project) } else { onOpen() } }
+                    }
+                    if alert { Button(reading ? "Mark Read" : "Read") { if reading { store.feed.patch(store, card.id, ["read": true]) } else { read() } } }
+                }
+                .padding(.trailing, !ready.isEmpty || alert ? 8 : 0)
+            }
+            if reading, let post {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !post.body.isEmpty { MarkdownView(text: post.body, size: NSFont.systemFontSize, onLink: post.fromOperator ? { _ in } : nil) }
+                    if !post.fromOperator && (!post.artifact.isEmpty || !post.url.isEmpty) {
+                        Button(post.artifact.isEmpty ? "Open the Link" : "Open the Report") {
+                            if !post.artifact.isEmpty { store.selectProjectBehind(project); store.openArtifact(post.artifact) }
+                            else if let u = URL(string: post.url) { store.openLink(u) }
+                        }
+                    }
+                }
+                .padding(.leading, 38).padding(.trailing, 12).padding(.bottom, 6)
+            }
+            ForEach(card.asks) { a in
+                WorkAsk(item: a, note: card.title, onNote: onOpen, onOpen: { store.openNeeds(a.id) }, onAnswered: onAnswered).padding(.bottom, 4)
+            }
+            if card.asksTotal > card.asks.count {
+                Button("\(card.asksTotal - card.asks.count) more waiting") { store.openNeeds() }.buttonStyle(.link).padding(.leading, 12).padding(.bottom, 4)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The alert's text: from the feed, or read when its page isn't loaded.
+    private func read() {
+        reading.toggle()
+        guard reading, post == nil, let c = store.client else { return }
+        Task {
+            if let j = try? await c.get("/feed", query: ["project": project, "kinds": "alert", "unread": "1"]) {
+                fetched = j["items"].array.first { $0["id"].string == card.id }.map(FeedItem.init)
+            }
+        }
     }
 }
 
-private struct MachineRow: View {
-    let machine: Machine
-    let usage: JSON?
-    let chats: Int
-    var runs = ""
-    var now: Int64 = 0
-
+/// The server itself, only while something there waits: other devices' approvals, a tool's
+/// sign-in, a refused token rotation.
+private struct ServerCard: View {
+    @Environment(AppStore.self) private var store
     var body: some View {
-        let m = machine
-        let outdated = m.raw["outdated"]
-        let r = ScreensLogic.reading(usage ?? .null)
-        let known = usage?["cpu"].exists == true || usage?["memory"].exists == true
-        HStack(spacing: 10) {
-            Circle().fill(outdated.exists ? Color.sbYellow : m.online ? .sbGreen : .sbRed).frame(width: 7, height: 7)
+        let approvals = store.sec.waitingApprovals, items = WorkLogic.serverItems(store.inbox)
+        if !approvals.isEmpty || !items.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                Text(m.displayName).font(.callout.monospaced().weight(.semibold)).foregroundStyle(m.online ? .primary : .secondary).lineLimit(1)
-                Text((chats == 1 ? "1 chat" : "\(chats) chats") + (runs.isEmpty ? "" : " · " + runs))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("Server").font(.title3.weight(.semibold)).padding(.horizontal, 10).padding(.vertical, 9)
+                ForEach(approvals, id: \.["id"].string) { a in
+                    let d = a["device_name"].string, p = a["purpose"].string
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        // (what the device says it is, quoted as its words: the panel shows what will run)
+                        row("checkmark.shield", p.isEmpty ? "\(d) asks for your approval" : "\(d) asks: “\(p)”",
+                            Self.left(a["expires_at"].int64 - store.serverNow) + " left to approve or deny", "Review") { store.sec.reviewApproval(a["id"].string) }
+                    }
+                }
+                ForEach(items) { i in
+                    row(ScreensLogic.inboxLook(kind: i.kind).symbol, store.inboxTitle(i),
+                        i.kind == "mcp_auth" ? "Its tools fail until then; chats carry on without them" : i.body["text"].string,
+                        ScreensLogic.inboxLook(kind: i.kind).action) { store.openServerItem(i) }
+                }
+            }
+            .padding(8).cardSurface()
+        }
+    }
+
+    static func left(_ ms: Int64) -> String {
+        let s = max(0, ms / 1000)
+        return "\(s / 60):" + String(format: "%02d", s % 60)
+    }
+
+    private func row(_ symbol: String, _ title: String, _ detail: String, _ button: String, _ act: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(.sbOrange).frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title).fontWeight(.semibold).lineLimit(1)
+                if !detail.isEmpty { Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1).monospacedDigit() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !m.online || outdated.exists {
-                Text(outdated.exists ? (outdated["self_update"].bool ? "updating itself" : "outdated: update it by hand")
-                     : m.lastSeen > 0 ? "offline \(Steps.ago(m.lastSeen, now: now))" : "offline")
-                    .font(.caption.monospaced()).foregroundStyle(outdated.exists ? .sbYellow : .secondary)
-            } else if !known {
-                Text("no reading yet").font(.caption.monospaced()).foregroundStyle(.secondary)
+            Button(button, action: act)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+}
+
+/// A piece of work opened from the Dashboard, over it. It reads the piece's own project, so the
+/// open project stays as it is; Back finds the page as it was left.
+struct DashPiece: View {
+    @Environment(AppStore.self) private var store
+    let ref: PieceRef
+    var onClose: () -> Void
+    @State private var card: WorkCard? = nil
+    @State private var since: Int64 = 0
+    @State private var sinceAt: Int64 = 0
+    @State private var error = ""
+    @State private var marked: Int64 = 0
+    @State private var reading = false
+    @State private var again = false
+
+    var body: some View {
+        Group {
+            if let card {
+                WorkDetail(card: card, since: since, sinceAt: sinceAt, backTitle: "Back to the Dashboard", onBack: close, project: ref.project)
             } else {
-                // the three readings in a line; only one in trouble takes a colour
-                let parts = ScreensLogic.load(r)
-                parts.enumerated().reduce(Text("")) { acc, x in
-                    acc + Text(x.offset == 0 ? "" : " · ") + Text(x.element.text).foregroundColor(x.element.bad ? .sbRed : nil)
+                VStack(spacing: 0) {
+                    HStack {
+                        Button(action: close) { Image(systemName: "chevron.left") }.buttonStyle(.borderless).help("Back to the Dashboard")
+                            .accessibilityLabel("Back to the Dashboard").keyboardShortcut(.cancelAction)
+                        Spacer()
+                    }
+                    .padding(20)
+                    if error.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) } else {
+                        ContentUnavailableView {
+                            Label("The work couldn't be read", systemImage: "exclamationmark.circle")
+                        } description: { Text(error) } actions: { Button("Try Again") { error = ""; Task { await read() } } }
+                    }
                 }
-                .font(.caption.monospaced())
             }
         }
-        .padding(.horizontal, 8).frame(minHeight: 44)
-        .help(m.online ? tip(r) : "")
+        .task { await read() }
+        .task(id: store.work.moveCount(ref.project)) {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled, card != nil { await read() }
+        }
+        // an answer takes its question off at once, as in the lists
+        .onChange(of: store.inbox.map(\.id)) { old, new in
+            let gone = Set(old).subtracting(new)
+            if let c = card, c.asks.contains(where: { gone.contains($0.id) }) {
+                card = WorkLogic.drop({ gone.contains($0) }, rows: [c], counts: [:]).rows[0]
+            }
+        }
+        .onDisappear { Task { await mark(reread: false) } }  // (what came while it was on screen was seen)
     }
 
-    private func tip(_ r: ScreensLogic.MachineReading) -> String {
-        guard let usage, usage["cpu"].exists || usage["memory"].exists else { return "no reading yet" }
-        let f = { (b: Int64) in ByteCountFormatter.string(fromByteCount: b, countStyle: .memory) }
-        var s = "cpu \(Int((r.cpu * 100).rounded()))%  ·  mem \(f(r.memUsed)) of \(f(r.memTotal))"
-        if r.hasDisk { s += "  ·  disk \(f(r.diskFree)) free of \(f(r.diskTotal))" }
-        return s
+    private func close() { onClose() }
+
+    /// One read at a time, once more for what changed meanwhile.
+    private func read() async {
+        if reading { again = true; return }
+        guard let c = store.client else { return }
+        reading = true
+        let sentAt = store.changes
+        do {
+            let j = try await c.get("/projects/\(ref.project)/work", query: ["chat": ref.chat])
+            error = ""
+            if let x = j["cards"].array.first(where: { $0["id"].string == ref.id }).map(WorkCard.init) {
+                let first = card == nil
+                if first { since = x.seen; sinceAt = x.seenAt }
+                card = WorkLogic.drop({ store.settledSince($0, sentAt) }, rows: [x], counts: [:]).rows[0]
+                if first { Task { await mark(reread: true) } }
+            } else {  // (no card for it: its chat has it)
+                let shown = card != nil
+                close()
+                if !shown { store.openChat(ref.id) }
+            }
+        } catch { if !(error is CancellationError) { self.error = error.localizedDescription } }  // (what was read before stays on screen)
+        reading = false
+        if again { again = false; await read() }
+    }
+
+    private func mark(reread: Bool) async {
+        guard let c = card, c.through > max(c.seen, marked) else { return }
+        marked = c.through
+        do { try await WorkModel.postSeen(store, project: ref.project, chat: ref.chat, cards: [c]) } catch {
+            marked = 0
+            store.toast(error.localizedDescription, error: true)
+        }
+        if reread { await read() }
     }
 }

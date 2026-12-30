@@ -248,7 +248,7 @@ private struct PermissionList: View {
     }
 }
 
-private struct AddGitHubSheet: View {
+struct AddGitHubSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var step = 1
@@ -258,6 +258,26 @@ private struct AddGitHubSheet: View {
     @State private var err = ""
     @State private var busy = false
     var problem: String { Fmt.nameProblem(name, taken: store.gitConnections.map(\.name), what: "connection") }
+
+    /// What the server's GitHub App manifest asks for, and what a token needs (GIT-001).
+    static func permissions(_ auth: String) -> [(String, String)] {
+        let workflows = "push changes to GitHub Actions workflows, which GitHub may run with the secrets the repository can use"
+        return auth == "pat" ? [
+            ("Contents · read & write", "clone and push the agents' branches"),
+            ("Pull requests · read & write", "open pull requests for finished work"),
+            ("Issues · read & write", "read and comment on issues"),
+            ("Workflows · read & write", "optional: " + workflows),
+            ("Commit statuses · read", "see results that CI reports as statuses"),
+            ("Metadata · read", "list those repositories (GitHub adds it by itself)"),
+        ] : [
+            ("Contents · read & write", "clone the repositories you allow and push the agents' branches"),
+            ("Pull requests · read & write", "open pull requests for finished work"),
+            ("Issues · read & write", "read and comment on issues"),
+            ("Workflows · read & write", workflows),
+            ("Checks, Commit statuses · read", "show whether a pull request's checks pass"),
+            ("Metadata · read", "list those repositories"),
+        ]
+    }
 
     var body: some View {
         Form {
@@ -280,19 +300,7 @@ private struct AddGitHubSheet: View {
                 Section(auth == "pat" ? "Create a fine-grained token" : "Create your private Switchboard app") {
                     Text(auth == "pat" ? "On GitHub, create a fine-grained token, pick the repositories Switchboard may use, and give it these repository permissions:"
                          : "Your browser opens GitHub with a ready-made app. Confirm its name, then install it on your account or an organisation and pick the repositories. The app belongs to your account, is private, has no webhooks, and asks only for:")
-                    PermissionList(rows: auth == "pat" ? [
-                        ("Contents · read & write", "clone and push the agents' branches"),
-                        ("Pull requests · read & write", "open pull requests for finished work"),
-                        ("Issues · read & write", "read and comment on issues"),
-                        ("Commit statuses · read", "see results that CI reports as statuses"),
-                        ("Metadata · read", "list those repositories (GitHub adds it by itself)"),
-                    ] : [
-                        ("Contents · read & write", "clone the repositories you allow and push the agents' branches when you say so"),
-                        ("Pull requests · read & write", "open pull requests for finished work"),
-                        ("Issues · read & write", "read and comment on issues"),
-                        ("Checks, Commit statuses · read", "show whether a pull request's checks pass"),
-                        ("Metadata · read", "list those repositories"),
-                    ])
+                    PermissionList(rows: Self.permissions(auth))
                     if auth == "pat" {
                         Text("GitHub has no Checks permission for fine-grained tokens, so results from check runs (GitHub Actions, for one) show as unknown. A GitHub App can read them.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -387,7 +395,7 @@ private struct AddGitLabSheet: View {
                 Text("The button opens GitLab's token page with everything filled in. Check it and press Create:")
                 PermissionList(rows: [("Name", "Switchboard"), ("Expiration", "up to a year; Switchboard tells you when it stops working"),
                                       ("api", "list your projects and open merge requests"), ("read_repository", "clone repositories"),
-                                      ("write_repository", "push the agents' branches when you say so")])
+                                      ("write_repository", "push the agents' branches")])
                 Button("Open GitLab token page", systemImage: "arrow.up.forward.square") {
                     store.openExternal(base + "/-/user_settings/personal_access_tokens?name=Switchboard&scopes=api,read_repository,write_repository")
                 }

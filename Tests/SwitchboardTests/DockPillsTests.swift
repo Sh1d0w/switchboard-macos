@@ -9,26 +9,10 @@ import Testing
                      "checks": .string(checks), "conflict": .bool(conflict), "changes_requested": .bool(changes)])
     }
 
-    @Test func changesNumbers() {
-        let repos: [JSON] = [["repo": "portal", "files": [["added": 40, "deleted": 7], ["added": 2, "deleted": 0], ["added": -1, "deleted": -1]]]]
-        let l = DockPills.changes(repos: repos, error: "", known: true, readAt: nil, drafts: 2, working: true)
-        #expect(l.files == 3 && l.added == 42 && l.deleted == 7 && l.lines && !l.dimmed && !l.warn)
-        #expect(l.tip.hasPrefix("Changes: 3 files +42 \u{2212}7"))
-        #expect(l.tip.contains("2 comments in your review, not sent yet"))
-        #expect(l.tip.contains("Updated after each turn."))
-    }
-
-    @Test func changesEmptyAndErrors() {
-        let none = DockPills.changes(repos: [], error: "", known: true, readAt: nil, drafts: 0, working: false)
-        #expect(none.dimmed && none.files == nil && none.tip.hasPrefix("This project has no repositories"))
-        let fresh = DockPills.changes(repos: [["error": "Nothing committed yet."]], error: "", known: true, readAt: nil, drafts: 0, working: false)
-        #expect(fresh.dimmed && fresh.tip.hasPrefix("Nothing committed yet."))
-        let unread = DockPills.changes(repos: [], error: "", known: false, readAt: nil, drafts: 0, working: false)
-        #expect(!unread.dimmed && unread.files == nil)
-        let failed = DockPills.changes(repos: [["files": [["added": 1, "deleted": 1]]]], error: "timed out", known: true, readAt: Date(), drafts: 0, working: false)
-        #expect(failed.warn && failed.files == 1 && failed.tip.hasPrefix("Couldn't read the changes again: timed out."))
-        let never = DockPills.changes(repos: [], error: "timed out", known: true, readAt: nil, drafts: 0, working: false)
-        #expect(never.warn && !never.dimmed && never.tip.hasPrefix("Changes: couldn't read them. timed out"))
+    @Test func commentsNotSentLightThePill() {
+        let l = DockPills.pulls(tree: [], others: [], lean: false).with(drafts: 2)
+        #expect(l.drafts == 2 && !l.dimmed && l.tip.hasSuffix("2 comments not sent"))
+        #expect(DockPills.pulls(tree: [], others: [], lean: false).with(drafts: 0).dimmed)
     }
 
     @Test func pullsForms() {

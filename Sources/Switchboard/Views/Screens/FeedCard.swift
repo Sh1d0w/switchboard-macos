@@ -1,16 +1,21 @@
 import SwiftUI
 
-/// The Dashboard's Feed card (CHAT-021): what the agents and automations posted, beside On it
-/// now and the same fixed height, scrolling inside itself. Needs a look, Pinned, then a day
-/// each; read items fold to one line; pin, read and dismiss on hover.
-struct FeedCard: View {
+/// The feed (CHAT-021): what agents and automations posted, beside the Dashboard's cards (narrow,
+/// under them), and out of the way while there is nothing. Needs a look, Pinned, then a day each;
+/// read items fold to one line; pin, read and dismiss on hover.
+struct FeedColumn: View {
     @Environment(AppStore.self) private var store
-    let scope: String
-    let now: Date
-    let projectName: (String) -> String
+    @Bindable var model: DashboardModel
+    /// Alerts that are a row of their project's card.
+    let elsewhere: Set<String>
 
     private var feed: FeedModel { store.feed }
-    private var supported: Bool { store.whoami["feed"].bool }
+    private var items: [FeedItem] { feed.items.filter { !elsewhere.contains($0.id) } }
+
+    static func wanted(_ store: AppStore, scope: String, elsewhere: Set<String>) -> Bool {
+        let f = store.feed
+        return store.whoami["feed"].bool && (f.items.contains { !elsewhere.contains($0.id) } || !f.next.isEmpty || !f.error.isEmpty || !scope.isEmpty || f.unreadOnly)
+    }
 
     static func icon(_ kind: String) -> String {
         ["digest": "book.pages", "list": "tag", "alert": "exclamationmark.triangle",
@@ -21,149 +26,87 @@ struct FeedCard: View {
         ["digest": .sbAccent, "list": .sbTeal, "alert": .sbRed, "reminder": .sbYellow][kind] ?? .secondary
     }
 
+    private func name(_ id: String) -> String { store.project(id).map { $0.name.isEmpty ? $0.id : $0.name } ?? id }
+
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) { content }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            header.padding(.bottom, 6)
+            content
         }
-        .cardSurface()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var header: some View {
-        HStack(spacing: 9) {
-            IconTile(symbol: "newspaper", color: .sbAccent, size: 24)
-            Text("Feed").font(.headline)
-            let n = feed.newCount(for: scope)
-            if supported && n > 0 {
-                Text("\(n) new").font(.caption.weight(.semibold)).foregroundStyle(.tint)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(Color.sbAccent.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
-            }
-            Spacer()
-            if supported {
-                Picker("Show", selection: Binding(get: { store.feed.unreadOnly }, set: { store.feed.unreadOnly = $0 })) {
-                    Text("All").tag(false)
-                    Text("Unread").tag(true)
+        let n = max(0, feed.newCount(for: model.scope) - feed.items.filter { !$0.read && elsewhere.contains($0.id) }.count)
+        let sub = [model.scope.isEmpty ? "" : name(model.scope), n > 0 ? "\(n) new" : "", feed.unreadOnly ? "unread only" : ""].filter { !$0.isEmpty }
+        return HStack(spacing: 8) {
+            Text("Feed").font(.title3.weight(.semibold))
+            Text(sub.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Menu {
+                Button("Mark All Read") { feed.readAll(store) }.disabled(n == 0)
+                Toggle("Unread Only", isOn: Binding(get: { feed.unreadOnly }, set: { feed.unreadOnly = $0 }))
+                Picker("Show", selection: $model.scope) {
+                    Text("All Projects").tag("")
+                    ForEach(store.projects) { p in Text(name(p.id)).tag(p.id) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
-                Button("Mark all read") { feed.readAll(store) }
-                    .buttonStyle(.borderless).font(.caption)
-                    .disabled(feed.newCount(for: scope) == 0)
-            }
+                .pickerStyle(.inline)
+            } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Feed options")
         }
-        .padding(.horizontal, 14).frame(height: 44)
+        .frame(height: 32)
     }
 
     @ViewBuilder private var content: some View {
-        if !supported {
-            note(symbol: "arrow.up.circle", title: "The feed needs a newer server",
-                 text: "Update the server to read what your agents post here.")
-        } else if !feed.error.isEmpty && feed.items.isEmpty {
+        if !feed.error.isEmpty && (store.connected || feed.items.isEmpty) {
             VStack(spacing: 8) {
-                note(symbol: "exclamationmark.triangle", title: "The feed couldn't be read", text: feed.error)
-                Button("Try again") { Task { await feed.load(store, scope: scope) } }
+                Image(systemName: "exclamationmark.circle").foregroundStyle(.sbRed)
+                Text("The feed couldn't be read").fontWeight(.semibold)
+                Text(feed.error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Try Again") { Task { await feed.load(store, scope: model.scope) } }
             }
-            .frame(maxWidth: .infinity)
-        } else if !feed.loaded {
-            ForEach(0..<3, id: \.self) { _ in placeholderRow }
-        } else {
-            let groups = FeedModel.groups(feed.items, unreadOnly: feed.unreadOnly)
+            .frame(maxWidth: .infinity).padding(.top, 24)
+        } else if feed.loaded {
+            let groups = FeedModel.groups(items, unreadOnly: feed.unreadOnly)
             if groups.isEmpty {
-                empty
-            } else {
-                ForEach(groups) { g in
-                    groupHeader(g)
-                    ForEach(g.items) { it in
-                        FeedRow(item: it, now: now, source: source(it))
-                    }
+                Text(feed.unreadOnly ? "Nothing unread" : "Nothing posted yet").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 12)
+            }
+            ForEach(groups) { g in
+                groupHeader(g)
+                ForEach(g.items) { it in FeedRow(item: it, now: model.now, source: source(it)) }
+            }
+            if !groups.isEmpty || !feed.next.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Read items go after 30 days, unread after 90").frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    if !feed.next.isEmpty { Button("Older") { Task { await feed.loadMore(store) } }.buttonStyle(.borderless) }
                 }
-                HStack(spacing: 6) {
-                    Image(systemName: "book.pages").font(.caption2)
-                    Text("Posted by your agents and automations · read items go after 30 days, unread after 90")
-                        .lineLimit(1).truncationMode(.tail)
-                    Spacer()
-                    if !feed.next.isEmpty {
-                        Button("Older") { Task { await feed.loadMore(store) } }.buttonStyle(.borderless)
-                    }
-                }
-                .font(.caption2).foregroundStyle(.secondary)
-                .padding(.horizontal, 8).padding(.top, 10)
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 10)
             }
         }
     }
 
     private func source(_ it: FeedItem) -> String {
-        let s = it.fromOperator ? "from Operator" : it.source
-        return scope.isEmpty && !it.projectID.isEmpty ? s + " · " + projectName(it.projectID) : s
+        let s = it.fromOperator ? "from Operator" : it.source, p = model.scope.isEmpty && !it.projectID.isEmpty ? name(it.projectID) : ""
+        return [s, p == s ? "" : p].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func groupHeader(_ g: FeedModel.Group) -> some View {
         let (label, tone): (String, Color) = switch g.kind {
-        case .looks: ("NEEDS A LOOK", .sbRed)
-        case .pinned: ("PINNED", .sbAccent)
-        case .day: (Self.dayLabel(g.day, now: now), .secondary)
+        case .looks: ("Needs a look", .sbRed)
+        case .pinned: ("Pinned", .sbAccent)
+        case .day: (Self.dayLabel(g.day, now: model.now), .secondary)
         }
         return HStack(spacing: 8) {
-            Text(label).font(.caption2.weight(.semibold)).tracking(0.8).foregroundStyle(tone)
+            Text(label).font(.caption.weight(.medium)).foregroundStyle(tone)
             VStack { Divider() }
-            Text("\(g.items.count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            Text("\(g.items.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
+        .padding(.top, g.kind == .looks ? 2 : 8).padding(.bottom, 2)
     }
 
     static func dayLabel(_ day: Date, now: Date, calendar: Calendar = .current) -> String {
-        if calendar.isDate(day, inSameDayAs: now) { return "TODAY" }
-        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: y) { return "YESTERDAY" }
-        return day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)).uppercased()
-    }
-
-    private var empty: some View {
-        VStack(spacing: 8) {
-            SoftIcon(symbol: "newspaper", color: .sbAccent, size: 38)
-            Text(feed.unreadOnly ? "Nothing unread" : "Nothing posted yet").font(.callout.weight(.medium))
-            Text("Your agents and automations post here: a morning digest, a list of what to look at, a reminder. Ask one to “post the repo digest to the feed”.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Ask in your chat") {
-                    store.showDashboard = false
-                    let cur = store.currentProjectID ?? ""
-                    if let p = cur.isEmpty ? store.projects.first?.id : cur,
-                       let main = store.mainChat(of: p) { store.openChat(main.id) }
-                }
-                Button("Automations") { store.showDashboard = false; store.showAutomations = true }
-            }
-            .controlSize(.small)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 24).padding(.horizontal, 12)
-    }
-
-    private func note(symbol: String, title: String, text: String) -> some View {
-        VStack(spacing: 8) {
-            SoftIcon(symbol: symbol, color: .secondary, size: 38)
-            Text(title).font(.callout.weight(.medium))
-            Text(text).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 28).padding(.horizontal, 12)
-    }
-
-    private var placeholderRow: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 6).fill(.quaternary).frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 6) {
-                RoundedRectangle(cornerRadius: 3).fill(.quaternary).frame(width: 180, height: 10)
-                RoundedRectangle(cornerRadius: 3).fill(.quaternary.opacity(0.6)).frame(height: 8)
-                RoundedRectangle(cornerRadius: 3).fill(.quaternary.opacity(0.6)).frame(width: 220, height: 8)
-            }
-        }
-        .padding(10)
-        .accessibilityHidden(true)
+        if calendar.isDate(day, inSameDayAs: now) { return "Today" }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: y) { return "Yesterday" }
+        return day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
     }
 }
 
@@ -179,11 +122,11 @@ struct FeedRow: View {
 
     var body: some View {
         let unread = !item.read
-        let tone = FeedCard.tint(item.kind)
+        let tone = FeedColumn.tint(item.kind)
         HStack(alignment: .top, spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6).fill(tone.opacity(unread ? 0.16 : 0.08))
-                Image(systemName: item.fromOperator ? "headphones" : FeedCard.icon(item.kind))
+                Image(systemName: item.fromOperator ? "headset" : FeedColumn.icon(item.kind))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(unread ? tone : .secondary)
             }
@@ -242,7 +185,7 @@ struct FeedRow: View {
                 }
                 if link {
                     Button {
-                        if !item.artifact.isEmpty { store.showDashboard = false; store.openArtifact(item.artifact, fromLink: true) }
+                        if !item.artifact.isEmpty { store.selectProjectBehind(item.projectID); store.openArtifact(item.artifact) }
                         else if let u = URL(string: item.url) { store.openLink(u) }
                     } label: {
                         Label(item.artifact.isEmpty ? "Open the link" : "Open the report",

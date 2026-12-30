@@ -7,8 +7,9 @@ enum Fmt {
     static func bytes(_ n: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
-    /// Tokens as the desktop shows them: 950, 12k, 1.2M.
+    /// Tokens as the desktop shows them: 950, 12k, 1.2M, 1.25B.
     static func tokens(_ n: Int64) -> String {
+        if n >= 999_500_000 { return String(format: "%.2fB", Double(n) / 1e9) }
         if n >= 999_500 { return String(format: "%.1fM", Double(n) / 1e6) }
         if n >= 1000 { return "\(Int((Double(n) / 1e3).rounded()))k" }
         return "\(n)"

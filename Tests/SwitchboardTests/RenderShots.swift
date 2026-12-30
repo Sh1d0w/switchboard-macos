@@ -56,6 +56,45 @@ import Testing
         chat.close()
     }
 
+    @Test(.enabled(if: dir != nil)) func pictureViewer() async throws {
+        _ = NSApplication.shared
+        func shot(_ name: String, _ v: some View, _ size: CGSize = CGSize(width: 1000, height: 700), then: () -> Void = {}) async throws {
+            let win = NSWindow(contentRect: CGRect(origin: CGPoint(x: -4000, y: -4000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            let h = NSHostingView(rootView: v.environment(AppStore.shared).frame(width: size.width, height: size.height).background(.white))
+            win.contentView = h
+            win.orderBack(nil)
+            try await Task.sleep(for: .milliseconds(600))
+            then()
+            try await Task.sleep(for: .milliseconds(300))
+            let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.translateBy(x: 0, y: size.height); c.scaleBy(x: 1, y: -1)  // (the hosting view counts from the top)
+            h.layer?.render(in: c)
+            try NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: Self.dir!).appendingPathComponent(name + ".png"))
+            win.close()
+        }
+        let page = VStack(alignment: .leading, spacing: 8) { ForEach(0..<120, id: \.self) { Text("Line \($0 + 1): what this page says here, at its own size.").font(.system(size: 22)) } }
+            .padding(30).frame(width: 1000).background(.white)
+        let r = ImageRenderer(content: page)
+        let png = NSBitmapImageRep(cgImage: r.cgImage!).representation(using: .png, properties: [:])!
+        let m = LightboxModel.shared
+        let one = LightboxItem(sha: "", name: "a-long-page.png", mime: "image/png", caption: "What the page says after the change.", data: png, key: "a")
+        m.open([one, LightboxItem(sha: "", name: "broken.png", mime: "image/png", caption: "", data: Data("x".utf8), key: "b")], at: 0)
+        try await shot("viewer-fit", LightboxView())
+        try await shot("viewer-actual", LightboxView()) { _ = m.key(18, "1") }
+        try await shot("viewer-end", LightboxView()) { _ = m.key(18, "1"); _ = m.key(119, "") }
+        m.step(1)
+        try await shot("viewer-error", LightboxView())
+        m.close()
+        try await shot("video-progress", HStack(spacing: 40) {
+            VideoProgress(received: 1_258_291, total: 5_138_022)
+            VideoProgress(received: 1 << 20, total: 40 << 20, text: "Loading the preview · 1.0 of 40.0 MB", ring: 44)
+            VideoProgress(received: 0, total: 0)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(.gray), CGSize(width: 700, height: 200))
+    }
+
     @Test(.enabled(if: dir != nil)) func mediaGroup() {
         _ = NSApplication.shared
         let sha = String(repeating: "b", count: 64)

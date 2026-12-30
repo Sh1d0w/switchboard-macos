@@ -12,7 +12,6 @@ struct SecurityPane: View {
     @State private var busy = false
     @State private var askSignOut = false
     @State private var signOutNetwork = ""
-    @State private var askEnforce = false
     @State private var rotated: (machine: String, token: String)? = nil
     @State private var vaultNote = ""
     @State private var renaming: String? = nil
@@ -49,11 +48,6 @@ struct SecurityPane: View {
                             : "Sign out? The server revokes this device's token.", isPresented: $askSignOut) {
             Button("Sign Out", role: .destructive) { signOut() }
         }
-        .confirmationDialog("End the grace now?", isPresented: $askEnforce) {
-            Button("Enforce Now", role: .destructive) { Task { await sec.enforce(); await sec.loadOwnerData() } }
-        } message: {
-            Text("Every request must come from a paired device.")
-        }
         .alert("The server couldn't be reached", isPresented: Binding(get: { !signOutNetwork.isEmpty }, set: { if !$0 { signOutNetwork = "" } })) {
             Button("Forget on This Device Only", role: .destructive) { sec.forgetHere() }
             Button("Cancel", role: .cancel) {}
@@ -66,35 +60,28 @@ struct SecurityPane: View {
 
     private var modeSection: some View {
         let s = sec.state
-        let days = s.graceUntil > 0 ? max(0, Int((Double(s.graceUntil - store.serverNow) / 86_400_000).rounded(.up))) : 0
         return Section {
             LabeledContent("This server") {
                 switch s.mode {
                 case "enforced": Label("Enforced", systemImage: "lock.shield.fill").foregroundStyle(.sbGreen)
-                case "grace": Label(s.graceExpired ? "Grace period — past its planned end, not enforced yet" : "Grace period — \(days) day\(days == 1 ? "" : "s") left",
-                                    systemImage: "shield.lefthalf.filled").foregroundStyle(.sbOrange)
-                case "optional": Label("Optional — not claimed yet", systemImage: "shield").foregroundStyle(.sbOrange)
                 case "locked": Label("Locked — no device yet", systemImage: "lock.fill")
+                case "grace", "optional": Label("Being phased out: update the server", systemImage: "shield.lefthalf.filled").foregroundStyle(.sbOrange)
                 default: Label("No device auth", systemImage: "shield.slash").foregroundStyle(.secondary)
                 }
             }
-            Text(Self.modeText(s, until: s.graceUntil > 0 ? Fmt.when(s.graceUntil) : ""))
+            Text(Self.modeText(s))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if s.checks {
                 Text("The riskiest changes wait for a confirmation: the bootstrap secret, or a card another Owner device answers. A card pops up on the other Owner devices at once; this device never answers its own.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if sec.isOwner && (s.mode == "grace" || s.mode == "optional") {
-                LabeledContent("End the grace") { Button("Enforce Now") { askEnforce = true } }
-            }
         } header: { Text("Security") }
     }
 
-    static func modeText(_ s: SecurityState, until: String) -> String {
+    static func modeText(_ s: SecurityState) -> String {
         switch s.mode {
         case "enforced": return "Every device that talks to this server is paired; the routes that hand over the server or its secrets need an Owner, and the riskiest a confirmation."
-        case "grace": return "Devices that haven't paired are still served. The planned end is \(until.isEmpty ? "not set" : until) — the grace ends only when an Owner enforces it, not by the date passing."
-        case "optional": return "Unpaired requests are served and logged, until the server is claimed — then a 14-day grace starts."
+        case "grace", "optional": return "This older server still answers devices that haven't paired. A newer one serves paired devices only: update it in Settings → Server."
         case "locked": return "The server answers nothing until its first device claims it with the bootstrap secret."
         default: return "This server doesn't check devices — update it to use device security."
         }

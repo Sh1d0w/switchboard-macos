@@ -1,84 +1,176 @@
 import SwiftUI
 
+/// The Dashboard, Operator and Automations, then the projects (closed until opened with their
+/// chevron); what's wrong or due is a line at the foot, only while it lasts.
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.openSettings) private var openSettings
+
+    enum Entry { static let dashboard = "e:dashboard", op = "e:operator" }
 
     var body: some View {
         let tree = store.sidebar()
-        List(selection: Binding(get: { store.showDashboard || store.showOperator ? nil : store.openThreadID }, set: { id in
-            if let id {
-                if id.hasPrefix("p:") { store.openProject(String(id.dropFirst(2))) } else if store.threads[id] != nil { store.openChat(id) }
-            }
+        List(selection: Binding(get: {
+            store.showDashboard ? Entry.dashboard : store.showOperator ? Entry.op : store.showsWork ? nil : store.openThreadID
+        }, set: { id in
+            guard let id else { return }
+            if id == Entry.dashboard { store.showDashboard = true }
+            else if id == Entry.op { store.showOperator = true }
+            else if id.hasPrefix("p:") { store.openProject(String(id.dropFirst(2))) }
+            else if store.threads[id] != nil { store.openChat(id) }
         })) {
-            ForEach(tree) { sp in
-                ProjectSection(sp: sp)
+            Section {
+                EntryRow(title: "Dashboard", symbol: "square.grid.2x2", badge: store.needsCount).tag(Entry.dashboard)
+                    .help(store.needsCount == 0 ? "Every project at a glance (⇧⌘H)" : "\(store.needsCount == 1 ? "1 needs you" : "\(store.needsCount) need you") (⌘I)")
+                if store.op.supported {
+                    EntryRow(title: "Operator", symbol: "headset", badge: store.op.waiting, busy: store.op.anyRunning).tag(Entry.op)
+                        .help(store.op.waiting > 0 ? "\(store.op.waiting == 1 ? "1 change waits" : "\(store.op.waiting) changes wait") for you (⇧⌘O)"
+                                                   : "Ask the server's assistant about agents, models and machines (⇧⌘O)")
+                }
+                EntryRow(title: "Automations", symbol: "calendar.badge.clock", badge: store.automations.filter { $0.raw["failing"].bool }.count,
+                         busy: store.automations.contains { !$0.raw["running_thread"].string.isEmpty })
+                    .contentShape(Rectangle())
+                    .onTapGesture { store.showAutomations = true }
+                    .accessibilityAddTraits(.isButton).accessibilityAction { store.showAutomations = true }
+                    .help("Automations (⇧⌘T)")
+            }
+            Section {
+                ForEach(tree) { sp in ProjectSection(sp: sp) }
+                if tree.isEmpty && store.everLoaded { Text("No projects yet").foregroundStyle(.secondary) }
+            } header: {
+                HStack {
+                    Text("Projects")
+                    Spacer()
+                    Button { store.showNewProject = true } label: { Image(systemName: "plus") }
+                        .buttonStyle(.borderless).help("New project (⌘N)").accessibilityLabel("New project")
+                }
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) { footer }
-        .overlay {
-            if tree.isEmpty && store.everLoaded {
-                ContentUnavailableView {
-                    Label("No projects", systemImage: "folder")
-                } actions: {
-                    Button("New Project…") { store.showNewProject = true }
-                }
+        .safeAreaInset(edge: .bottom) { SidebarFoot() }
+    }
+}
+
+private struct EntryRow: View {
+    let title: String
+    let symbol: String
+    var badge = 0
+    var busy = false
+    var body: some View {
+        HStack(spacing: 8) {
+            Label(title, systemImage: symbol).lineLimit(1)
+            Spacer(minLength: 4)
+            if busy && badge == 0 { ProgressView().controlSize(.mini).accessibilityLabel("At work") }
+            if badge > 0 { CountBadge(count: badge, color: .sbRed) }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One thing that is wrong or due, said at the sidebar's foot while it lasts.
+struct SidebarLine: Identifiable, Equatable {
+    enum Tone { case bad, warn, info }
+    var id: String
+    var symbol: String
+    var tone: Tone
+    var text: String
+    var tip = ""
+    /// The Settings pane where it's settled.
+    var pane: String
+
+    /// A reading that is too high: the processor or memory over 90% used.
+    static func tooMuch(_ u: JSON) -> Bool {
+        u["cpu"]["percent"].double >= 90 || (u["memory"]["total"].double > 0 && u["memory"]["used"].double / u["memory"]["total"].double >= 0.9)
+    }
+
+    /// `loads`: how many readings in a row were too high, by machine.
+    static func machines(_ list: [Machine], loads: [String: Int], now: Int64) -> [SidebarLine] {
+        list.compactMap { m in
+            let name = m.id == "local" ? "The server" : m.displayName
+            func line(_ tone: Tone, _ text: String, _ tip: String = "") -> SidebarLine {
+                SidebarLine(id: "m/" + m.id, symbol: "server.rack", tone: tone, text: "\(name) \(text)", tip: tip, pane: "machines")
             }
+            let o = m.raw["outdated"], reason = o["reason"].string
+            if !o.object.isEmpty {
+                if !o["self_update"].bool { return line(.bad, "is outdated", "Update it by hand" + (reason.isEmpty ? "" : ": " + reason)) }
+                return reason.isEmpty ? line(.warn, "is updating itself") : line(.bad, "is waiting for its update", reason)
+            }
+            if !m.online {
+                let ago = m.lastSeen > 0 ? Steps.ago(m.lastSeen, now: now) : ""
+                return line(.bad, "is offline", m.lastSeen > 0 ? "Last seen \(ago.isEmpty ? "just now" : ago + " ago")" : "")
+            }
+            let disk = m.raw["disk"]
+            if disk["low"].bool {
+                return line(.warn, "is low on disk", "\(ByteCountFormatter.string(fromByteCount: Int64(disk["free"].double), countStyle: .file)) free; new chats start on other machines")
+            }
+            if (loads[m.id] ?? 0) >= 2 { return line(.warn, "is overloaded", "Its processor or memory is over 90% used") }
+            let running = m.raw["running"].int
+            if m.capacity > 0 && running >= m.capacity { return line(.warn, "is full", "\(running) of \(m.capacity) chats; new ones prefer other machines") }
+            return nil
         }
     }
 
-    private var footer: some View {
-        VStack(spacing: 6) {
-            if serverUpdateOffered {
-                Button { store.settingsPane = "server"; openSettings() } label: {
-                    Label("Server update available", systemImage: "arrow.down.circle").frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.borderless)
-            }
-            HStack(spacing: 8) {
-                Button { store.showNewProject = true } label: {
-                    Label("New Project", systemImage: "plus").font(.callout.weight(.medium))
-                }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-                .help("New project (⌘N)")
-                Spacer()
-                if !store.inbox.isEmpty {
-                    Button { store.showInbox = true } label: {
-                        StatusCapsule(text: store.inbox.count == 1 ? "1 needs you" : "\(store.inbox.count) need you",
-                                      color: .sbRed, symbol: "bell.fill", filled: true)
+    @MainActor static func all(_ store: AppStore) -> [SidebarLine] {
+        guard store.everLoaded else { return [] }
+        guard store.connected else {  // (that alone: the rest is from before)
+            return [SidebarLine(id: "connection", symbol: "bolt.horizontal.circle", tone: .bad, text: "Not connected, trying again", tip: store.connectionError, pane: "server")]
+        }
+        var out = machines(store.machines, loads: store.machineLoads, now: Int64(Date().timeIntervalSince1970 * 1000))
+        let warning = store.backup["warning"].string
+        if !warning.isEmpty {
+            out.append(SidebarLine(id: "backup", symbol: "exclamationmark.triangle", tone: .warn,
+                                   text: store.backup["settings"]["paused"].bool ? "Backups are paused" : "Backups need attention", tip: warning, pane: "backups"))
+        }
+        if ServerUpdate.offer(store) == .update {
+            out.append(SidebarLine(id: "update", symbol: "arrow.down.circle", tone: .info, text: "Update the server to \(ReleasePin.version)", pane: "server"))
+        }
+        return out
+    }
+}
+
+private struct SidebarFoot: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(SidebarLine.all(store)) { l in
+                Button { store.settingsPane = l.pane; openSettings() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: l.symbol).foregroundStyle(l.tone == .bad ? Color.sbRed : l.tone == .warn ? .sbOrange : .sbAccent).frame(width: 16)
+                        Text(l.text).lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .help("Open Needs You (⌘I)")
+                    .font(.callout).padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
                 }
-                Image(systemName: store.connected ? "dot.radiowaves.left.and.right" : "bolt.horizontal.circle")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(store.connected ? Color.sbGreen : Color.sbRed)
-                    .symbolEffect(.pulse, options: .nonRepeating, value: store.connected)
-                    .help(store.connected ? "Connected to \(store.serverURL ?? "")" : store.connectionError)
-                    .accessibilityLabel(store.connected ? "Connected" : "Disconnected: \(store.connectionError)")
+                .buttonStyle(.plain).help(l.tip)
+            }
+            Button { openSettings() } label: {
+                HStack(spacing: 8) { Image(systemName: "gearshape").frame(width: 16); Text("Settings"); Spacer(minLength: 0) }
+                    .padding(.horizontal, 8).padding(.vertical, 5).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Settings (⌘,)")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        // overloaded is this app's own reading, once a minute
+        .task(id: store.connected) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                if Task.isCancelled { return }
+                if store.connected, NSApp.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) { await store.readLoads() }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
     }
-
-    private var serverUpdateOffered: Bool { ServerUpdate.offer(store) == .update }
 }
 
 struct ProjectSection: View {
     @Environment(AppStore.self) private var store
     let sp: SidebarProject
-    @State private var showArchived = false
-    @State private var archiveQuery = ""
-    @State private var confirmDeleteArchived = false
 
     var body: some View {
-        let expanded = Binding(
-            get: { !store.collapsed.contains(sp.id) || store.currentProjectID == sp.id },
-            set: { open in
-                if open { store.collapsed.remove(sp.id) } else { store.collapsed.insert(sp.id) }
-                Prefs.collapsed = Array(store.collapsed)
-            })
+        let expanded = Binding(get: { store.expanded.contains(sp.id) }, set: { open in
+            if open { store.expanded.insert(sp.id) } else { store.expanded.remove(sp.id) }
+            Prefs.expanded = store.expanded.sorted()
+        })
         // Flat rows rather than an outline: the chevron sits on the row's trailing edge, as in
         // Mail and Finder, instead of pressed against the project's monogram.
         ProjectRow(sp: sp, expanded: expanded)
@@ -94,27 +186,7 @@ struct ProjectSection: View {
                         .tag(t.id)
                 }
             }
-            if !sp.archived.isEmpty {
-                ArchivedRow(count: sp.archived.count, open: $showArchived) { confirmDeleteArchived = true }
-                    .sheet(isPresented: $confirmDeleteArchived) {
-                        DeleteArchivedSheet(projectID: sp.id, count: sp.archived.count)
-                    }
-                if showArchived {
-                    TextField("Search archived", text: $archiveQuery)
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.small)
-                        .padding(.leading, SidebarIndent.child)
-                    ForEach(archivedMatches) { t in
-                        ChatRow(thread: t, depth: 1, muted: true).tag(t.id)
-                    }
-                }
-            }
         }
-    }
-
-    private var archivedMatches: [ChatThread] {
-        let q = archiveQuery.lowercased()
-        return Array(sp.archived.filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.role.lowercased().contains(q) }.prefix(50))
     }
 }
 
@@ -146,7 +218,6 @@ struct ProjectRow: View {
     @Environment(AppStore.self) private var store
     let sp: SidebarProject
     @Binding var expanded: Bool
-    @State private var hover = false
 
     var body: some View {
         let current = store.currentProjectID == sp.id
@@ -154,8 +225,9 @@ struct ProjectRow: View {
         HStack(spacing: 8) {
             Monogram(name: sp.project.name, size: 22)
             Text(sp.project.name)
-                .fontWeight(current || unread ? .semibold : .regular)
+                .fontWeight(current ? .semibold : .regular)
                 .lineLimit(1)
+            if unread { Circle().fill(Color.sbAccent).frame(width: 7, height: 7).accessibilityLabel("Unread") }
             Spacer(minLength: 4)
             if sp.needs > 0 {
                 CountBadge(count: sp.needs, color: .sbRed).help("\(sp.needs) need you")
@@ -164,51 +236,22 @@ struct ProjectRow: View {
             } else if let m = sp.main {
                 StateGlyph(state: store.stateOf(m))
             }
-            // (the open project can't fold: its chat is showing)
-            if !sp.rows.isEmpty || !sp.archived.isEmpty, !current {
+            if !sp.rows.isEmpty {
                 SidebarChevron(expanded: $expanded)
-                    .opacity(hover || !expanded ? 1 : 0)
             }
         }
         .padding(.vertical, 2)
-        .onHover { hover = $0 }
         .contentShape(Rectangle())
         .onTapGesture { store.openProject(sp.id) }
         .contextMenu {
             Button("Open") { store.openProject(sp.id) }
+            Button("Archived Chats…") { store.openArchived(sp.id) }
+            Divider()
             Button("Project Settings…") { store.projectSettingsFor = sp.project }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(sp.project.name)\(sp.needs > 0 ? ", \(sp.needs) need you" : "")\(sp.working > 0 ? ", \(sp.working) working" : "")")
         .accessibilityAction(named: expanded ? "Collapse" : "Expand") { expanded.toggle() }
-    }
-}
-
-/// "Archived · N" under a project's chats: opens the archived ones, with a search and a
-/// delete for them all.
-struct ArchivedRow: View {
-    let count: Int
-    @Binding var open: Bool
-    let onDelete: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "archivebox").foregroundStyle(.secondary).frame(width: 14)
-            Text("Archived · \(count)").foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            if hover {
-                Button(action: onDelete) { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .help("Delete archived chats…")
-                    .accessibilityLabel("Delete archived chats")
-            }
-            SidebarChevron(expanded: $open)
-        }
-        .padding(.leading, SidebarIndent.child)
-        .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.snappy(duration: 0.2)) { open.toggle() } }
-        .onHover { hover = $0 }
     }
 }
 
@@ -437,39 +480,5 @@ struct StateGlyph: View {
         .font(.system(size: 12))
         .frame(width: 14, height: 14)
         .accessibilityLabel(state.word)
-    }
-}
-
-struct DeleteArchivedSheet: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let projectID: String
-    let count: Int
-    @State private var days = 90
-    @State private var armed = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Delete archived chats").font(.headline)
-            Picker("", selection: $days) {
-                Text("All archived chats (\(count))").tag(0)
-                Text("Archived more than 7 days ago").tag(7)
-                Text("Archived more than 30 days ago").tag(30)
-                Text("Archived more than 90 days ago").tag(90)
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
-            Text("Their agents, branches, transcripts, workspaces and their own attachments go. Pushed branches, pull requests and memory stay. Working chats are left alone.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(armed ? "Delete for Good?" : "Delete", role: .destructive) {
-                    if armed { store.deleteArchived(projectID: projectID, olderThanDays: days); dismiss() } else { armed = true }
-                }
-                .buttonStyle(.borderedProminent).tint(.sbRed)
-            }
-        }
-        .padding(24).frame(width: 440)
     }
 }

@@ -12,6 +12,8 @@ struct LinkText: NSViewRepresentable {
     var size: CGFloat = NSFont.systemFontSize
     var weight: NSFont.Weight = .regular
     var secondary = false
+    /// Whose text it is ("": the open project's): an artifact opens among that project's.
+    var project = ""
 
     static func hasLinks(_ a: AttributedString) -> Bool { a.runs.contains { $0.link != nil } }
 
@@ -32,6 +34,7 @@ struct LinkText: NSViewRepresentable {
     }
 
     func updateNSView(_ v: SwatchTextView, context: Context) {
+        context.coordinator.project = project
         let s = Self.convert(text, size: size, weight: weight, secondary: secondary)
         if v.textStorage?.isEqual(to: s) != true { v.textStorage?.setAttributedString(s) }
     }
@@ -48,9 +51,15 @@ struct LinkText: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
+        var project = ""
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
             let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
-            if let url { MainActor.assumeIsolated { AppStore.shared.openLink(url) } }
+            if let url {
+                MainActor.assumeIsolated {
+                    if url.scheme?.lowercased() == "artifact" { AppStore.shared.selectProjectBehind(project) }
+                    AppStore.shared.openLink(url)
+                }
+            }
             return true  // handled: never the system's default
         }
     }

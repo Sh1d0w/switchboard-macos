@@ -6,71 +6,6 @@ enum DockPills {
     enum Tint: Equatable { case none, green, yellow, red, purple }
     struct Glyph: Equatable { var symbol: String; var tint: Tint }
 
-    // MARK: Changes
-
-    struct ChangesLook: Equatable {
-        var files: Int? = nil  // nil: plain "Changes"
-        var added = 0
-        var deleted = 0
-        var lines = false  // +/− shown (not all binary)
-        var warn = false
-        var drafts = 0
-        var dimmed = false
-        var tip = ""
-    }
-
-    static func changes(repos: [JSON], error: String, known: Bool, readAt: Date?, drafts: Int, working: Bool) -> ChangesLook {
-        var l = ChangesLook(drafts: drafts)
-        let ok = repos.filter { $0["error"].string.isEmpty }
-        let files = ok.flatMap { $0["files"].array }
-        let others = repos.map { $0["error"].string }.filter { !$0.isEmpty && $0 != "Nothing committed yet." }
-        func numbers(_ fs: [JSON]) -> (Int, Int, Int, Bool) {
-            (fs.count, fs.reduce(0) { $0 + max(0, $1["added"].int) }, fs.reduce(0) { $0 + max(0, $1["deleted"].int) },
-             !fs.allSatisfy { $0["added"].int < 0 })
-        }
-        func words(_ n: (Int, Int, Int, Bool)) -> String {
-            "\(n.0 == 1 ? "1 file" : "\(n.0) files")" + (n.3 ? " +\(n.1) \u{2212}\(n.2)" : "")
-        }
-        var lines: [String] = []
-        if !files.isEmpty {
-            let n = numbers(files)
-            l.files = n.0; l.added = n.1; l.deleted = n.2; l.lines = n.3
-            lines.append("Changes: " + words(n))
-            if repos.count > 1 {
-                for r in ok where !r["files"].array.isEmpty { lines.append("\(r["repo"].string): " + words(numbers(r["files"].array))) }
-            }
-            if !others.isEmpty { l.warn = true; lines.append(contentsOf: others) }
-        } else if !others.isEmpty {
-            l.warn = true
-            lines.append("Changes: " + others.joined(separator: " "))
-        } else if known && error.isEmpty {
-            l.dimmed = true
-            if repos.isEmpty { lines.append("This project has no repositories, or the chat hasn't started yet.") }
-            else if repos.allSatisfy({ $0["error"].string == "Nothing committed yet." }) {
-                lines.append("Nothing committed yet. Changes show here once the agent commits on its branch.")
-            } else {
-                let base = repos.first?["base"].string ?? ""
-                lines.append("No changes compared with \(base.isEmpty ? "the default branch" : base).")
-            }
-        } else if !known {
-            lines.append("Changes")
-        }
-        if !error.isEmpty {
-            l.warn = true; l.dimmed = false
-            if repos.isEmpty {
-                lines = ["Changes: couldn't read them. \(error)"]
-            } else {
-                let at = readAt.map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
-                lines.insert("Couldn't read the changes again: \(error). As read at \(at):", at: 0)
-            }
-        }
-        if drafts > 0 { lines.append(drafts == 1 ? "1 comment in your review, not sent yet" : "\(drafts) comments in your review, not sent yet") }
-        if working { lines.append("Updated after each turn.") }
-        lines.append("(⇧⌘D)")
-        l.tip = lines.joined(separator: "\n")
-        return l
-    }
-
     // MARK: Pull requests
 
     struct PullsLook: Equatable {
@@ -82,6 +17,16 @@ enum DockPills {
         var glyph: Glyph? = nil
         var dimmed = false
         var tip = ""
+        /// Review comments not sent yet.
+        var drafts = 0
+
+        func with(drafts n: Int) -> PullsLook {
+            guard n > 0 else { return self }
+            var l = self
+            l.drafts = n; l.dimmed = false
+            l.tip += n == 1 ? "\n1 comment not sent" : "\n\(n) comments not sent"
+            return l
+        }
     }
 
     static func glyph(_ p: PullRequest) -> Glyph? {

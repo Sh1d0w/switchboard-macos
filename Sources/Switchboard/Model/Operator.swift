@@ -1,7 +1,7 @@
 import Foundation
 
 // Operator, the server's own assistant (switchboard-core: docs/site/reference/operator.md;
-// OPS-001..006): its deep links, its text with no way out of the app, and its transcript's rows.
+// OPS-001..010): its deep links, its text with no way out of the app, and its transcript's rows.
 
 enum OperatorLinks {
     /// A `switchboard:` deep link, in the exact forms the server keeps.
@@ -67,12 +67,26 @@ enum OperatorLinks {
                 guard items.count == 1, items[0].hasPrefix("text=") else { return nil }
                 let v = String(items[0].dropFirst(5)).replacingOccurrences(of: "+", with: " ")
                 guard let t = v.removingPercentEncoding else { return nil }
-                text = t
+                text = visible(t)
             }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return DeepLink(kind: .draft, id: parts[1], text: text, href: href)
         default:
             return nil
         }
+    }
+
+    /// A draft's text is what the user reads before sending: nothing that hides or reorders it comes
+    /// with it (control characters but a line break and a tab, the direction marks, overrides and isolates).
+    private static func visible(_ t: String) -> String {
+        var out = String.UnicodeScalarView()
+        for u in t.unicodeScalars {
+            let v = u.value
+            let control = (u.properties.generalCategory == .control && u != "\n" && u != "\t")
+                || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v) || v == 0x200E || v == 0x200F || v == 0x061C
+            if !control { out.append(u) }
+        }
+        return String(out)
     }
 
     /// Operator's markdown with no way out of the app: a link to anything but a deep link is its
@@ -128,16 +142,19 @@ enum OperatorLinks {
 
 /// One row of an Operator conversation.
 struct OpRow: Identifiable, Equatable {
-    enum Kind: Equatable { case user, assistant, reasoning, steps, note, error, proposal, health, post }
+    enum Kind: Equatable { case user, assistant, reasoning, steps, note, error, proposal, health, post, news }
     var id: String
     var kind: Kind
     var text = ""
     var streaming = false
     var steps: [Step] = []
     var meta: JSON = .null
+    /// the user's files (a user row's)
+    var files: [JSON] = []
     var ts: Int64 = 0
 
-    struct Step: Equatable { var id: String; var title: String; var status: String }
+    /// `output`: why it failed (a failed one's only: a file that can't be read says so here).
+    struct Step: Equatable { var id: String; var title: String; var status: String; var output = "" }
 }
 
 enum OperatorTranscript {
@@ -145,13 +162,22 @@ enum OperatorTranscript {
     /// file, a pull request, an approval) can be made by Operator's stream.
     static let rowTypes: Set<String> = ["user_message", "run_started", "assistant_delta", "assistant_text", "reasoning_delta",
                                         "reasoning", "tool_progress", "tool_call", "run_finished", "error",
-                                        "op_proposal", "op_health", "op_feed_post"]
+                                        "attachment_preview", "op_proposal", "op_health", "op_feed_post", "op_news"]
+
+    /// A message's files with the fields their cards use alone; one without a blob's id isn't a file.
+    static func files(_ p: JSON) -> [JSON] {
+        p["attachments"].array.compactMap { f in
+            guard APIClient.validSha(f["sha"].string) else { return nil }
+            return .object(f.object.filter { ["sha", "name", "mime", "size", "w", "h", "preview"].contains($0.key) })
+        }
+    }
 
     /// The rows of stored events, then the live ones (deltas, steps under way) on top.
     static func build(_ events: [StreamEvent], live: [StreamEvent] = [], running: Bool = false) -> [OpRow] {
         var rows: [OpRow] = []
         var proposals: [String: Int] = [:]
         var texts: Set<String> = []
+        var previews: [String: JSON] = [:]
         var thoughts: Set<String> = []  // reasoning stored: its live deltas are in it already
         func lastSteps() -> Int? {
             guard let i = rows.indices.last, rows[i].kind == .steps else { return nil }
@@ -159,7 +185,8 @@ enum OperatorTranscript {
         }
         func step(_ p: JSON, done: Bool) {
             let s = OpRow.Step(id: p["id"].string, title: Self.clean(p["title"].string),
-                               status: done ? (p["status"].string == "failed" ? "failed" : "completed") : "running")
+                               status: done ? (p["status"].string == "failed" ? "failed" : "completed") : "running",
+                               output: done && p["status"].string == "failed" ? Self.clean(p["output"].string) : "")
             if let i = lastSteps() {
                 if let j = rows[i].steps.firstIndex(where: { $0.id == s.id && !s.id.isEmpty }) { rows[i].steps[j] = s }
                 else { rows[i].steps.append(s) }
@@ -171,7 +198,8 @@ enum OperatorTranscript {
             let p = e.payload
             switch e.type {
             case "user_message":
-                rows.append(OpRow(id: "u\(e.id)-\(rows.count)", kind: .user, text: p["text"].string, ts: e.ts))
+                rows.append(OpRow(id: "u\(e.id)-\(rows.count)", kind: .user, text: p["text"].string, files: Self.files(p), ts: e.ts))
+            case "attachment_preview": previews[p["sha"].string] = p["preview"]
             case "assistant_delta":
                 let mid = p["message_id"].string
                 if texts.contains(mid) { break }
@@ -207,18 +235,8 @@ enum OperatorTranscript {
             case "tool_progress": step(p, done: false)
             case "tool_call": step(p, done: true)
             case "run_finished":
-                let note: String
-                switch p["reason"].string {
-                case "stopped": note = "Stopped."
-                case "cap": note = "Operator reached today's token cap."
-                case "error": note = "Operator's turn ended with an error."
-                case "restart": note = "The server restarted during this turn."
-                default: note = ""
-                }
-                let extra = p["note"].string
-                if !note.isEmpty || !extra.isEmpty {
-                    rows.append(OpRow(id: "f\(e.id)-\(rows.count)", kind: .note, text: [note, extra].filter { !$0.isEmpty }.joined(separator: " ")))
-                }
+                let note = endLine(p["reason"].string, note: Self.clean(p["note"].string))
+                if !note.isEmpty { rows.append(OpRow(id: "f\(e.id)-\(rows.count)", kind: .note, text: note)) }
             case "error":
                 rows.append(OpRow(id: "e\(e.id)-\(rows.count)", kind: .error, text: p["message"].string))
             case "op_proposal":
@@ -229,7 +247,18 @@ enum OperatorTranscript {
                 rows.append(OpRow(id: "h\(e.id)-\(rows.count)", kind: .health, meta: p))
             case "op_feed_post":
                 rows.append(OpRow(id: "post" + p["item_id"].string, kind: .post, text: p["title"].string, meta: p))
+            case "op_news":
+                rows.append(OpRow(id: "n\(e.id)-\(rows.count)", kind: .news, text: newsLine(p), meta: p))
             default: break
+            }
+        }
+        // a document's pages, ready after its message went
+        if !previews.isEmpty {
+            for i in rows.indices where !rows[i].files.isEmpty {
+                rows[i].files = rows[i].files.map { f in
+                    guard let pv = previews[f["sha"].string] else { return f }
+                    var o = f.object; o["preview"] = pv; return .object(o)
+                }
             }
         }
         // a step still under way once the turn is over: it ended with it
@@ -240,6 +269,70 @@ enum OperatorTranscript {
             for i in rows.indices where rows[i].streaming { rows[i].streaming = false }
         }
         return rows
+    }
+
+    /// Why a turn ended ("" its own end). At a limit the server says which (its minutes, the
+    /// context, the day's tokens): its reason alone.
+    static func endLine(_ reason: String, note: String) -> String {
+        let line: String
+        switch reason {
+        case "stopped": line = "Stopped"
+        case "cap": return note.isEmpty ? "Stopped at a limit" : note
+        case "restart": line = "Stopped: the server restarted"
+        case "error": line = "Stopped by an error"
+        default: return ""
+        }
+        return note.isEmpty ? line : line + " · " + note
+    }
+
+    /// What a followed chat came to: "Booking flow (Harbor Lights) finished".
+    static func newsLine(_ p: JSON) -> String {
+        let chat = clean(p["title"].string.isEmpty ? p["chat"].string : p["title"].string), project = clean(p["project_name"].string)
+        let what = ["finished": "finished", "failed": "failed", "stopped": "was stopped", "asks": "asks you something"][p["news"].string] ?? clean(p["news"].string)
+        let said = (project.isEmpty ? chat : "\(chat) (\(project))") + " " + what
+        return p["held"].bool ? said + " · Operator looks at it with your next message" : said
+    }
+
+    /// The Following line above the message box; "" when it follows none.
+    static func followingLine(_ conv: JSON) -> String {
+        let n = conv["following"].array.count
+        guard n > 0 else { return "" }
+        let line = n == 1 ? "Following 1 chat" : "Following \(n) chats"
+        return conv["following_paused"].bool ? line + " · paused: their news waits for your next message" : line
+    }
+
+    /// A followed chat's state as the app's chats show theirs.
+    static func followedState(_ s: String) -> AgentState? {
+        ["working": .working, "asks": .needs, "finished": .done, "failed": .error, "stopped": .stopped][s]
+    }
+
+    /// How a change shows: a text whole (the model's words, or a memory line), a new thing's field on
+    /// one line, or the red and green diff.
+    enum ChangeForm: Equatable { case text, line, diff }
+    static func changeForm(kind: String, _ c: JSON) -> ChangeForm {
+        // (an older server marks no text: a message's one change is it)
+        if c["text"].bool || (kind == "send_message" && c["field"].string == "text") { return .text }
+        let fresh = ["send_message", "start_chat", "answer_question", "create_automation", "run_automation", "edit_memory"].contains(kind)
+        return fresh && OperatorChangeCard.value(c["before"]).isEmpty ? .line : .diff
+    }
+
+    /// The context sizes to choose from: 0 (the default), then what the model takes, and the one set now.
+    static func contextSizes(_ settings: JSON) -> [Int] {
+        let most = settings["context_model"].int > 0 ? settings["context_model"].int : 1_000_000
+        var list = [32_000, 64_000, 100_000, 200_000, 500_000, 1_000_000].filter { $0 <= most }
+        let now = settings["context"].int
+        if now > 0 && !list.contains(now) { list.append(now) }
+        return [0] + list.sorted()
+    }
+
+    /// What never goes through Operator (it links to the place instead), by what it may propose here.
+    static func yours(_ proposable: [String]) -> [String] {
+        var out = ["Keys, tokens and passwords", "Connections, sign-ins and connected tools", "Env, secrets and setup scripts",
+                   "Loosening permissions, network access"]
+        if !proposable.contains("edit_automation") { out.append("Turning automations on or editing them") }
+        out.append(proposable.contains("start_chat") ? "Agents' requests for a permission"
+                   : proposable.contains("send_message") ? "Starting agents" : "Messaging or starting agents (it writes drafts)")
+        return out + ["Deleting, archiving and retention", "Updates and backups"]
     }
 
     /// A server-written line, as one line of plain text.
@@ -256,13 +349,16 @@ enum OperatorTranscript {
         let names = [
             "set_model_label": "A model's display name", "set_model_prices": "A model's prices",
             "set_model_context": "A model's context size", "set_project_models": "A project's models",
-            "set_project_effort": "A project's default effort", "set_project_advisor": "A project's advisor model",
+            "set_project_effort": "A project's default effort", "set_project_advisor": "A project's advisor model", "set_project_stage": "A project's stage agents",
             "set_project_resources": "A project's Docker, Android devices and browser",
             "set_project_machines": "Which machines a project's agents run on",
             "tighten_project_permissions": "Tighter project permissions", "set_machine_limits": "A machine's limits",
             "disable_automation": "Turning an automation off", "set_advisor_model": "The default advisor model",
             "stop_chat": "Stopping an agent", "restart_chat": "Restarting an agent", "retry_start": "Retrying an agent's start",
-            "send_message": "Sending a message to an agent",
+            "send_message": "Sending a message to an agent", "start_chat": "Starting a chat",
+            "answer_question": "Answering an agent's question", "mark_done": "Marking a chat done",
+            "create_automation": "Creating an automation", "edit_automation": "Editing an automation, or turning it on or off",
+            "run_automation": "Running an automation once", "edit_memory": "Editing a project's memory",
         ]
         if let n = names[k] { return n }
         var w = k.hasPrefix("set_") ? String(k.dropFirst(4)) : k

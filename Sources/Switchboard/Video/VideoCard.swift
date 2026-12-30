@@ -56,8 +56,8 @@ struct VideoCard: View {
             manifests.load(id, version: version)
         }
         .task(id: m?.poster.sha) {
-            guard let sha = m?.poster.sha, let c = store.client, let d = try? await BlobCache.shared.data(sha: sha, client: c) else { return }
-            poster = Media.strictImage(d)  // (a damaged poster is none: the card's fallback shows)
+            guard let sha = m?.poster.sha, let c = store.client else { return }
+            poster = await Pictures.poster(sha, client: c)  // (a damaged poster is none: the card's fallback shows)
         }
     }
 

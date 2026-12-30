@@ -17,6 +17,8 @@ struct PendingFile: Identifiable, Equatable {
     var preview: JSON = .null
     /// A large file's line while it goes (chunked: "Uploading… 34% · 412 MB of 1.2 GB · …"); "" a small one's.
     var note = ""
+    /// What the server said of it once there (Operator can't open it, or only in part).
+    var remark = ""
     var uploading: Bool { sha.isEmpty && error.isEmpty }
     var isPicture: Bool { ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].contains(mime) }
     static func == (a: PendingFile, b: PendingFile) -> Bool {

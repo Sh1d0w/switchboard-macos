@@ -70,9 +70,9 @@ enum PaletteLogic {
         add(has, p, "memory", "Memory", "book")
         add(has, p, "skills", "Skills", "wand.and.stars")
         add(true, p, "tools", "Connected tools", "powerplug")
+        add(true, p, "archived", "Archived chats", "archivebox")
         add(true, p, "project", "Project settings…", "gearshape")
         add(true, p, "coordinator", "Ask coordinator", "point.3.connected.trianglepath.dotted", "write in its chat")
-        add(has && !lean, c, "changes", "Changes", "plus.forwardslash.minus", "on the chat's branch")
         add(has && (t?.consult.isEmpty ?? true), c, "model", "Switch model…", "sparkles")
         add(has && store.op.supported, c, "operator", "Ask Operator about this chat", "headset")
         add(has && working, c, "stop", helper ? "Stop" : "Stop chat and its agents", "stop.fill", danger: true)
@@ -94,8 +94,8 @@ enum PaletteLogic {
         case "artifacts": panel(.artifacts)
         case "memory": panel(.memory)
         case "skills": panel(.skills)
-        case "changes": panel(.changes)
         case "tools": if let p = store.project(pid) { store.projectSettingsSection = .network; store.projectSettingsFor = p }
+        case "archived": store.openArchived(pid)
         case "project": if let p = store.project(pid) { store.projectSettingsFor = p }
         case "coordinator": if let m = store.mainChat(of: pid) { store.openChat(m.id) }
         case "model": store.showModelPicker = true
@@ -163,6 +163,9 @@ struct PaletteView: View {
                                 if i == 0 || rows[i - 1].group != r.group { header(r.group, rows: rows, all: all) }
                                 row(r, on: i == lit).id(r.id)  // (by the row's own id: an index would keep a filtered-out row's view)
                                     .onTapGesture { lit = i; choose(rows) }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(i == lit ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityAction { lit = i; choose(rows) }
                             }
                         }
                         .padding(.vertical, 6)

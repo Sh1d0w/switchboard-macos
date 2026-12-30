@@ -1,135 +1,35 @@
 import CryptoKit
 import Foundation
 
-/// A blob into a file, streamed (never all of it in memory), with progress, and resumed with
-/// `Range` after a drop: a video's review copy, poster or full-quality file (client contract,
-/// "Videos and review notes": "Playing"). Bytes come only from the server's own
-/// `/api/v1/blobs/<sha>` through the app's guarded client, and the file is checked against its
-/// hash before it's used.
+/// A blob into a file of the cache, streamed (never all of it in memory), with progress, and resumed
+/// with `Range` after a drop: a picture, a video, its poster, a document (client contract, "Blobs").
+/// Bytes come only from the server's own `/api/v1/blobs/<sha>` through the app's guarded client, and
+/// the file gets its name only once it matches its hash. A video plays from it meanwhile (BlobPlayer).
 enum BlobDownload {
     struct Failure: LocalizedError {
         var errorDescription: String?
-        init(_ s: String) { errorDescription = s }
+        /// What came isn't the file asked for: nothing of it may be used.
+        var damaged = false
+        init(_ s: String, damaged: Bool = false) { errorDescription = s; self.damaged = damaged }
     }
 
     /// The cached file for a blob, downloaded first when it isn't there (`.part` kept between tries).
-    /// `progress(done, total)` comes from any thread.
-    static func file(sha: String, name: String, size: Int64, client: APIClient,
+    /// `progress(done, total)` comes from any thread (total 0: not known).
+    static func file(sha: String, name: String, size: Int64 = 0, client: APIClient, cache: BlobCache = .shared,
+                     downloads: BlobDownloads = .shared,
                      progress: @escaping @Sendable (Int64, Int64) -> Void = { _, _ in }) async throws -> URL {
         guard APIClient.validSha(sha) else { throw Failure("Not a file of this server") }
-        let dir = await BlobCache.shared.dir
-        let dest = dir.appendingPathComponent("\(sha)-\(BlobCache.safeName(name))")
-        let fm = FileManager.default
-        if fm.fileExists(atPath: dest.path) {
-            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
-            return dest
-        }
-        let part = dest.appendingPathExtension("part")
-        // one download a file at a time: a later caller joins it (the viewer and a save), with its own
-        // progress; it's cancelled only when every caller has gone
+        let dest = cache.path(sha: sha, name: name)
+        if cache.touch(dest) { return dest }
+        // one download a file at a time: a later caller joins it (a tile and the viewer, the player and a
+        // save), with its own progress; it stops only when every caller has gone
         let id = UUID()
-        let task = Inflight.shared.join(sha, id, progress) { fanout, previous in
-            Task {
-                _ = try? await previous?.value  // (a cancelled one stops writing the part file first)
-                return try await fetch(sha: sha, part: part, dest: dest, size: size, client: client, progress: fanout)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                downloads.fetch(sha: sha, to: dest, size: size, client: client,
+                                .init(id: id, streams: false, progress: progress) { cont.resume(with: $0) })
             }
-        }
-        defer { Inflight.shared.leave(sha, id, cancel: false) }
-        return try await withTaskCancellationHandler { try await task.value } onCancel: { Inflight.shared.leave(sha, id, cancel: true) }
-    }
-
-    private static func fetch(sha: String, part: URL, dest: URL, size: Int64, client: APIClient,
-                              progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> URL {
-        let fm = FileManager.default
-        // (a download that finished while this one waited for it to stop)
-        if fm.fileExists(atPath: dest.path) { return dest }
-        var tries = 0
-        func have() -> Int64 { (try? fm.attributesOfItem(atPath: part.path)[.size] as? Int64) ?? 0 }
-        var before = have()
-        while true {
-            try Task.checkCancellation()
-            do {
-                try await client.fetchBlob(sha, to: part, size: size, progress: progress)
-                break
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let f as Failure {
-                throw f
-            } catch {
-                // a drop: wait and go on from what's there (1, 2, 5 s), then let the user try again
-                // (a try that got further starts the count again)
-                if have() > before { tries = 0; before = have() }
-                if tries >= 3 { throw error }
-                try await Task.sleep(for: .seconds([1.0, 2, 5][tries]))
-                tries += 1
-            }
-        }
-        guard try hash(part) == sha else {
-            try? fm.removeItem(at: part)
-            throw Failure("The downloaded file doesn't match: try again.")
-        }
-        try? fm.removeItem(at: dest)
-        try fm.moveItem(at: part, to: dest)
-        Quarantine.mark(dest)
-        return dest
-    }
-
-    /// The downloads under way, by blob: their callers and their progress.
-    final class Inflight: @unchecked Sendable {
-        static let shared = Inflight()
-        typealias Progress = @Sendable (Int64, Int64) -> Void
-        private final class Job {
-            var task: Task<URL, Error>?
-            var observers: [UUID: Progress] = [:]
-        }
-        private let lock = NSLock()
-        private var jobs: [String: Job] = [:]
-        /// Cancelled downloads still finishing (a new one waits for it before it writes).
-        private var draining: [String: Task<URL, Error>] = [:]
-
-        /// The download of `sha`, started with `start` when there's none (or the last ended).
-        func join(_ sha: String, _ id: UUID, _ progress: @escaping Progress,
-                  start: (@escaping Progress, Task<URL, Error>?) -> Task<URL, Error>) -> Task<URL, Error> {
-            lock.lock(); defer { lock.unlock() }
-            if let j = jobs[sha], let t = j.task {
-                j.observers[id] = progress
-                return t
-            }
-            let j = Job()
-            j.observers[id] = progress
-            jobs[sha] = j
-            let fanout: Progress = { [weak self] d, t in self?.report(sha, j, d, t) }
-            let inner = start(fanout, draining[sha])
-            // the entry goes as the download ends, before any caller hears of it
-            let t = Task<URL, Error> {
-                defer { self.finished(sha, j) }
-                return try await withTaskCancellationHandler { try await inner.value } onCancel: { inner.cancel() }
-            }
-            j.task = t
-            return t
-        }
-
-        /// A caller is done (cancel: it went away): the last one to go cancels the download.
-        func leave(_ sha: String, _ id: UUID, cancel: Bool) {
-            lock.lock(); defer { lock.unlock() }
-            guard let j = jobs[sha], j.observers.removeValue(forKey: id) != nil else { return }
-            if cancel, j.observers.isEmpty, let t = j.task {
-                jobs[sha] = nil
-                draining[sha] = t
-                t.cancel()
-            }
-        }
-
-        private func report(_ sha: String, _ j: Job, _ done: Int64, _ total: Int64) {
-            lock.lock(); let obs = Array(j.observers.values); lock.unlock()
-            for o in obs { o(done, total) }
-        }
-
-        private func finished(_ sha: String, _ j: Job) {
-            lock.lock(); defer { lock.unlock() }
-            if jobs[sha] === j { jobs[sha] = nil }
-            if let t = j.task, draining[sha] == t { draining[sha] = nil }
-        }
+        } onCancel: { downloads.cancel(id) }
     }
 
     static func hash(_ url: URL) throws -> String {
@@ -140,112 +40,321 @@ enum BlobDownload {
         return sha.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The offset a resumed answer starts at, from `Content-Range: bytes <from>-<to>/<size>`.
-    static func rangeStart(_ header: String?) -> Int64? {
-        guard let h = header, h.hasPrefix("bytes "), let dash = h.firstIndex(of: "-") else { return nil }
-        return Int64(h[h.index(h.startIndex, offsetBy: 6)..<dash])
+    /// `Content-Range: bytes <from>-<to>/<size>`; a refused range's is `bytes */<size>` (from nil).
+    static func range(_ header: String?) -> (from: Int64?, total: Int64)? {
+        guard let h = header, h.hasPrefix("bytes "), let slash = h.firstIndex(of: "/"),
+              let total = Int64(h[h.index(after: slash)...]) else { return nil }
+        let span = h[h.index(h.startIndex, offsetBy: 6)..<slash]
+        if span == "*" { return (nil, total) }
+        guard let dash = span.firstIndex(of: "-"), let from = Int64(span[..<dash]), Int64(span[span.index(after: dash)...]) != nil else { return nil }
+        return (from, total)
+    }
+
+    /// How much of a download is here, in its size's own unit: "1.2 of 4.9 MB" ("" while its size isn't known).
+    static func progressText(_ received: Int64, of total: Int64) -> String {
+        guard total > 0 else { return "" }
+        let (unit, name): (Int64, String) = total >= 1 << 30 ? (1 << 30, "GB") : total >= 1 << 20 ? (1 << 20, "MB") : total >= 1024 ? (1024, "KB") : (1, "bytes")
+        let digits = unit > 1024 ? 1 : 0
+        func say(_ b: Int64) -> String { String(format: "%.\(digits)f", Double(b) / Double(unit)) }
+        return "\(say(min(received, total))) of \(say(total)) \(name)"
     }
 }
 
-extension APIClient {
-    /// `GET /blobs/<sha>` into `part`, from the bytes it already holds (`Range`); a server that answers
-    /// 200, or a 206 from elsewhere, starts the file again.
-    func fetchBlob(_ sha: String, to part: URL, size: Int64, progress: @escaping @Sendable (Int64, Int64) -> Void) async throws {
-        try routeCheck()
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: part.path) { fm.createFile(atPath: part.path, contents: nil) }
-        let have = (try? fm.attributesOfItem(atPath: part.path)[.size] as? Int64) ?? 0
-        if size > 0 && have >= size { return }
-        var r = makeRequest("GET", "/blobs/\(sha)", timeout: 120)
-        if have > 0 { r.setValue("bytes=\(have)-", forHTTPHeaderField: "Range") }
-        let sink = try BlobSink(part: part, have: have, size: size, progress: progress)
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                sink.done = { err in if let err { cont.resume(throwing: err) } else { cont.resume() } }
-                let task = blobSession.dataTask(with: r)
-                task.delegate = sink
-                // (a cancel that came before the request had started cancels it as it starts)
-                if sink.attach(task) { task.resume() } else { task.cancel() }
+/// The downloads under way, by the file they make.
+final class BlobDownloads: @unchecked Sendable {
+    static let shared = BlobDownloads()
+
+    /// One caller of a download.
+    struct Waiter {
+        let id: UUID
+        /// A player: it reads the file on its way (`streaming`).
+        var streams: Bool
+        var progress: @Sendable (Int64, Int64) -> Void = { _, _ in }
+        /// Once, unless it never comes: the file, why not, or CancellationError.
+        var done: @Sendable (Result<URL, Error>) -> Void
+    }
+
+    /// (touched on the queue alone)
+    private final class Job: @unchecked Sendable {
+        let sha: String, client: APIClient, parts: BlobParts
+        var size: Int64
+        var waiters: [Waiter] = []
+        var task: URLSessionDataTask?   // nil between two tries
+        var asked: Int64 = 0            // where the request starts
+        var at: Int64 = 0               // where its next byte goes,
+        var until: Int64?               // and where it stops (nil: the end)
+        var got: Int64 = 0              // what this request brought
+        var had: Int64 = 0              // the most that was here before it
+        var shownAt = DispatchTime(uptimeNanoseconds: 1)  // (long ago: 0 means now)
+        var fresh = false               // started again from 0 once (a range that didn't fit)
+        var restart = false             // this answer isn't what was asked
+        var ranges = true               // the server sends the part asked for
+        var tries = 0                   // drops in a row that brought nothing new
+        var turns = 0                   // times it was sent elsewhere, lately
+        var turnedAt = DispatchTime(uptimeNanoseconds: 1)
+        var failure: Error?             // final, whatever the request says as it ends
+        var refusal = Data()
+        var checking = false            // all of it is here: its hash is being read
+        init(sha: String, client: APIClient, parts: BlobParts, size: Int64) {
+            self.sha = sha; self.client = client; self.parts = parts; self.size = size
+        }
+    }
+
+    private let queue = DispatchQueue(label: "app.switchboard.blobs")
+    private var jobs: [URL: Job] = [:]
+    /// Ended early, perhaps still open in a player.
+    private var lost: [URL: BlobParts] = [:]
+    /// Callers gone before their download was asked for (a task cancelled as it starts).
+    private var gone: Set<UUID> = []
+    private let waits: [Double]
+
+    init(waits: [Double] = [1, 2, 5, 10]) { self.waits = waits }
+
+    /// The download of a blob to `dest` for `waiter`, started when there's none. `streaming` gets the
+    /// file on its way, before anything of it need be here.
+    func fetch(sha: String, to dest: URL, size: Int64, client: APIClient, _ waiter: Waiter,
+               streaming: (@Sendable (BlobParts) -> Void)? = nil) {
+        queue.async { [self] in
+            if gone.remove(waiter.id) != nil { return waiter.done(.failure(CancellationError())) }
+            if let job = jobs[dest] {
+                job.waiters.append(waiter)
+                if job.parts.received > 0 { waiter.progress(job.parts.received, job.parts.total ?? job.size) }
+                streaming?(job.parts)
+                return
             }
-        } onCancel: { sink.cancelByCaller() }
+            // (one that finished while this one waited for its turn)
+            if FileManager.default.fileExists(atPath: dest.path) { return waiter.done(.success(dest)) }
+            lost.removeValue(forKey: dest)?.giveWay()
+            let job = Job(sha: sha, client: client, parts: BlobParts(path: dest), size: size)
+            job.waiters = [waiter]
+            jobs[dest] = job
+            guard job.parts.start() else { return end(dest, job, BlobDownload.Failure("Couldn't save the file.")) }
+            job.parts.onWanted = { [weak self, weak job] in
+                self?.queue.async { if let self, let job { self.steer(dest, job) } }
+            }
+            streaming?(job.parts)
+            ask(dest, job)
+        }
+    }
+
+    /// A caller is gone: it hears a cancel, and the download stops when it was the last.
+    func cancel(_ id: UUID) {
+        queue.async { [self] in
+            for (dest, job) in jobs {
+                guard let i = job.waiters.firstIndex(where: { $0.id == id }) else { continue }
+                let w = job.waiters.remove(at: i)
+                if job.waiters.isEmpty {
+                    jobs[dest] = nil
+                    let t = job.task
+                    job.task = nil
+                    putAside(dest, job)
+                    t?.cancel()
+                }
+                return w.done(.failure(CancellationError()))
+            }
+            gone.insert(id)
+            // (one that has its answer already is never asked for again)
+            queue.asyncAfter(deadline: .now() + 5) { self.gone.remove(id) }
+        }
+    }
+
+    // MARK: Asking
+
+    /// Asks for what isn't here: where a player waits, else after what it read last, else from the start.
+    private func ask(_ dest: URL, _ job: Job) {
+        guard jobs[dest] === job else { return }
+        let parts = job.parts, total = parts.total
+        if parts.complete { return check(dest, job) }
+        // (all of it was here when the app ended)
+        if total == nil, job.size > 0, parts.missing(from: 0) == job.size { parts.setTotal(job.size); return check(dest, job) }
+        var from = parts.missing(from: 0)
+        if job.ranges, let total {
+            let next = parts.wantedAt ?? parts.missing(from: parts.readTo)
+            if next < total { from = next }
+        }
+        let until = parts.next(from: from)
+        do { try job.client.routeCheck() } catch { return drop(dest, job, error, retry: job.tries > 0) }
+        var r = job.client.makeRequest("GET", "/blobs/\(job.sha)", timeout: 60)  // (between bytes: a large file takes as long as it takes)
+        r.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if from > 0 || until != nil { r.setValue("bytes=\(from)-" + (until.map { "\($0 - 1)" } ?? ""), forHTTPHeaderField: "Range") }
+        job.asked = from; job.at = from; job.until = until
+        job.got = 0; job.restart = false; job.refusal = Data()
+        job.had = max(job.had, parts.received)
+        let task = job.client.blobSession.dataTask(with: r)
+        task.delegate = Sink(
+            head: { [weak self] t, http in self?.queue.sync { self!.head(dest, job, t, http) } ?? false },
+            bytes: { [weak self] t, d in self?.queue.sync { self!.take(dest, job, t, d) } },
+            end: { [weak self] t, e in self?.queue.async { self?.ended(dest, job, t, e) } })
+        job.task = task
+        task.resume()
+    }
+
+    private func current(_ dest: URL, _ job: Job, _ t: URLSessionTask) -> Bool { jobs[dest] === job && job.task === t }
+
+    /// The answer's head: false drops it.
+    private func head(_ dest: URL, _ job: Job, _ t: URLSessionTask, _ http: HTTPURLResponse) -> Bool {
+        guard current(dest, job, t) else { return false }
+        let range = BlobDownload.range(http.value(forHTTPHeaderField: "Content-Range"))
+        switch http.statusCode {
+        case 206:
+            guard let range, range.from == job.asked else { job.restart = true; return false }  // not what was asked: from the start
+            job.parts.setTotal(range.total)
+            return true
+        case 200:  // the whole file, whatever was asked
+            if job.asked > 0 || job.until != nil {
+                job.ranges = false
+                job.parts.restart()
+                job.asked = 0; job.at = 0; job.until = nil
+            }
+            if http.expectedContentLength > 0 { job.parts.setTotal(http.expectedContentLength) }
+            return true
+        case 416:
+            // (a part that is the whole file already: only its end was never heard)
+            if let range, range.from == nil, range.total == job.parts.missing(from: 0), range.total > 0 {
+                job.parts.setTotal(range.total)
+            } else { job.restart = true }
+            return false
+        case 404:
+            job.parts.restart()  // (the file is gone: so is the use of its part)
+            job.failure = BlobDownload.Failure("The file is no longer on the server.")
+            return false
+        default:
+            job.failure = BlobDownload.Failure("Couldn't load the file (HTTP \(http.statusCode))")
+            return http.statusCode == 401  // (its words say whether this Mac is still paired)
+        }
+    }
+
+    private func take(_ dest: URL, _ job: Job, _ t: URLSessionTask, _ d: Data) {
+        guard current(dest, job, t) else { return }
+        if job.failure != nil {
+            if job.refusal.count < 65536 { job.refusal.append(d) }
+            return
+        }
+        guard job.parts.write(d, at: job.at) else {
+            job.failure = BlobDownload.Failure("Couldn't save the file.")
+            t.cancel()
+            return
+        }
+        job.at += Int64(d.count); job.got += Int64(d.count)
+        let received = job.parts.received, total = job.parts.total ?? job.size
+        let now = DispatchTime.now()
+        if now > job.shownAt + 0.1 || received >= total {
+            job.shownAt = now
+            for w in job.waiters { w.progress(received, max(total, received)) }
+        }
+        steer(dest, job)
+    }
+
+    private func ended(_ dest: URL, _ job: Job, _ t: URLSessionTask, _ error: Error?) {
+        guard current(dest, job, t) else { return }  // (dropped, or asking elsewhere already)
+        job.task = nil
+        if let f = job.failure {
+            if let r = t.originalRequest, let http = t.response as? HTTPURLResponse { job.client.noteRefusal(r, http.statusCode, job.refusal) }
+            return end(dest, job, f)
+        }
+        if job.restart {
+            // the part doesn't fit the file: once more from 0
+            job.parts.restart()
+            job.ranges = false
+            if job.fresh { return drop(dest, job, URLError(.badServerResponse), retry: true) }
+            job.fresh = true
+            return ask(dest, job)
+        }
+        if job.parts.received > job.had { job.tries = 0 }  // (not each time it starts over)
+        if job.parts.complete { return check(dest, job) }
+        if let error { return drop(dest, job, error, retry: true) }
+        if job.parts.total == nil { job.parts.setTotal(job.at); return check(dest, job) }  // (a server that didn't say: this is all of it)
+        if job.at < job.until ?? job.parts.total ?? 0 { return drop(dest, job, URLError(.networkConnectionLost), retry: true) }  // (cut short)
+        ask(dest, job)
+    }
+
+    /// Asks for the part a player waits for, unless it comes soon or the player goes back and forth.
+    private func steer(_ dest: URL, _ job: Job) {
+        guard jobs[dest] === job, let task = job.task, job.ranges, job.failure == nil, job.parts.total != nil,
+              let wanted = job.parts.wantedAt, !(wanted >= job.at && wanted - job.at < 256 * 1024) else { return }
+        let now = DispatchTime.now()
+        if now > job.turnedAt + 2 { job.turns = 0 }
+        if job.turns >= 6 && job.got < 1 << 20 { return }
+        job.turns += 1; job.turnedAt = now
+        job.task = nil
+        task.cancel()
+        ask(dest, job)
+    }
+
+    /// A drop: wait and go on from what's here (1, 2, 5, 10 s), then let the user try again.
+    private func drop(_ dest: URL, _ job: Job, _ why: Error, retry: Bool) {
+        guard retry, job.tries < waits.count else { return end(dest, job, why) }
+        let wait = waits[job.tries]
+        job.tries += 1
+        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.jobs[dest] === job, job.task == nil, !job.checking else { return }
+            self.ask(dest, job)
+        }
+    }
+
+    /// All of it is here: the file gets its name once it matches its hash.
+    private func check(_ dest: URL, _ job: Job) {
+        guard !job.checking else { return }
+        job.checking = true
+        let file = job.parts.file, sha = job.sha
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let same = (try? BlobDownload.hash(file)) == sha
+            queue.async { [self] in
+                guard jobs[dest] === job else { return }
+                guard same else {
+                    job.parts.restart()
+                    return end(dest, job, BlobDownload.Failure("The downloaded file doesn't match: try again.", damaged: true))
+                }
+                guard job.parts.finish() else { return end(dest, job, BlobDownload.Failure("Couldn't save the file.")) }
+                Quarantine.mark(dest)
+                end(dest, job, nil)
+            }
+        }
+    }
+
+    private func end(_ dest: URL, _ job: Job, _ error: Error?) {
+        guard jobs[dest] === job else { return }
+        jobs[dest] = nil
+        if error != nil { putAside(dest, job) }
+        for w in job.waiters { w.done(error.map { .failure($0) } ?? .success(dest)) }
+    }
+
+    private func putAside(_ dest: URL, _ job: Job) {
+        job.parts.putAside()
+        lost = lost.filter { $0.value.kept }
+        if job.parts.kept { lost[dest] = job.parts }
+    }
+
+    /// (tests) A download under way ends as if its last try had failed.
+    func lose(_ dest: URL, _ why: Error) {
+        queue.sync {
+            guard let job = jobs[dest] else { return }
+            let t = job.task
+            job.task = nil
+            t?.cancel()
+            end(dest, job, why)
+        }
     }
 }
 
-/// Writes a blob's answer into its part file as it comes.
-private final class BlobSink: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    let handle: FileHandle
-    var written: Int64
-    let have: Int64
-    var total: Int64
-    let progress: @Sendable (Int64, Int64) -> Void
-    var done: ((Error?) -> Void)?
-    private let lock = NSLock()
-    private var task: URLSessionTask?
-    /// The caller went away (else a cancel is the app's own: its requests dropped on a route change).
-    private var byCaller = false
+/// A request's answer, handed on as it comes.
+private final class Sink: NSObject, URLSessionDataDelegate, Sendable {
+    let head: @Sendable (URLSessionTask, HTTPURLResponse) -> Bool
+    let bytes: @Sendable (URLSessionTask, Data) -> Void
+    let end: @Sendable (URLSessionTask, Error?) -> Void
 
-    /// The request, unless the caller has gone already (false: cancel it).
-    func attach(_ t: URLSessionTask) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        task = t
-        return !byCaller
-    }
-
-    func cancelByCaller() {
-        lock.lock(); byCaller = true; let t = task; lock.unlock()
-        t?.cancel()
-    }
-    private var failure: Error?
-    private var finished = false
-
-    init(part: URL, have: Int64, size: Int64, progress: @escaping @Sendable (Int64, Int64) -> Void) throws {
-        handle = try FileHandle(forWritingTo: part)
-        self.have = have; written = have; total = size; self.progress = progress
+    init(head: @escaping @Sendable (URLSessionTask, HTTPURLResponse) -> Bool, bytes: @escaping @Sendable (URLSessionTask, Data) -> Void,
+         end: @escaping @Sendable (URLSessionTask, Error?) -> Void) {
+        self.head = head; self.bytes = bytes; self.end = end
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse else { failure = BlobDownload.Failure("No answer"); completionHandler(.cancel); return }
-        do {
-            if http.statusCode == 206, BlobDownload.rangeStart(http.value(forHTTPHeaderField: "Content-Range")) == have {
-                try handle.seek(toOffset: UInt64(have))
-            } else if http.statusCode == 200 {
-                try handle.truncate(atOffset: 0); written = 0
-                if http.expectedContentLength > 0 { total = http.expectedContentLength }
-            } else if http.statusCode == 206 || http.statusCode == 416 {
-                // a range that doesn't fit what's here: start again next try
-                try handle.truncate(atOffset: 0); written = 0
-                failure = URLError(.networkConnectionLost); completionHandler(.cancel); return
-            } else {
-                failure = BlobDownload.Failure(http.statusCode == 404 ? "The file is no longer on the server." : "Couldn't load the file (HTTP \(http.statusCode))")
-                completionHandler(.cancel); return
-            }
-            completionHandler(.allow)
-        } catch {
-            failure = error; completionHandler(.cancel)
-        }
+        completionHandler((response as? HTTPURLResponse).map { head(dataTask, $0) } == true ? .allow : .cancel)
     }
-
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        do {
-            try handle.write(contentsOf: data)
-            written += Int64(data.count)
-            progress(written, max(total, written))
-        } catch {
-            failure = error; dataTask.cancel()
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard !finished else { return }
-        finished = true
-        try? handle.close()
-        if let failure { done?(failure); return }
-        if let e = error as? URLError, e.code == .cancelled {
-            lock.lock(); let mine = byCaller; lock.unlock()
-            // the app dropped its requests (a route change): a drop, tried again from the offset
-            done?(mine ? CancellationError() : URLError(.networkConnectionLost)); return
-        }
-        done?(error)
-    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) { bytes(dataTask, data) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) { end(task, error) }
+    /// No redirects, ever (as the client's own).
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }

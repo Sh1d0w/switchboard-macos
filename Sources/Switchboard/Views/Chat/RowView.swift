@@ -14,7 +14,8 @@ struct RowView: View {
         case .reasoning: ReasoningRowView(row: row)
         case .agentMessage: AgentMessageCard(row: row, chat: chat)
         case .system: SystemLine(row: row)
-        case .error: ErrorRow(text: row.text)
+        case .error:
+            if row.status.hasPrefix("plan_") { PlanStopRow(row: row) } else { ErrorRow(text: row.text) }
         case .git: GitCard(row: row, chat: chat, joinPrev: join.prev, joinNext: join.next)
         case .artifact: ArtifactCard(row: row)
         case .agentCard: AgentCard(row: row)
@@ -77,7 +78,7 @@ struct UserBubble: View {
                             Label("/" + row.payload["skill"].string, systemImage: "wand.and.stars")
                                 .font(.caption.weight(.semibold)).foregroundStyle(.tint)
                         }
-                        let body = Swatches.plain(row.text)
+                        let body = ArtifactLinks.linked(row.text, store.artifacts, plain: { Swatches.plain($0) })
                         if LinkText.hasLinks(body) {
                             LinkText(text: body)
                         } else {
@@ -480,6 +481,34 @@ struct ErrorRow: View {
     }
 }
 
+/// The ChatGPT plan stopped the chat, until the user does something.
+struct PlanStopRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    let row: Row
+    var body: some View {
+        let limit = row.status == "plan_limit"
+        let tint: Color = limit ? .sbYellow : .sbRed
+        VStack(alignment: .leading, spacing: 8) {
+            if limit {
+                Label("Usage limit reached", systemImage: "gauge.with.dots.needle.100percent").fontWeight(.semibold)
+                Text("Your ChatGPT plan, or the share of it Switchboard may use, has no more room for now. OpenAI doesn't say when that changes. Send a message to carry on.")
+                Button("Manage usage", systemImage: "arrow.up.forward.square") { store.openExternal(row.payload["usage_url"].string) }
+                    .disabled(row.payload["usage_url"].string.isEmpty)
+            } else {
+                Text(row.text).textSelection(.enabled)
+                // (Settings has no way on for a refusal)
+                if row.status == "plan_reconnect" || row.status == "plan_consent" {
+                    Button("Open Settings") { store.settingsPane = "models"; openSettings() }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 struct CompactionLine: View {
     let row: Row
     @State private var open = false
@@ -740,7 +769,7 @@ struct ConsultCard: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "bubble.left.and.bubble.right").font(.title3).foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Consult agent · \(p["label"].string.isEmpty ? store.modelLabel(p["model"].string) : p["label"].string)")
+                Text("\(Self.name(p["stage"].string)) · \(p["label"].string.isEmpty ? store.modelLabel(p["model"].string) : p["label"].string)")
                     .fontWeight(.semibold)
                 if !row.title.isEmpty { Text(row.title).font(.callout).lineLimit(2) }
                 stateLine(p)
@@ -797,16 +826,27 @@ struct ConsultCard: View {
                 }
             }
         default:
-            Text(Self.stateWords(row.status, p)).font(.callout).foregroundStyle(.secondary)
+            let verdict = p["verdict"].string
+            HStack(spacing: 5) {
+                if verdict == "pass" || verdict == "fail" { Image(systemName: verdict == "pass" ? "checkmark.circle.fill" : "xmark.circle.fill") }
+                Text(Self.stateWords(row.status, p))
+            }
+            .font(.callout).foregroundStyle(verdict == "pass" ? Color.sbGreen : verdict == "fail" ? .sbRed : .secondary)
         }
     }
 
-    static func stateWords(_ state: String, _ p: JSON) -> String {
+    /// A stage agent's name, else a consult's.
+    nonisolated static func name(_ stage: String) -> String {
+        ["planner": "Planner", "tester": "Tester", "reviewer": "Reviewer"][stage] ?? "Consult agent"
+    }
+    private nonisolated static func said(_ p: JSON) -> String { p["verdict"].string == "pass" ? "Passed" : p["verdict"].string == "fail" ? "Failed" : "Reported back" }
+
+    nonisolated static func stateWords(_ state: String, _ p: JSON) -> String {
         switch state {
-        case "reported": return "Reported back"
+        case "reported": return said(p)
         case "ended":
             let freed = p["left"].int < 0 ? "not confirmed it all stopped yet" : "everything of it freed"
-            if p["outcome"].string == "finished" { return "Reported back · ended, " + freed }
+            if p["outcome"].string == "finished" { return said(p) + " · ended, " + freed }
             let why = p["why"].string
             return (why.isEmpty ? "Ended" : "Ended: " + why) + " · " + freed
         default: return state
@@ -945,7 +985,7 @@ struct ReviewMessageCard: View {
             if !row.text.isEmpty { Text(row.text).textSelection(.enabled) }
             ForEach(Array(comments.enumerated()), id: \.offset) { _, c in
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(c["path"].string):\(c["line_end"].int)").font(.caption.monospaced()).foregroundStyle(.tint)
+                    ReviewLineLink(comment: c).font(.caption.monospaced())
                     Text(c["text"].string).font(.callout).lineLimit(4)
                 }
             }
@@ -957,6 +997,18 @@ struct ReviewMessageCard: View {
     }
 }
 
+/// A review comment's "path:line": opens the repository's request on that line.
+struct ReviewLineLink: View {
+    @Environment(AppStore.self) private var store
+    let comment: JSON
+    var body: some View {
+        Button { DockStore.shared.openLine(store, comment) } label: {
+            Text(verbatim: "\(comment["path"].string):\(comment["line_end"].int)").foregroundStyle(.tint)
+        }
+        .buttonStyle(.plain).disabled(comment["repo"].string.isEmpty)
+    }
+}
+
 struct ReviewReplyCard: View {
     let row: Row
     var body: some View {
@@ -964,7 +1016,7 @@ struct ReviewReplyCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Replied on").foregroundStyle(.secondary)
-                Text("\(p["path"].string):\(p["line_end"].int)").font(.callout.monospaced()).foregroundStyle(.tint)
+                ReviewLineLink(comment: p).font(.callout.monospaced())
                 if p["resolved"].bool { Text("Resolved").font(.caption).foregroundStyle(.sbGreen) }
             }
             if !p["about"].string.isEmpty {

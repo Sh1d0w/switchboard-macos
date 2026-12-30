@@ -25,12 +25,11 @@ enum AgentState: String {
 }
 
 enum DockPanel: String, CaseIterable, Identifiable {
-    case overview, changes, artifacts, memory, skills, pulls
+    case overview, artifacts, memory, skills, pulls
     var id: String { rawValue }
     var title: String {
         switch self {
         case .overview: return "Overview"
-        case .changes: return "Changes"
         case .artifacts: return "Artifacts"
         case .memory: return "Memory"
         case .skills: return "Skills"
@@ -40,7 +39,6 @@ enum DockPanel: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview: return "rectangle.grid.1x2"
-        case .changes: return "plus.forwardslash.minus"
         case .artifacts: return "doc.richtext"
         case .memory: return "brain"
         case .skills: return "wand.and.stars"
@@ -74,8 +72,12 @@ final class AppStore {
     let feed = FeedModel()
     /// What runs beside the chats (RES-002..): every machine's resources and shared items.
     let res = ResourceStore()
+    /// Settings → Archived chats (LIFE-004..006): the list, what's picked, and its bulk deletes.
+    let archive = ArchiveModel()
     /// Operator, the server's own assistant (OPS-001..006), when /whoami says `"operator": true`.
     let op = OperatorStore()
+    /// What the agents did, per project (CHAT-022, CHAT-011), when /whoami says `"work": true`.
+    let work = WorkModel()
     /// Device auth (SRV-016): the gate, this device's token, confirmations and approvals.
     let sec = SecurityModel()
     /// What the server takes in uploads (`GET /uploads/limits`), asked with /whoami and after a reconnect.
@@ -87,11 +89,22 @@ final class AppStore {
     // MARK: Data
     var projects: [Project] = []
     var threads: [String: ChatThread] = [:]
-    var models: [LLMModel] = []
-    var providers: [Provider] = []
+    var models: [LLMModel] = [] { didSet { if models != oldValue { nameModels() } } }
+    var providers: [Provider] = [] { didSet { if providers != oldValue { nameModels() } } }
+    /// Moves with each step's stats and each turn's end, in any chat (the gauge's panel reads the use again).
+    var useMark = 0
+    /// Every model's short name, and its account when another account has it too, by id.
+    private(set) var modelNames: [String: ModelNames.Name] = [:]
+    private func nameModels() { modelNames = ModelNames.names(models, providers) }
+    var apiLevel: Int { whoami["api"].int }
+    /// The server keeps a planner, tester and reviewer beside the advisor.
+    var stagesSupported: Bool { apiLevel >= 3 }
+    var agentEffortSupported: Bool { apiLevel >= 4 }
     var machines: [Machine] = []
     var inbox: [InboxItem] = []
     var gitConnections: [GitConnection] = []
+    /// Answers on their way: inbox id → what was picked (the card's button spins, the rest are off).
+    var answering: [String: String] = [:]
     var mcpServers: [McpServer] = []
     var pendingSpawns: [PendingSpawn] = []
     var pulls: [PullRequest] = []
@@ -107,8 +120,63 @@ final class AppStore {
     var currentProjectID: String? = Prefs.lastProject
     var openThreadID: String? = nil
     var chat: ChatSession? = nil
-    var showDashboard = true { didSet { if showDashboard { showOperator = false } } }  // the desktop opens on the Dashboard
-    var showInbox = false
+    var showDashboard = true { didSet { if showDashboard { showOperator = false } else { needsYou = false } } }  // the desktop opens on the Dashboard
+    /// The Dashboard's second mode: everything that waits for the user, in full (⌘I).
+    var needsYou = false
+    /// The item Needs you shows and marks for a moment (a click on its row elsewhere).
+    var needsMark = ""
+    /// Needs you, whatever page shows.
+    var showInbox: Bool {
+        get { showDashboard && needsYou }
+        set { if newValue { openNeeds() } else { needsYou = false } }
+    }
+    func openNeeds(_ id: String = "") {
+        showDashboard = true
+        needsYou = true
+        needsMark = id
+    }
+    /// The open project's tab (Work or Chat), on a server with Work cards.
+    private(set) var tab = ProjectTab.chat
+    /// The user picked it since the project opened (one without work yet stays where they are).
+    @ObservationIgnored private var tabPicked = false
+    /// The Work tab shows.
+    var showsWork: Bool { work.supported && tab == .work && !showDashboard && !showOperator }
+    /// The open chat shows (not a page in its place).
+    var showsChat: Bool { !showDashboard && !showOperator && !showsWork }
+
+    /// A request opened by itself over the page that shows (the Pull requests view has its own).
+    var pullOpen: PullRef? = nil
+
+    /// Leaves the Dashboard for the project under it, on the tab it was on.
+    func leaveDashboard() { showDashboard = false }
+
+    /// Makes another project the open one while the page that shows stays (an artifact or a
+    /// request opens among its own project's).
+    func selectProjectBehind(_ id: String) {
+        guard !id.isEmpty, id != currentProjectID, project(id) != nil else { return }
+        let dash = showDashboard, needs = needsYou
+        openProject(id, auto: true)
+        if dash { showDashboard = true; needsYou = needs }
+    }
+
+    func pickTab(_ t: ProjectTab) {
+        tabPicked = true
+        if let pid = currentProjectID { Prefs.setTab(t, project: pid) }
+        tab = t
+        showDashboard = false; showOperator = false
+    }
+
+    /// A project opens on the tab last picked there: Work the first time.
+    private func keptTab() -> ProjectTab {
+        tabPicked = false
+        return Prefs.tab(project: currentProjectID ?? "") ?? .work
+    }
+
+    /// The cards were read: a project without any starts in its chat, until the user picks.
+    func workRead() {
+        guard tab == .work, !tabPicked, let pid = currentProjectID else { return }
+        if work.loaded ? work.cards.isEmpty : (!work.error.isEmpty && Prefs.tab(project: pid) == nil) { tab = .chat }
+    }
     /// Operator's page in place of the chat (⇧⌘O)
     /// Advice cards shown whole ("chat:event"), kept while the app runs: reopening a chat or a
     /// page of older history joining rebuilds the rows, and the card stays as it was.
@@ -135,7 +203,12 @@ final class AppStore {
     var openArtifactKind = ""
     var toasts: [Toast] = []
     var settingsPane: String = "models"
-    var collapsed: Set<String> = Set(Prefs.collapsed)
+    /// The projects whose agents show in the sidebar.
+    var expanded: Set<String> = Set(Prefs.expanded)
+    /// GET /backup, for the sidebar's line while backups need attention.
+    var backup: JSON = .null
+    /// How many readings in a row a machine's processor or memory was over 90% used.
+    var machineLoads: [String: Int] = [:]
     var mainError: [String: String] = [:]  // project id → "can't start its agent yet"
     var showDetails: Bool = Prefs.showDetails {
         didSet { Prefs.showDetails = showDetails; chat?.reload(full: true) }
@@ -149,6 +222,10 @@ final class AppStore {
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var coalesceAgain: [String: Bool] = [:]
     @ObservationIgnored private var inboxLoading = false
+    /// Inbox ids → the change count when the server took their answer: a list asked for before
+    /// that still has them, and mustn't bring them back.
+    @ObservationIgnored private var settled: [String: Int] = [:]
+    @ObservationIgnored private(set) var changes = 0
     @ObservationIgnored private var inboxAgain = false
     @ObservationIgnored private var machinesLoading = false
     @ObservationIgnored private var machinesAgain = false
@@ -165,7 +242,7 @@ final class AppStore {
     @ObservationIgnored var composers: [String: ComposerState] = [:]
 
     /// The app has one (`shared`); a test makes its own, so tests running alongside don't share its state.
-    init() {}
+    init() { work.store = self }
 
     // MARK: - Start and connect
 
@@ -390,9 +467,10 @@ final class AppStore {
         coalesceAgain[key] = nil
     }
 
-    func loadModels() async {
+    /// `fresh`: the server asks its providers again (a page of settings opened).
+    func loadModels(fresh: Bool = false) async {
         guard let c = client else { return }
-        if let j = try? await c.get("/models") { models = j.array.map(LLMModel.init) }
+        if let j = try? await c.get("/models", query: fresh ? ["fresh": "1"] : [:]) { models = j.array.map(LLMModel.init) }
     }
 
     func loadProviders() async {
@@ -418,11 +496,24 @@ final class AppStore {
         defer { inboxLoading = false }
         repeat {
             inboxAgain = false
+            let sentAt = changes
             if let j = try? await c.get("/inbox") {
-                inbox = j.array.map(InboxItem.init)
+                inbox = j.array.map(InboxItem.init).filter { !settledSince($0.id, sentAt) }
                 notifier.inboxChanged(self)
             }
         } while inboxAgain
+    }
+
+    func settledSince(_ inboxID: String, _ sentAt: Int) -> Bool { (settled[inboxID] ?? 0) > sentAt }
+
+    /// The server took an item's answer (or says it's gone): it leaves everywhere at once.
+    func settle(_ inboxID: String) {
+        guard !inboxID.isEmpty else { return }
+        changes += 1
+        settled[inboxID] = changes
+        inbox.removeAll { $0.id == inboxID }
+        work.settle(inboxID)
+        notifier.inboxChanged(self)
     }
 
     func loadConnections() async {
@@ -575,8 +666,7 @@ final class AppStore {
     }
 
     func modelLabel(_ id: String) -> String {
-        guard let m = models.first(where: { $0.id == id }) else { return id.split(separator: "/").last.map(String.init) ?? id }
-        return m.label
+        modelNames[id]?.text ?? id.split(separator: "/").last.map(String.init) ?? id
     }
 
     func providerName(_ id: String) -> String { providers.first { $0.id == id }?.name ?? id }
@@ -599,25 +689,27 @@ final class AppStore {
         if !auto { showDashboard = false; showOperator = false }
         if changed { pulls = []; artifacts = []; buildLog = "" }
         Task { await loadPulls(); await loadArtifacts() }
-        openMainChat(auto: auto)
+        if changed || !auto { tab = keptTab() }
+        openMainChat(auto: auto, project: true)
     }
 
-    func openMainChat(auto: Bool = false) {
+    /// `project`: the project was opened, not its chat: its tab shows.
+    func openMainChat(auto: Bool = false, project: Bool = false) {
         guard let pid = currentProjectID, let c = client else { return }
-        if let main = mainChat(of: pid) { openChat(main.id, auto: auto) }
+        if let main = mainChat(of: pid) { openChat(main.id, auto: auto, project: project) }
         Task {
             do {
                 let t = ChatThread(try await c.call("POST", "/projects/\(pid)/main"))
                 mainError[pid] = nil
                 if threads[t.id] == nil { threads[t.id] = t }
-                if currentProjectID == pid, openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id, auto: auto) }
+                if currentProjectID == pid, openThreadID == nil || threads[openThreadID!]?.projectID != pid { openChat(t.id, auto: auto, project: project) }
             } catch {
                 mainError[pid] = error.localizedDescription
             }
         }
     }
 
-    func openChat(_ id: String, auto: Bool = false) {
+    func openChat(_ id: String, auto: Bool = false, project: Bool = false) {
         guard let t = threads[id] else { return }
         if currentProjectID != t.projectID {
             currentProjectID = t.projectID; Prefs.lastProject = t.projectID
@@ -625,6 +717,7 @@ final class AppStore {
             Task { await loadPulls(); await loadArtifacts() }
         }
         if !auto { showDashboard = false; showOperator = false }
+        if !project && !auto { tab = .chat }  // (a chat asked for by itself)
         threads[id]?.unread = false
         if openThreadID == id, chat != nil { return }
         openThreadID = id
@@ -633,6 +726,7 @@ final class AppStore {
         chat?.open()
         notifier.chatOpened(id, store: self)
         Task { await loadChatResources(id) }
+        if work.readAfter >= 0 { Task { await work.load() } }
     }
 
     /// Settings → Machines with that machine's view open (a resource notice's Open).
@@ -712,6 +806,8 @@ final class AppStore {
     private func onReady(first: Bool) async {
         await loadPendingSpawns()
         await sec.loadApprovals()
+        work.moved("", store: self)
+        Task { await loadBackup() }
         if !first {
             await loadInbox()
             await loadProjects()
@@ -727,6 +823,20 @@ final class AppStore {
                 mergeThreads(list.array.map(ChatThread.init), snapshot: true)
             }
             chat?.catchUp()
+        }
+    }
+
+    func loadBackup() async {
+        guard !sec.state.checks || sec.isOwner, let c = client else { return }
+        if let j = try? await c.get("/backup") { backup = j }
+    }
+
+    func readLoads() async {
+        guard !sec.state.checks || sec.isOwner, let c = client else { return }
+        await loadMachines()
+        for m in machines where m.online {
+            guard let u = try? await c.get("/machines/\(m.id)/usage") else { continue }
+            machineLoads[m.id] = SidebarLine.tooMuch(u) ? (machineLoads[m.id] ?? 0) + 1 : 0
         }
     }
 
@@ -772,12 +882,14 @@ final class AppStore {
     private func resetForNewServer() {
         notifier.reset()
         projects = []; threads = [:]; models = []; providers = []; machines = []; inbox = []
+        settled = [:]; answering = [:]; work.reset()
         gitConnections = []; mcpServers = []; pendingSpawns = []; pulls = []; artifacts = []
         lastEventID = 0; readyCount = 0; chat?.close(); chat = nil; openThreadID = nil; currentProjectID = nil
         connected = false; connectionError = ""; compat = .unknown; whoami = .null; everLoaded = false
         chatCache = ChatCache()
         composers = [:]
         res.reset()
+        archive.reset()
         op.stopStream(); op.drop()
         sec.reset()
     }
@@ -806,10 +918,12 @@ enum Prefs {
         get { d.bool(forKey: "chat/showDetails") }
         set { d.set(newValue, forKey: "chat/showDetails") }
     }
-    static var collapsed: [String] {
-        get { d.stringArray(forKey: "sidebar/collapsed") ?? [] }
-        set { d.set(newValue, forKey: "sidebar/collapsed") }
+    static var expanded: [String] {
+        get { d.stringArray(forKey: "sidebar/open") ?? [] }
+        set { d.set(newValue, forKey: "sidebar/open"); d.removeObject(forKey: "sidebar/collapsed") }  // (what it replaced)
     }
+    static func tab(project: String) -> ProjectTab? { d.string(forKey: "project/\(project)/tab").flatMap(ProjectTab.init) }
+    static func setTab(_ t: ProjectTab, project: String) { d.set(t.rawValue, forKey: "project/\(project)/tab") }
     static var notifyMode: String {
         get { d.string(forKey: "notifications/mode") ?? "both" }
         set { d.set(newValue, forKey: "notifications/mode") }

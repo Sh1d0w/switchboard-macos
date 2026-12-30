@@ -28,9 +28,13 @@ struct QuestionCard: View {
             NetworkHostLine(ask: row.payload["ask"])
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "questionmark.bubble.fill").foregroundStyle(.tint)
-                Text(row.text).fontWeight(.medium).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                QuestionText(text: row.text)
             }
             AskCard(inboxID: id, ask: row.payload["ask"], pending: pending, answer: row.payload["answer"].string, answered: row.status == "answered")
+            if row.payload["answer_via"].string == "operator" {
+                Label("via Operator", systemImage: "headset").font(.caption).foregroundStyle(.secondary)
+                    .help("Operator answered this after you approved it")
+            }
             if !row.saidAfter.isEmpty { SaidAfterLine(text: row.saidAfter) }
         }
         .padding(14)
@@ -43,7 +47,6 @@ struct QuestionCard: View {
 @MainActor final class AskDrafts {
     static var picked: [String: Set<String>] = [:]
     static var other: [String: String] = [:]
-    static var sentAt: [String: Date] = [:]
 }
 
 struct AskCard: View {
@@ -56,12 +59,11 @@ struct AskCard: View {
     @State private var picked: Set<String> = []
     @State private var other = ""
     @State private var showOther = false
-    @State private var sentAt: Date? = nil
 
     var kind: String { ask["kind"].string.isEmpty ? "text" : ask["kind"].string }
     var allowOther: Bool { kind == "text" || ask["allow_other"].boolOrNil != false }
     var options: [JSON] { ask["options"].array }
-    var busy: Bool { sentAt.map { Date().timeIntervalSince($0) < 6 } ?? false }
+    var busy: Bool { store.answering[inboxID] != nil }
     var enabled: Bool { pending && !busy }
 
     var body: some View {
@@ -134,7 +136,6 @@ struct AskCard: View {
             picked = AskDrafts.picked[inboxID] ?? []
             other = AskDrafts.other[inboxID] ?? ""
             showOther = !other.isEmpty
-            sentAt = AskDrafts.sentAt[inboxID]
         }
     }
 
@@ -167,7 +168,6 @@ struct AskCard: View {
     private func send(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        sentAt = Date(); AskDrafts.sentAt[inboxID] = sentAt
         Task {
             await store.answerInbox(inboxID, body: ["text": .string(t)])
             if store.inboxItem(inboxID) == nil { AskDrafts.picked[inboxID] = nil; AskDrafts.other[inboxID] = nil }
@@ -242,8 +242,8 @@ struct GitApprovalCard: View {
             }
             if pending {
                 HStack {
-                    Button(action == "tool" ? "Allow" : "Approve") { answer("approve") }.buttonStyle(.borderedProminent).disabled(sent)
-                    Button("Deny") { answer("deny") }.disabled(sent)
+                    Button(action == "tool" ? "Allow" : "Approve") { answer("approve") }.buttonStyle(.borderedProminent).disabled(sent || store.answering[inboxID] != nil)
+                    Button("Deny") { answer("deny") }.disabled(sent || store.answering[inboxID] != nil)
                     Spacer()
                 }
                 if action != "tool" {
@@ -330,9 +330,9 @@ struct McpApprovalCard: View {
             }
             if pending {
                 HStack {
-                    Button("Decline") { answer("deny") }.disabled(sent)
-                    Button("Approve") { answer("approve") }.buttonStyle(.borderedProminent).tint(destructive ? .sbRed : .sbAccent).disabled(sent)
-                    Button("Approve and Always Allow This Tool") { answer("approve", always: true) }.disabled(sent)
+                    Button("Decline") { answer("deny") }.disabled(sent || store.answering[inboxID] != nil)
+                    Button("Approve") { answer("approve") }.buttonStyle(.borderedProminent).tint(destructive ? .sbRed : .sbAccent).disabled(sent || store.answering[inboxID] != nil)
+                    Button("Approve and Always Allow This Tool") { answer("approve", always: true) }.disabled(sent || store.answering[inboxID] != nil)
                 }
             } else {
                 Text(outcome).font(.callout).foregroundStyle(.secondary)
@@ -412,7 +412,7 @@ struct SkillApprovalCard: View {
                     Button("Approve") { answer("approve") }.buttonStyle(.borderedProminent)
                     Button("Deny") { answer("deny") }
                 }
-                .disabled(sent)
+                .disabled(sent || store.answering[inboxID] != nil)
             } else {
                 ResolvedWord(status: status, allow: false).font(.callout)
             }

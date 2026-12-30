@@ -24,6 +24,13 @@ struct OperatorTests {
         let d = OperatorLinks.deepLink("switchboard:draft/t9?text=Please%20retry+now")
         #expect(d?.kind == .draft && d?.text == "Please retry now")
         #expect(OperatorLinks.deepLink("switchboard:draft/t9?text=a&x=b") == nil)
+        // a draft's text is what the user reads before sending: nothing that hides or reorders it
+        #expect(OperatorLinks.deepLink("switchboard:draft/t9?text=ab%E2%80%AEc%00d%1B%0Ae%09f%E2%81%A6g%E2%80%8Fh")?.text == "abcd\ne\tfgh")
+        for bad in ["switchboard:draft/t9", "switchboard:draft/t9?text=", "switchboard:draft/t9?text=+++", "switchboard:draft/t9?body=a",
+                    "switchboard:draft/t9?text=%E2%80%AE%00", "switchboard:settings/models/x", "switchboard:settings/models?x=1", "switchboard:chat/t9%0A",
+                    "switchboard:chat/t9\n", "switchboard:settings/%6Dodels", "switchboard:/settings/models", " switchboard:settings/models"] {
+            #expect(OperatorLinks.deepLink(bad) == nil, "\(bad)")
+        }
         #expect(OperatorLinks.deepLink("switchboard://settings/models") == nil)
         #expect(OperatorLinks.deepLink("https://example.com") == nil)
         #expect(OperatorLinks.deepLink("switchboard:machine/../x") == nil)
@@ -58,7 +65,7 @@ struct OperatorTests {
         #expect(r.map(\.kind) == [.user, .steps, .assistant, .health, .proposal, .note])
         #expect(r[1].steps.first?.title == "Read the machines")
         #expect(r[4].meta["state"].string == "applied")
-        #expect(r[5].text == "Operator reached today's token cap.")
+        #expect(r[5].text == "Stopped at a limit")
         // deltas stream into one row; the stored text replaces it
         let live = [Self.ev(0, "assistant_delta", ["message_id": "m2", "text": "Hel"]), Self.ev(0, "assistant_delta", ["message_id": "m2", "text": "lo"]),
                     Self.ev(0, "tool_progress", ["id": "c2", "title": "Reading"])]
@@ -143,7 +150,7 @@ struct OperatorTests {
         op.handle(Self.ev(0, "assistant_delta", ["message_id": "m2", "text": "Half"]))
         op.handle(Self.ev(0, "tool_progress", ["id": "c9", "title": "Reading"]))
         op.handle(Self.ev(60, "run_finished", ["reason": "stopped"]))
-        #expect(op.rows.map(\.text) == ["hi", "Working.", "Half", "Stopped."])
+        #expect(op.rows.map(\.text) == ["hi", "Working.", "Half", "Stopped"])
         #expect(!op.rows.contains { $0.kind == .steps })
         // one deleted; then all of them: the open one goes, a new one in its place
         op.handle(Self.ev(70, "op_conversation_deleted", ["id": "oc_2"], thread: ""))

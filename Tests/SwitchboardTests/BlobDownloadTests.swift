@@ -65,7 +65,7 @@ final class TestBlobServer: @unchecked Sendable {
                 var out = Data(h.utf8)
                 out.append(body.prefix(cut ?? body.count))
                 c.send(content: out, completion: .contentProcessed { _ in
-                    if cut != nil { c.cancel() }  // the connection drops part-way
+                    if cut != nil { self.queue.asyncAfter(deadline: .now() + 0.1) { c.cancel() } }  // the connection drops part-way (its bytes read)
                 })
             }
         }
@@ -76,42 +76,33 @@ final class TestBlobServer: @unchecked Sendable {
     static let body: Data = Data((0..<300_000).map { UInt8($0 % 251) })
     static var sha: String { SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined() }
 
-    static func part() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("blob-\(UUID().uuidString).part") }
-
-    /// The app dropping its requests (a route change) is a drop: the caller hears a lost
-    /// connection, never a cancel it didn't ask for.
+    /// The app dropping its requests (a route change) is a drop: it is asked again, and the caller
+    /// never hears a cancel it didn't ask for.
     @Test func theAppsOwnCancelIsADrop() async throws {
-        let server = try TestBlobServer { _, _ in .hang }
+        let body = Self.body
+        let server = try TestBlobServer { n, _ in n == 1 ? .hang : .send(status: 200, headers: [:], body: body, cutAfter: nil) }
         defer { server.stop() }
+        let t = TempCache(); defer { t.remove() }
         let client = APIClient(base: server.base)
-        let part = Self.part()
-        defer { try? FileManager.default.removeItem(at: part) }
-        let t = Task { try await client.fetchBlob(Self.sha, to: part, size: Int64(Self.body.count)) { _, _ in } }
-        for _ in 0..<100 where server.requests.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(server.requests.count == 1)
+        let cache = t.cache
+        let got = Task { try await BlobDownload.file(sha: Self.sha, name: "x", client: client, cache: cache, downloads: BlobDownloads(waits: [0.05])) }
+        await eventually { server.requests.count == 1 }
         client.abortAll()
-        do {
-            try await t.value
-            Issue.record("it should have failed")
-        } catch is CancellationError {
-            Issue.record("an app-side abort came back as a cancel")
-        } catch let e as URLError {
-            #expect(e.code == .networkConnectionLost)
-        }
+        #expect(try Data(contentsOf: await got.value) == body)
+        #expect(server.requests.count == 2)
     }
 
     /// A caller already gone when the request would start: nothing is asked.
     @Test func aCancelBeforeTheRequestStartsHolds() async throws {
         let server = try TestBlobServer { _, _ in .hang }
         defer { server.stop() }
-        let client = APIClient(base: server.base)
-        let part = Self.part()
-        defer { try? FileManager.default.removeItem(at: part) }
-        let t = Task {
+        let t = TempCache(); defer { t.remove() }
+        let client = APIClient(base: server.base), cache = t.cache
+        let got = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            try await client.fetchBlob(Self.sha, to: part, size: Int64(Self.body.count)) { _, _ in }
+            return try await BlobDownload.file(sha: Self.sha, name: "x", client: client, cache: cache)
         }
-        await #expect(throws: CancellationError.self) { try await t.value }
+        await #expect(throws: CancellationError.self) { try await got.value }
         try await Task.sleep(for: .milliseconds(300))
         #expect(server.requests.isEmpty)
     }
@@ -126,10 +117,8 @@ final class TestBlobServer: @unchecked Sendable {
                          body: body.subdata(in: from..<body.count), cutAfter: nil)
         }
         defer { server.stop() }
-        let client = APIClient(base: server.base)
-        let name = "test-\(UUID().uuidString).bin"
-        let url = try await BlobDownload.file(sha: Self.sha, name: name, size: Int64(body.count), client: client)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let t = TempCache(); defer { t.remove() }
+        let url = try await BlobDownload.file(sha: Self.sha, name: "x.bin", size: Int64(body.count), client: APIClient(base: server.base), cache: t.cache)
         #expect(try Data(contentsOf: url) == body)
         #expect(server.requests.count == 2)
         let resumedFrom = try #require(server.requests[1])
@@ -143,9 +132,8 @@ final class TestBlobServer: @unchecked Sendable {
             .send(status: 200, headers: [:], body: body, cutAfter: n == 1 ? 50_000 : nil)
         }
         defer { server.stop() }
-        let client = APIClient(base: server.base)
-        let url = try await BlobDownload.file(sha: Self.sha, name: "test-\(UUID().uuidString).bin", size: Int64(body.count), client: client)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let t = TempCache(); defer { t.remove() }
+        let url = try await BlobDownload.file(sha: Self.sha, name: "x.bin", size: Int64(body.count), client: APIClient(base: server.base), cache: t.cache)
         #expect(try Data(contentsOf: url) == body)
     }
 }

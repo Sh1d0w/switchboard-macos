@@ -112,7 +112,7 @@ struct ModelMentionList: View {
                         let why = ModelMention.disabled(m)
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: "cpu").foregroundStyle(.secondary).frame(width: 16)
-                            Text(m.label).lineLimit(1)
+                            Text(ModelNames.shortName(m)).lineLimit(1)
                             if let why { Text(why).font(.caption).foregroundStyle(.sbOrange).lineLimit(1) }
                             Spacer(minLength: 0)
                         }

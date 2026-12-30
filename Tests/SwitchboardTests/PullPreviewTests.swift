@@ -54,6 +54,33 @@ import WebKit
         #expect(PullLogic.duration(75) == "1m 15s" && PullLogic.duration(9) == "9s")
     }
 
+    @Test func stageGatesAndChecksThatNeverRan() {
+        let tester: JSON = ["key": "tester", "ok": false, "state": "waiting", "label": "Tester waiting"]
+        let pv: JSON = ["state": "open", "mergeable": true, "head_sha": "abcdef1234567", "checks": ["state": "none"], "agent": ["advisor": "none"],
+                        "gates": [["key": "open", "ok": true], ["key": "checks", "ok": true, "label": "No checks"], ["key": "advisor", "ok": true, "label": "Advisor"], tester]]
+        #expect(PullLogic.shownGates(pv).map { $0["key"].string } == ["checks", "tester"])
+        #expect(PullLogic.gateText(pv["gates"].array[1], pv) == "No checks" && PullLogic.gateState(pv["gates"].array[1], pv) == "missing")
+        #expect(PullLogic.gateState(tester, pv) == "waiting" && PullLogic.blockers(pv) == "tester waiting")
+        #expect(PullLogic.barText(.ready, pv, seen: "", number: 1).hasPrefix("The gate is green."))  // (checks that never ran aren't counted)
+        let pending: JSON = ["checks": ["state": "pending"], "gates": [["key": "checks", "ok": false]]]
+        #expect(PullLogic.gateState(pending["gates"].array[0], pending) == "running" && PullLogic.blockers(pending) == "checks still running")
+        #expect(PullLogic.planWords(["stages": [["stage": "planner", "state": "passed"]]]) == "planned by the planner")
+    }
+
+    @Test func theConversationInOrder() {
+        let pv: JSON = ["comments": [["author": "b", "at": "2026-12-02T10:00:00Z", "body": "two"]],
+                        "reviews": [["author": "a", "at": "2026-12-01T10:00:00Z", "body": "one", "state": "approved"], ["author": "c", "body": "", "state": "approved"]],
+                        "threads": [["path": "x.go", "line": 3, "comments": [["at": "2026-12-03T10:00:00.5Z", "body": "three"]]]]]
+        #expect(PullCommentsView.items(pv).map(\.id) == ["review0", "comment0", "thread0"])
+    }
+
+    @Test func diffFilesCountBinaryAsUnknown() {
+        let files = PullLogic.diffFiles(["files": [["path": "a", "additions": 3, "deletions": 1, "patch": "@@"], ["path": "b.png", "omitted": "binary", "additions": 0]]])
+        #expect(files[0]["added"].int == 3 && files[1]["added"].int == -1)
+        #expect(DiffFilesView.pick([["path": "b.png"], files[0]], "")?["path"].string == "a")
+        #expect(DiffFilesView.pick(files, "b.png")?["path"].string == "b.png")
+    }
+
     @Test func mediaPathAndPolicy() {
         #expect(Sandbox.mediaPath("/api/v1/projects/p1/pulls/shop/12/media"))
         #expect(Sandbox.mediaPath("/api/v1/projects/p1/pulls/org%2Fshop/12/media"))

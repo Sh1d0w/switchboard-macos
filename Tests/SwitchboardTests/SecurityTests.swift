@@ -73,9 +73,10 @@ import Testing
         #expect(SecurityGate.decide(s("none"), paired: false, revoked: false) == nil)
         // a fresh server: claim
         if case .claim = SecurityGate.decide(s("locked", claimed: false, claim: true), paired: false, revoked: false) {} else { Issue.record("locked → claim") }
-        // optional and grace serve an unpaired app
-        #expect(SecurityGate.decide(s("optional", claimed: false, claim: true), paired: false, revoked: false) == nil)
-        #expect(SecurityGate.decide(s("grace"), paired: false, revoked: false) == nil)
+        // an older server's optional and grace: an app that isn't paired is shown the way in all the same
+        if case .claim = SecurityGate.decide(s("optional", claimed: false, claim: true), paired: false, revoked: false) {} else { Issue.record("optional → claim") }
+        if case .pair = SecurityGate.decide(s("grace"), paired: false, revoked: false) {} else { Issue.record("grace → pair") }
+        #expect(SecurityGate.decide(s("grace"), paired: true, revoked: false) == nil)
         // enforced: pair
         if case .pair = SecurityGate.decide(s("enforced"), paired: false, revoked: false) {} else { Issue.record("enforced → pair") }
         #expect(SecurityGate.decide(s("enforced"), paired: true, revoked: false) == nil)

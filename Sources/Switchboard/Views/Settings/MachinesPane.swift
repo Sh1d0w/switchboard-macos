@@ -41,6 +41,7 @@ struct MachinesPane: View {
         let i = m.info
         var parts: [String] = []
         if m.id == "local" { parts.append("the server itself") }
+        if !i["hostname"].string.isEmpty, i["hostname"].string != m.name { parts.append(i["hostname"].string) }  // (the name says it when they match)
         if !i["os"].string.isEmpty { parts.append(i["os"].string) }
         if !i["arch"].string.isEmpty { parts.append(i["arch"].string) }
         if i["cpus"].int > 0 { parts.append(i["cpus"].int == 1 ? "1 CPU" : "\(i["cpus"].int) CPUs") }
@@ -55,10 +56,47 @@ struct MachinesPane: View {
         return parts.joined(separator: " · ")
     }
 
-    private func stateTag(_ m: Machine) -> (String, Color)? {
+    /// A machine that runs another build than the server's: what it runs, whether it updates on its
+    /// own, and the server's reason as it is when it can't, or not yet (MACH-001).
+    static func outdatedText(_ o: JSON) -> String {
+        let build = o["build"].string.isEmpty ? "?" : o["build"].string, reason = o["reason"].string
+        if !o["self_update"].bool {
+            let byHand = "runs \(build) on \(o["arch"].string.isEmpty ? "?" : o["arch"].string): update it by hand"
+            return reason.isEmpty ? byHand : "\(byHand) (\(reason))"
+        }
+        return reason.isEmpty ? "runs \(build): updating itself to the server's" : "runs \(build), waiting for its update: \(reason)"
+    }
+
+    /// Its Docker as one line: "Docker 29.1.0 · Docker CE · live-restore on" ("" when it isn't known).
+    static func dockerLine(_ d: JSON) -> String {
+        guard !d["version"].string.isEmpty else { return "" }
+        var parts = ["Docker \(d["version"].string)"]
+        switch d["source"].string {
+        case "ce": parts.append("Docker CE")
+        case "distro": parts.append(d["package"].string.isEmpty ? "the distribution's" : "the distribution's (\(d["package"].string))")
+        case "other": parts.append("its own install")
+        default: break
+        }
+        parts.append(d["rootless"].bool ? "rootless" : d["live_restore"].bool ? "live-restore on" : "live-restore off")
+        return parts.joined(separator: " · ")
+    }
+
+    struct Notice: Hashable { var text = "", command = "", docs = "" }
+    /// What Set up again would fix in its Docker, the server's words as they are.
+    static func dockerNotices(_ d: JSON) -> [Notice] {
+        d["notices"].array.map { Notice(text: $0.stringOrNil ?? $0["text"].string, command: $0["command"].string, docs: $0["docs"].string) }
+            .filter { !$0.text.isEmpty }
+    }
+
+    static func loadText(_ m: Machine) -> String {
+        let n = m.raw["running"].int
+        return m.capacity > 0 ? "\(n) of \(m.capacity)" : n == 1 ? "1 chat" : "\(n) chats"
+    }
+
+    static func stateTag(_ m: Machine) -> (String, Color)? {
         let o = m.raw["outdated"]
         if o.exists {
-            return (o["self_update"].bool ? "updating itself" : "outdated", .sbYellow)
+            return (o["self_update"].bool && o["reason"].string.isEmpty ? "updating itself" : "outdated", .sbYellow)
         }
         if !m.online { return ("offline", .sbRed) }
         if m.raw["removing"].bool { return ("removing when idle", .sbYellow) }
@@ -75,7 +113,7 @@ struct MachinesPane: View {
                     .accessibilityLabel(o.exists ? "Outdated" : !m.online ? "Offline" : m.state == "draining" ? "Draining" : "Online")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(m.displayName).fontWeight(.medium)
-                    Text(Self.detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    if !Self.detail(m).isEmpty { Text(Self.detail(m)).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
                     // what runs beside its chats: "2 Docker · 9.4 GB" (RES-004)
                     let runs = Res.machineLine(totals: m.raw["resources"], known: store.res.machine(m.id))
                     if !runs.isEmpty {
@@ -83,28 +121,35 @@ struct MachinesPane: View {
                             .accessibilityIdentifier("machineRuns")
                     }
                     if o.exists {
-                        Text(o["self_update"].bool ? "runs \(o["build"].string): updating itself to the server's"
-                             : "runs \(o["build"].string) on \(o["arch"].string): update it by hand (swbctl setup machine)")
-                            .font(.caption).foregroundStyle(.sbYellow)
+                        Text(Self.outdatedText(o)).font(.caption).foregroundStyle(.sbYellow)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                 }
                 Spacer()
-                if let (t, c) = stateTag(m) { Tag(text: t, color: c) }
-                Text("\(m.raw["running"].int) of \(m.capacity)").monospacedDigit().foregroundStyle(.secondary).help("Chats running here, of how many at once")
+                if let (t, c) = Self.stateTag(m) { Tag(text: t, color: c) }
+                Text(Self.loadText(m)).monospacedDigit()
+                    .foregroundStyle(m.capacity > 0 && m.raw["running"].int >= m.capacity ? AnyShapeStyle(Color.sbYellow) : AnyShapeStyle(.secondary))
+                    .help("Chats running here, of how many at once")
                 Button { inspecting = m } label: { Image(systemName: "chart.bar.xaxis") }
                     .buttonStyle(.borderless).accessibilityLabel("CPU, memory, disks and storage").help("CPU, memory, disks and storage")
                 Button { editing = m } label: { Image(systemName: "pencil") }
                     .buttonStyle(.borderless).accessibilityLabel("Labels, chats at once and price").help("Labels, chats at once and price")
                 Toggle("Runs chats", isOn: Binding(get: { m.state == "active" }, set: { patch(m, ["state": .string($0 ? "active" : "draining")]) }))
                     .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                    .opacity(m.raw["removing"].bool ? 0 : 1).disabled(m.raw["removing"].bool)  // (Keep or Remove now, below)
+                    .accessibilityHidden(m.raw["removing"].bool)
                     .help(m.state == "active" ? "New chats can start here" : "No new chats start here; running ones finish here, then move elsewhere when they next start")
+            }
+            ForEach(Self.dockerNotices(m.raw["docker"]), id: \.self) { n in
+                MachineNotice(notice: n).padding(.leading, 38)
             }
             if m.raw["removing"].bool {
                 HStack {
-                    Text("Removed once its chats finish, then it uninstalls itself.").font(.callout)
+                    Label("Removed once its chats finish. Remove now loses uncommitted work there.", systemImage: "clock")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Keep") { patch(m, ["state": "active"]) }
-                    ArmedButton(title: "Remove now", armed: "Stop its chats and uninstall it?") { remove(m, force: true) }
+                    ArmedButton(title: "Remove now", armed: "Stop its chats and uninstall it?") { remove(m, force: true) }.help(Self.uninstallTip)
                 }
                 .padding(.leading, 32)
             }
@@ -170,7 +215,11 @@ struct MachinesPane: View {
     private func remove(_ m: Machine, force: Bool) {
         guard let c = store.client else { return }
         Task {
-            do { _ = try await c.call("DELETE", "/machines/\(m.id)", query: force ? ["force": "1"] : [:]); err = "" } catch { err = error.localizedDescription }
+            do {
+                _ = try await c.callFull("DELETE", "/machines/\(m.id)", query: force ? ["force": "1"] : [:], purpose: "Remove this machine")
+                err = ""
+            } catch let e as ConfirmRefused where e.reason == ConfirmRefused.cancelled.reason {  // given up: it stays
+            } catch { err = error.localizedDescription }
             await store.loadMachines()
         }
     }
@@ -223,13 +272,44 @@ struct MachinesPane: View {
         let ls = labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         Task {
             do {
-                added = try await c.call("POST", "/machines", body: ["name": .string(name.trimmingCharacters(in: .whitespaces)), "labels": .array(ls.map { .string($0) })])
+                // (Owner and confirmed: its token lets a computer take chats and their secrets)
+                added = try await c.confirmed("POST", "/machines", body: ["name": .string(name.trimmingCharacters(in: .whitespaces)), "labels": .array(ls.map { .string($0) })],
+                                              purpose: "Add this machine")
                 name = ""; labels = ""; err = ""
                 if viaSSH { ssh.start(install: added["install"].string, token: added["token"].string) }
+            } catch let e as ConfirmRefused where e.reason == ConfirmRefused.cancelled.reason {  // given up: the form stays
             } catch { err = error.localizedDescription }
             busy = false
             await store.loadMachines()
         }
+    }
+}
+
+/// A line under a machine: what its Docker needs, with the command that fixes it to copy and the how-to.
+private struct MachineNotice: View {
+    let notice: MachinesPane.Notice
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.sbYellow)
+                Text(notice.text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if !notice.command.isEmpty || !notice.docs.isEmpty {
+                    Button(open ? "Hide" : "Fix…") { open.toggle() }.controlSize(.small)
+                }
+            }
+            if open {
+                if !notice.command.isEmpty {
+                    Text("Run this on that machine:").foregroundStyle(.secondary)
+                    CopyRow(label: "Command", value: notice.command)
+                }
+                if let u = URL(string: notice.docs), u.scheme == "https" { Link("How to fix", destination: u) }
+            }
+        }
+        .font(.caption)
+        .accessibilityIdentifier("machineDockerNotice")
     }
 }
 
@@ -257,7 +337,7 @@ private struct MachineEditSheet: View {
                     Text(why).font(.caption).foregroundStyle(.sbRed)
                 }
             }
-            if machine.id != "local" {
+            if machine.id != "local", !machine.raw["removing"].bool {
                 Section {
                     HStack {
                         Text(MachinesPane.uninstallTip).font(.caption).foregroundStyle(.secondary)
@@ -295,7 +375,12 @@ private struct MachineEditSheet: View {
     private func remove() {
         guard let c = store.client else { return }
         Task {
-            do { _ = try await c.call("DELETE", "/machines/\(machine.id)"); await store.loadMachines(); dismiss() } catch { err = error.localizedDescription }
+            do {
+                _ = try await c.confirmed("DELETE", "/machines/\(machine.id)", purpose: "Remove this machine")
+                await store.loadMachines()
+                dismiss()
+            } catch let e as ConfirmRefused where e.reason == ConfirmRefused.cancelled.reason {  // given up: it stays
+            } catch { err = error.localizedDescription }
         }
     }
 }
@@ -374,6 +459,8 @@ private struct MachineInspectSheet: View {
                     Text([usage["hostname"].string, usage["os"].string, usage["kernel"].string, usage["arch"].string,
                           "up \(usage["uptime_s"].int / 3600) h"].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
                 }
+                let docker = MachinesPane.dockerLine(usage["docker_host"].exists ? usage["docker_host"] : machine.raw["docker"])
+                if !docker.isEmpty { LabeledContent("Its Docker") { Text(docker).font(.caption) } }
             }
         }
     }
@@ -411,7 +498,7 @@ private struct MachineInspectSheet: View {
                 if storage["partial"].bool { Text("Part of it couldn't be measured in time: sizes are at least these.").font(.caption).foregroundStyle(.sbYellow) }
                 ForEach(storage["images"].array, id: \.self) { im in
                     item(title: im["project_name"].string.isEmpty ? (im["names"].strings.first ?? "untagged image") : "\(im["project_name"].string) image",
-                         sub: "\(im["kind"].string)\(im["current"].bool ? " · current" : "")\(im["in_use"].bool ? " · in use" : "") · frees \(Fmt.bytes(im["unique"].int64)) of \(Fmt.bytes(im["size"].int64))",
+                         sub: "\(im["kind"].string)\(im["current_unknown"].bool ? " · unknown" : im["current"].bool ? " · current" : "")\(im["in_use"].bool ? " · in use" : "") · frees \(Fmt.bytes(im["unique"].int64)) of \(Fmt.bytes(im["size"].int64))",
                          clean: im["clean"], kind: "image", id: im["id"].string, about: im)
                 }
                 ForEach(storage["projects"].array, id: \.self) { p in

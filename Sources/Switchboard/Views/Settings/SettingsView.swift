@@ -17,7 +17,8 @@ struct SettingsView: View {
         Section(id: "models", name: "Models", symbol: "cpu", blurb: "Model providers, the models agents use, the advisor and memory search.", color: .sbPurple),
         Section(id: "connections", name: "Connections", symbol: "powerplug", blurb: "Git hosts, outside tools, and which repositories projects may use.", color: .sbGreen),
         Section(id: "websearch", name: "Web search", symbol: "globe", blurb: "How agents search the web. Only the search words leave this server.", color: .sbBlue),
-        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look, and how long archived ones are kept.", color: .sbTeal),
+        Section(id: "chat", name: "Chat", symbol: "bubble.left.and.bubble.right", blurb: "How chats look.", color: .sbTeal),
+        Section(id: "archived", name: "Archived chats", symbol: "archivebox", blurb: "Every project's: find one to read or bring back, and clear out old ones.", color: .sbBrown),
         Section(id: "notifications", name: "Notifications", symbol: "bell.badge", blurb: "How agents reach you when you're not looking: a notification, a chime, or nothing.", color: .sbRed),
         Section(id: "operator", name: "Operator", symbol: "headset", blurb: "The server's own assistant: its model, its daily cap, and what it may propose.", color: .sbIndigo),
     ]
@@ -27,7 +28,7 @@ struct SettingsView: View {
         Section(id: "machines", name: "Machines", symbol: "desktopcomputer", blurb: "The computers chats run on.", color: .sbIndigo),
         Section(id: "resources", name: "Docker & devices", symbol: "shippingbox", blurb: "What agents run beside their chats: Docker, Android devices and a browser, set up ahead.", color: .sbTeal),
         Section(id: "backups", name: "Backups", symbol: "externaldrive.badge.icloud", blurb: "Encrypted backups of everything on this server, to storage you own.", color: .sbOrange),
-        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost per project and model.", color: .sbPink),
+        Section(id: "usage", name: "Usage", symbol: "gauge.with.dots.needle.33percent", blurb: "Tokens and cost by account, model and project, and what is known of your plans' limits.", color: .sbPink),
         Section(id: "export", name: "Export", symbol: "square.and.arrow.down", blurb: "Chats as JSON Lines in a zip, to look into what a model did.", color: .sbCyan),
     ]
     static var all: [Section] { agents + server }
@@ -81,6 +82,7 @@ struct SettingsView: View {
         case "connections": ConnectionsPane()
         case "websearch": WebSearchPane()
         case "chat": ChatSettingsPane()
+        case "archived": ArchivedPane()
         case "notifications": NotificationsPane()
         case "server": ServerPane()
         case "security": SecurityPane()

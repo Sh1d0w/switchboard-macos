@@ -8,7 +8,7 @@ import Network
 /// - and, for plain http off this computer, goes only while the route is a mesh (MeshRoute).
 /// No Origin or Sec-Fetch-Site header is sent (the server's cross-site guard).
 final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate, @unchecked Sendable {
-    static let clientApi = 2
+    static let clientApi = 6
     static let clientApiMin = 1
 
     /// The address as the user typed it (saved, shown).
@@ -171,7 +171,7 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
 
     /// A 401 from the device check: its hook hears the code and which token the request carried
     /// (an answer about an older token is stale).
-    private func noteRefusal(_ r: URLRequest, _ status: Int, _ data: Data) {
+    func noteRefusal(_ r: URLRequest, _ status: Int, _ data: Data) {
         guard status == 401, let code = (try? JSON(data: data))?["error"].stringOrNil,
               code == "pair_required" || code == "device_revoked" else { return }
         let sent = r.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) } ?? ""
@@ -337,15 +337,6 @@ final class APIClient: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate,
 
     static func validSha(_ sha: String) -> Bool {
         sha.count == 64 && sha.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
-    }
-
-    func blob(_ sha: String) async throws -> Data {
-        guard Self.validSha(sha) else { throw AppError.message("Not a file of this server") }
-        try routeCheck()
-        let r = makeRequest("GET", "/blobs/\(sha)", timeout: 600)
-        let (data, resp) = try await perform(r)
-        guard (200..<300).contains(resp.statusCode) else { throw AppError.message("Couldn't load the file (HTTP \(resp.statusCode))") }
-        return data
     }
 
     // MARK: - The event stream

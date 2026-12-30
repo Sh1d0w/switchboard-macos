@@ -18,13 +18,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var modelWaiting: Set<String> = []
     /// Chats whose wait was given up: told once as failed.
     private var waitFailed: Set<String> = []
+    /// Why the ChatGPT plan stopped a chat, until it runs again.
+    private var planStopped: [String: String] = [:]
     private var available: Bool { Bundle.main.bundleIdentifier != nil }
     weak var store: AppStore?
 
     /// A different server: its ids and event numbers mean nothing here.
     func reset() {
         seen = []; left = []; firstLoad = true; queuedNeeds = []; queuedDone = []
-        flushTask?.cancel(); flushTask = nil; lastFinished = 0; modelWaiting = []; waitFailed = []
+        flushTask?.cancel(); flushTask = nil; lastFinished = 0; modelWaiting = []; waitFailed = []; planStopped = [:]
     }
 
     func setup() async {
@@ -57,7 +59,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         for it in new { seen.insert(it.id) }
         updateBadge(store)
         guard Prefs.notifyNeedsYou, mode != "off" else { return }
-        let front = NSApp.isActive && !store.showDashboard && !store.showOperator ? store.openThreadID : nil
+        let front = NSApp.isActive && store.showsChat ? store.openThreadID : nil
         let tell = new.filter { $0.threadID.isEmpty || $0.threadID != front }
         guard !tell.isEmpty else { return }
         queuedNeeds += tell
@@ -65,7 +67,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func updateBadge(_ store: AppStore) {
-        NSApp.dockTile.badgeLabel = store.inbox.isEmpty ? nil : "\(store.inbox.count)"
+        NSApp.dockTile.badgeLabel = store.needsCount == 0 ? nil : "\(store.needsCount)"
     }
 
     func chatOpened(_ id: String, store: AppStore) {
@@ -90,6 +92,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             queuedDone.removeAll { $0 == e.threadID }
             return
         }
+        if e.type == "run_started" { planStopped[e.threadID] = nil }
+        if e.type == "error", let why = Self.planStop(e.payload) { planStopped[e.threadID] = why }
         // (the failed turn's end comes after its error)
         if e.type == "run_finished" && modelWaiting.contains(e.threadID) { return }
         guard e.type == "run_finished", e.id > lastFinished, !e.payload["compact"].bool else { return }
@@ -98,7 +102,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard let t = store.threads[e.threadID], t.parentID.isEmpty else { return }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         guard now - e.ts < 10 * 60 * 1000 else { return }
-        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard && !store.showOperator { return }
+        if NSApp.isActive && store.openThreadID == t.id && store.showsChat { return }
         queuedDone.append(t.id)
         scheduleFlush()
     }
@@ -109,7 +113,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         self.store = store
         modelWaiting.remove(id)
         guard Prefs.notifyFinished, mode != "off", let t = store.threads[id], t.parentID.isEmpty, !t.archived else { return }
-        if NSApp.isActive && store.openThreadID == t.id && !store.showDashboard && !store.showOperator { return }
+        if NSApp.isActive && store.openThreadID == t.id && store.showsChat { return }
         waitFailed.insert(id)
         queuedDone.append(id)
         scheduleFlush()
@@ -149,8 +153,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 let last = store.chat?.threadID == t.id
                     ? store.chat?.rows.last(where: { $0.kind == .assistant })?.text ?? "" : ""
                 let pname = store.project(t.projectID)?.name ?? ""
-                let failed = waitFailed.remove(t.id) != nil
-                let text = failed ? "Its model couldn't be reached" : (last.isEmpty ? "Waiting for you" : last)
+                let why = waitFailed.remove(t.id) != nil ? "Its model couldn't be reached" : planStopped[t.id]
+                let failed = why != nil
+                let text = why ?? (last.isEmpty ? "Waiting for you" : last)
                 post(id: "done:" + t.id, title: "\(store.chatLabel(t)) " + (failed ? "failed" : "finished"),
                      body: oneLine(pname.isEmpty || pname == store.chatLabel(t) ? text : pname + " · " + text, 280), info: ["chat": t.id])
             } else if done.count > 1 {
@@ -158,6 +163,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         chime()
+    }
+
+    /// The ChatGPT plan stopped the chat, until the user does something: how it's told (nil for any other error).
+    nonisolated static func planStop(_ p: JSON) -> String? {
+        guard p["kind"].string.hasPrefix("plan_") else { return nil }
+        return p["kind"].string == "plan_limit" ? "Your ChatGPT plan reached a usage limit" : oneLine(p["message"].string, 240)
     }
 
     func describe(_ it: InboxItem, _ store: AppStore) -> (String, String) {
@@ -171,7 +182,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let b = it.body
         switch it.kind {
         case "question":
-            return ("\(chat) asks", body(it.bodyText))
+            return ("\(chat) asks", body(ArtifactLinks.named(it.bodyText, store.artifacts)))
         case "mcp_auth":
             return ("\(b["server_name"].string) needs you to sign in again", body(b["reason"].string))
         case "resource":

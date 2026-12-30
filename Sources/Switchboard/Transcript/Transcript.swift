@@ -484,9 +484,9 @@ struct TranscriptBuilder {
         case "answer":
             if let i = index(.question, "q:" + s("id")) {
                 rows[i].status = "answered"
-                var o = rows[i].payload.object; o["answer"] = p["text"]; rows[i].payload = .object(o)
+                var o = rows[i].payload.object; o["answer"] = p["text"]; o["answer_via"] = p["via"]; rows[i].payload = .object(o)
             } else {
-                system(e, "You answered: " + oneLine(s("text"), 120), icon: "answer")
+                system(e, (s("via") == "operator" ? "Answered via Operator: " : "You answered: ") + oneLine(s("text"), 120), icon: "answer")
             }
         case "approval":
             var r = Row(id: "ap:" + s("id"), kind: .approval, eventID: e.id, ts: e.ts)
@@ -533,7 +533,9 @@ struct TranscriptBuilder {
             // its model couldn't be reached: it waits for it, a muted line, not a red row (CHAT-018)
             if s("kind") == "model_unreachable" { system(e, s("message"), icon: "unplug"); return }
             var r = Row(id: "e\(e.id)", kind: .error, eventID: e.id, ts: e.ts)
-            r.text = s("message"); append(r)
+            r.text = s("message")
+            if s("kind").hasPrefix("plan_") { r.status = s("kind"); r.payload = p }  // the ChatGPT plan stopped the chat
+            append(r)
         case "egress_blocked":
             var r = Row(id: "e\(e.id)", kind: .error, eventID: e.id, ts: e.ts)
             // (the chat's Android device or browser asked: marked so)

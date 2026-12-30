@@ -16,17 +16,36 @@ final class VideoViewerModel {
     var latestVersion: Int
 
     // playing
-    let player = AVPlayer()
-    private(set) var load: Load = .idle
+    let blob = BlobPlayer()
+    var player: AVPlayer { blob.player }
+    /// The review copy plays while it downloads: ready once its first frame can show.
+    var load: Load {
+        if let e = notConnected { return .failed(e) }
+        switch blob.state {
+        case .idle: return .idle
+        case .loading: return .loading(blob.received, blob.total)
+        case .ready: return .ready
+        case .failed(let why): return .failed(why)
+        }
+    }
+    private var notConnected: String?
+    @ObservationIgnored private var loadStart = Date()
+
+    /// "Loading the preview · 1.2 of 40.0 MB", and for a long one how long still.
+    var loadLine: String {
+        guard case .loading(let done, let all) = load else { return "" }
+        var parts = ["Loading the preview", BlobDownload.progressText(done, of: all)]
+        let secs = Date().timeIntervalSince(loadStart)
+        if duration > 20 * 60, secs > 5, done > 0, all > done { parts.append(UploadText.timeLeft(Double(all - done) / (Double(done) / secs))) }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     private(set) var time: Double = 0
     private(set) var playing = false
     private(set) var rate: Float = 1
     var muted = false { didSet { player.isMuted = muted } }
     var volume: Float = 1 { didSet { player.volume = volume } }
     @ObservationIgnored private var observer: Any?
-    @ObservationIgnored private var statusWatch: NSKeyValueObservation?
     @ObservationIgnored private var playWatch: NSKeyValueObservation?
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var resumeAt: Double?
 
     // a note being made
@@ -74,9 +93,7 @@ final class VideoViewerModel {
     }
 
     func stop() {
-        loadTask?.cancel()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
+        blob.close()
         if let observer { player.removeTimeObserver(observer) }
         observer = nil
         playWatch = nil
@@ -110,56 +127,22 @@ final class VideoViewerModel {
             tokens = carried
         }
         resumeAt = min(keep, m.duration)
-        player.pause()
-        player.replaceCurrentItem(with: nil)  // (the old picture never plays under the new one's loading)
-        statusWatch = nil
-        startLoading()
+        startLoading()  // (the old picture never plays under the new one's loading)
     }
 
     // MARK: Loading the review copy
 
     func startLoading() {
-        guard let c = AppStore.shared.client else { load = .failed("Not connected to a server"); return }
-        loadTask?.cancel()
-        let r = manifest.review, total = r.size
-        let version = doc.version
-        let name = Self.previewName(version)
-        load = .loading(0, total)
-        loadTask = Task {
-            do {
-                let url = try await BlobDownload.file(sha: r.sha, name: name, size: total, client: c) { done, all in
-                    Task { @MainActor [weak self] in
-                        guard let self, case .loading = self.load else { return }
-                        self.load = .loading(done, all)
-                    }
-                }
-                guard !Task.isCancelled, doc.version == version else { return }
-                play(url)
-            } catch is CancellationError {
-                // (a cancel this viewer didn't ask for still says so, with Try Again)
-                if !Task.isCancelled, doc.version == version { load = .failed("The download stopped.") }
-            } catch {
-                if !Task.isCancelled, doc.version == version { load = .failed(error.localizedDescription) }
-            }
-        }
+        guard let c = AppStore.shared.client else { blob.close(); notConnected = "Not connected to a server"; return }
+        notConnected = nil
+        loadStart = Date()
+        let r = manifest.review
+        blob.open(.init(sha: r.sha, name: Self.previewName(doc.version), size: r.size), client: c, at: resumeAt, play: false)
+        resumeAt = nil
     }
 
-    private func play(_ url: URL) {
-        let item = AVPlayerItem(url: url)
-        item.audioTimePitchAlgorithm = .spectral  // (slower and faster keep the pitch)
-        player.replaceCurrentItem(with: item)
-        statusWatch = item.observe(\.status) { [weak self] item, _ in
-            Task { @MainActor in
-                guard let self, item === self.player.currentItem else { return }
-                if item.status == .readyToPlay {
-                    self.load = .ready
-                    if let t = self.resumeAt { self.resumeAt = nil; self.seek(t) }
-                } else if item.status == .failed {
-                    self.load = .failed(item.error?.localizedDescription ?? "The preview can't be played.")
-                }
-            }
-        }
-    }
+    /// Another try, from where it stopped.
+    func tryAgain() { if notConnected == nil, case .failed = blob.state { blob.tryAgain() } else { startLoading() } }
 
     // MARK: Transport
 
@@ -169,7 +152,8 @@ final class VideoViewerModel {
             let itemEnd = player.currentItem?.duration.seconds
             let end = min(duration, itemEnd.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? duration)
             if frame >= lastFrame || time >= end - 1 / fps { seek(0) }
-            player.playImmediately(atRate: rate)
+            guard load == .ready else { return }
+            blob.play(atRate: rate)
         }
         playing.toggle()
     }

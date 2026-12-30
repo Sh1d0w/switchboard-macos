@@ -30,11 +30,10 @@ struct DockSheet: View {
                     ArtifactPanel()  // an artifact opened from a link or the list takes the view's place
                 } else {
                 switch panel {
-                case .overview, .changes: DockChanges(tid: tid).id(tid)
                 case .artifacts: DockArtifacts().id(tid)
                 case .memory: DockMemory().id(pid)
                 case .skills: DockSkills().id(pid)
-                case .pulls: DockPulls().id(tid)
+                case .overview, .pulls: DockPulls().id(tid)
                 }
                 }
             }
@@ -42,7 +41,6 @@ struct DockSheet: View {
             .environment(\.dockTitled, true)
         }
         .frame(width: size.width, height: size.height)
-        .onAppear { if panel == .changes, !tid.isEmpty { DockStore.shared.ensureChanges(store, tid) } }
     }
 
     private func close() {
@@ -54,17 +52,16 @@ struct DockSheet: View {
         store.dock = nil
     }
 
-    /// The view's size: at most its width (1600 Changes and Artifacts, 960 Pull requests, 900
+    /// The view's size: at most its width (1600 Artifacts and Pull requests, 900
     /// Memory, 1000 Skills) and the window's height less 80.
     static func size(_ p: DockPanel, window: CGSize) -> CGSize {
-        let w: CGFloat = [.changes: 1600, .artifacts: 1600, .pulls: 960, .memory: 900, .skills: 1000][p] ?? 1000
+        let w: CGFloat = [.artifacts: 1600, .pulls: 1600, .memory: 900, .skills: 1000][p] ?? 1000
         return CGSize(width: max(480, min(w, window.width - 80)), height: max(360, window.height - 80))
     }
 
     static func shortcut(_ p: DockPanel) -> String {
         switch p {
         case .overview: return "⇧⌘L"
-        case .changes: return "⇧⌘D"
         case .artifacts: return "⇧⌘A"
         case .memory: return "⇧⌘M"
         case .skills: return "⇧⌘K"
@@ -73,8 +70,8 @@ struct DockSheet: View {
     }
 }
 
-/// What the dock keeps up while a chat is open, whichever view shows: its changes and review,
-/// read when it opens and after each turn, and the stream's events the views care about.
+/// What the dock keeps up while a chat is open, whichever view shows: its review, read when it
+/// opens, and the stream's events the views care about.
 struct DockFeed: ViewModifier {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
@@ -85,18 +82,12 @@ struct DockFeed: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // A turn ended: the branch was published, so its changes may have moved.
-            .onChange(of: chat.thread?.isWorking ?? false) { was, now in
-                if was && !now, !tid.isEmpty, !isLean { DockStore.shared.fetchChanges(store, tid) }
-            }
             .task(id: tid) {
                 seenEvents = chat.events.count
                 DockStore.shared.floor = max(DockStore.shared.floor, store.lastEventID)
                 guard !tid.isEmpty, !isLean else { return }
                 try? await Task.sleep(for: .milliseconds(250))
                 if Task.isCancelled { return }
-                let archived = chat.thread.map { store.isArchived($0) } ?? false
-                if !archived || store.dock == .changes { DockStore.shared.ensureChanges(store, tid) }
                 await DockStore.shared.loadReview(store, tid)
             }
             // Until the app's event handler posts .dockEvent, the open chat's own events stand in.
@@ -113,8 +104,6 @@ struct DockFeed: ViewModifier {
                     Task { await DockStore.shared.loadReview(store, tid) }
                 }
             }
-            // switching to the coordinator closes Changes
-            .onChange(of: tid) { _, _ in if isLean && store.dock == .changes { store.dock = nil } }
     }
 }
 

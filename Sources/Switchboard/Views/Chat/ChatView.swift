@@ -107,7 +107,7 @@ struct ChatHeader: View {
                 .help("Open the chat that asked it")
             }
             StatusPill(chat: chat, measuring: measuring)
-            if chat.stats != nil || measuring { SpeedReadout(stats: chat.stats, measuring: measuring) }
+            SpeedReadout(chat: chat, measuring: measuring)
             if !t.automation.isEmpty { AutomationChip(id: t.automation, tight: tight) }
             if !measuring { ResourceChipSlot(chat: chat, tight: tight) }
             ChatDock(chat: chat)
@@ -128,7 +128,7 @@ struct ChatHeader: View {
                 .accessibilityLabel(m.testing ? "Testing model" : "Model untested")
             }
             if !t.consult.isEmpty {
-                Label(t.consult == "ended" ? "Consult agent · ended" : "Consult agent",
+                Label(ConsultCard.name(t.role) + (t.consult == "ended" ? " · ended" : ""),
                       systemImage: t.consult == "ended" ? "lock" : "bubble.left.and.bubble.right")
                     .font(.caption).padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.quaternary, in: .capsule)
@@ -229,25 +229,26 @@ struct StatusPill: View {
 /// The speed readout: a gauge tinted by how full the context is, and "58 tok/s" ("–" while there
 /// is none); hovering it shows the context panel.
 struct SpeedReadout: View {
-    let stats: ChatStats?
+    let chat: ChatSession
     var measuring = false
     @State private var hover = false
+    private var stats: ChatStats? { chat.stats.flatMap { $0.limit > 0 ? $0 : nil } }
 
     var body: some View {
         let used = stats.map { min(1, Double($0.context) / Double(max(1, $0.limit))) } ?? 0
         let tint: Color = used > 0.85 ? .sbRed : used > 0.6 ? .sbYellow : .sbAccent
         HStack(spacing: 4) {
-            Image(systemName: "gauge.with.dots.needle.50percent").font(.system(size: 12)).foregroundStyle(tint)
+            Image(systemName: "gauge.with.dots.needle.50percent").font(.system(size: 12)).foregroundStyle(stats == nil ? Color.secondary : tint)
             Text(measuring ? "120 tok/s" : label).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         .fixedSize()
         .contentShape(Rectangle())
-        .onHover { hover = $0 && stats?.limit ?? 0 > 0 }
+        .onHover { hover = $0 }
         .popover(isPresented: $hover, arrowEdge: .bottom) {
-            if let stats { ContextPanel(stats: stats, tint: tint, used: used) }
+            ContextPanel(stats: stats ?? ChatStats(.null), chat: chat, tint: tint, used: used)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Context \(Int((used * 100).rounded())) percent full, " + (label == "–" ? "no speed yet" : label.replacingOccurrences(of: "tok/s", with: "tokens per second")))
+        .accessibilityLabel(stats == nil ? "No context figures yet" : "Context \(Int((used * 100).rounded())) percent full, " + (label == "–" ? "no speed yet" : label.replacingOccurrences(of: "tok/s", with: "tokens per second")))
     }
 
     private var label: String {
@@ -361,6 +362,7 @@ struct OverflowMenu: View {
     @Environment(AppStore.self) private var store
     let chat: ChatSession
     let tight: Bool
+    @State private var deleting = false
     @State private var showTimers = false
 
     var body: some View {
@@ -392,12 +394,16 @@ struct OverflowMenu: View {
                     }
                 }
                 Section("This chat") {
+                    if store.work.supported, t.id == store.work.chat, store.work.cards.contains(where: \.isNew) {
+                        Button { store.work.markAllSeen() } label: { Label("Mark all work seen", systemImage: "checkmark.circle") }
+                    }
                     if t.parentID.isEmpty, let p = store.project(pid) {
                         Button { store.projectSettingsFor = p } label: { Label("Project settings…", systemImage: "gearshape") }
+                        Button { store.openArchived(pid) } label: { Label("Archived chats", systemImage: "archivebox") }
                     }
                     if store.op.supported {
                         Button { store.op.askAbout(t.id) } label: { Label("Ask Operator about this chat", systemImage: "headset") }
-                            .help("A new conversation with Operator about this chat, in its project")
+                            .help(store.op.global ? "Operator, with this chat named in the message box" : "A new conversation with Operator about this chat, in its project")
                     }
                     if let r = resourcesRow(t) {
                         Button { store.showResources = true } label: {
@@ -425,6 +431,13 @@ struct OverflowMenu: View {
                         } label: { Label("End", systemImage: "xmark.circle") }
                             .help("End this consult agent now: it reports back and everything of it is freed")
                     }
+                    // an archived chat, opened to read
+                    if t.archived && !t.isWorking && !t.parentID.isEmpty {
+                        if t.consult != "ended" {
+                            Button { store.setArchived(t.id, false) } label: { Label("Restore from Archive", systemImage: "tray.and.arrow.up") }
+                        }
+                        Button(role: .destructive) { deleting = true } label: { Label("Delete Chat…", systemImage: "trash") }
+                    }
                 }
                 let place = placeLine(t)
                 if place != nil || !branchLine(t).isEmpty {
@@ -445,6 +458,12 @@ struct OverflowMenu: View {
             .help("More: views, this chat, where it runs")
             .accessibilityLabel("More")
             .popover(isPresented: $showTimers, arrowEdge: .bottom) { TimersList(chat: chat) }
+            .alert("Delete “\(t.label)”?", isPresented: $deleting) {
+                Button("Delete Chat", role: .destructive) { store.deleteChat(t.id) }
+                Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            } message: {
+                Text("Its transcript, branch, files and agents go too" + (t.unsaved ? ", with work that isn't merged or saved." : "."))
+            }
             .onChange(of: store.openThreadID) { _, _ in showTimers = false }
         }
     }
@@ -522,38 +541,9 @@ enum StartWords {
     }
 }
 
-struct ContextGauge: View {
-    let stats: ChatStats
-    @State private var hover = false
-
-    var body: some View {
-        let used = min(1, Double(stats.context) / Double(max(1, stats.limit)))
-        let tint: Color = used > 0.85 ? .sbRed : used > 0.6 ? .sbYellow : .sbAccent
-        HStack(spacing: 6) {
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule().fill(tint).frame(width: max(6, 46 * used))
-            }
-            .frame(width: 46, height: 6)
-            Text(label).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .popover(isPresented: $hover, arrowEdge: .bottom) { ContextPanel(stats: stats, tint: tint, used: used) }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Context \(Int(used * 100)) percent used, \(label)")
-    }
-
-    private var label: String {
-        var s = "\(Steps.k(stats.context)) / \(Steps.k(stats.limit))"
-        if !stats.known { s += "?" }
-        if stats.tps > 0 { s += "  ·  \(Int(stats.tps.rounded())) tok/s" }
-        return s
-    }
-}
-
 struct ContextPanel: View {
     let stats: ChatStats
+    var chat: ChatSession? = nil
     let tint: Color
     let used: Double
 
@@ -569,72 +559,77 @@ struct ContextPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(stats.context.formatted()) / \(stats.limit.formatted()) tokens").font(.headline.monospacedDigit())
-                Spacer()
-                Text("\(Int((used * 100).rounded()))%").font(.headline).foregroundStyle(.tint)
-            }
-            if !stats.known {
-                Text("This model's context size isn't known: set it in Settings → Models.").font(.caption).foregroundStyle(.secondary)
-            }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.quaternary)
-                    Capsule().fill(tint).frame(width: max(6, g.size.width * used))
-                    if stats.compactAt > 0 {
-                        Rectangle().fill(.sbYellow).frame(width: 2)
-                            .offset(x: g.size.width * min(1, Double(stats.compactAt) / Double(max(1, stats.limit))))
-                    }
-                }
-            }
-            .frame(height: 6)
-            if stats.compactAt > 0 {
-                Text(stats.compactKind == "refresh" ? "starts afresh at ≈\(Steps.k(stats.compactAt))" : "summarises at ≈\(Steps.k(stats.compactAt))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if stats.breakdown.exists {
-                let vals = Self.categories.map { c in (c, c.key == "output" ? stats.output : stats.breakdown[c.key].int) }
-                let sum = max(1, vals.reduce(0) { $0 + $1.1 })
-                GeometryReader { g in
-                    HStack(spacing: 0) {
-                        ForEach(vals.filter { $0.1 > 0 }, id: \.0.key) { c, v in
-                            Rectangle().fill(c.color).frame(width: g.size.width * Double(v) / Double(sum))
-                        }
-                    }
-                    .clipShape(Capsule())
-                }
-                .frame(height: 7)
-                if stats.breakdown["cached"].int > 0 {
-                    Text("≈\(Steps.k(stats.breakdown["cached"].int)) of the input came from cache"
-                         + (stats.breakdown["new"].int > 0 ? " · ≈\(Steps.k(stats.breakdown["new"].int)) new" : ""))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                VStack(spacing: 2) {
-                    ForEach(vals.sorted { $0.1 > $1.1 }, id: \.0.key) { c, v in
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 2).fill(c.color).frame(width: 10, height: 10)
-                            Text(c.name).lineLimit(1)
-                            Spacer()
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(.quaternary)
-                                Capsule().fill(c.color).frame(width: 60 * Double(v) / Double(max(1, stats.context)))
-                            }.frame(width: 60, height: 4)
-                            Text((c.key == "output" ? "" : "≈") + Steps.tokens(v)).monospacedDigit().frame(width: 60, alignment: .trailing)
-                            Text("\(Int((Double(v) * 100 / Double(max(1, stats.context))).rounded()))%").monospacedDigit()
-                                .foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
-                        }
-                        .font(.callout)
-                        .frame(height: 22)
-                    }
-                }
-            }
-            let meta = [stats.tps > 0 ? "\(Int(stats.tps.rounded())) tok/s" : nil,
-                        stats.ttftMs > 0 ? String(format: "first token %.1f s", locale: Locale(identifier: "en_US_POSIX"), Double(stats.ttftMs) / 1000) : nil,
-                        stats.compactions > 0 ? "summarised \(stats.compactions)×" : nil].compactMap { $0 }
-            if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+            if stats.limit > 0 { figures }
+            if let chat { ChatUseView(chat: chat, divided: stats.limit > 0) }
         }
         .padding(16)
         .frame(width: 440)
+    }
+
+    @ViewBuilder private var figures: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("\(stats.context.formatted()) / \(stats.limit.formatted()) tokens").font(.headline.monospacedDigit())
+            Spacer()
+            Text("\(Int((used * 100).rounded()))%").font(.headline).foregroundStyle(.tint)
+        }
+        if !stats.known {
+            Text("This model's context size isn't known: set it in Settings → Models.").font(.caption).foregroundStyle(.secondary)
+        }
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(tint).frame(width: max(6, g.size.width * used))
+                if stats.compactAt > 0 {
+                    Rectangle().fill(.sbYellow).frame(width: 2)
+                        .offset(x: g.size.width * min(1, Double(stats.compactAt) / Double(max(1, stats.limit))))
+                }
+            }
+        }
+        .frame(height: 6)
+        if stats.compactAt > 0 {
+            Text(stats.compactKind == "refresh" ? "starts afresh at ≈\(Steps.k(stats.compactAt))" : "summarises at ≈\(Steps.k(stats.compactAt))")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if stats.breakdown.exists {
+            let vals = Self.categories.map { c in (c, c.key == "output" ? stats.output : stats.breakdown[c.key].int) }
+            let sum = max(1, vals.reduce(0) { $0 + $1.1 })
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    ForEach(vals.filter { $0.1 > 0 }, id: \.0.key) { c, v in
+                        Rectangle().fill(c.color).frame(width: g.size.width * Double(v) / Double(sum))
+                    }
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 7)
+            if stats.breakdown["cached"].int > 0 {
+                Text("≈\(Steps.k(stats.breakdown["cached"].int)) of the input came from cache"
+                     + (stats.breakdown["new"].int > 0 ? " · ≈\(Steps.k(stats.breakdown["new"].int)) new" : ""))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            VStack(spacing: 2) {
+                ForEach(vals.sorted { $0.1 > $1.1 }, id: \.0.key) { c, v in
+                    HStack(spacing: 8) {
+                        RoundedRectangle(cornerRadius: 2).fill(c.color).frame(width: 10, height: 10)
+                        Text(c.name).lineLimit(1)
+                        Spacer()
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.quaternary)
+                            Capsule().fill(c.color).frame(width: 60 * Double(v) / Double(max(1, stats.context)))
+                        }.frame(width: 60, height: 4)
+                        Text((c.key == "output" ? "" : "≈") + Steps.tokens(v)).monospacedDigit().frame(width: 60, alignment: .trailing)
+                        Text("\(Int((Double(v) * 100 / Double(max(1, stats.context))).rounded()))%").monospacedDigit()
+                            .foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                    }
+                    .font(.callout)
+                    .frame(height: 22)
+                }
+            }
+        }
+        let meta = [stats.tps > 0 ? "\(Int(stats.tps.rounded())) tok/s" : nil,
+                    stats.ttftMs > 0 ? String(format: "first token %.1f s", locale: Locale(identifier: "en_US_POSIX"), Double(stats.ttftMs) / 1000) : nil,
+                    stats.compactions > 0 ? "summarised \(stats.compactions)×" : nil].compactMap { $0 }
+        if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
     }
 }
 

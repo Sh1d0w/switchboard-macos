@@ -10,7 +10,7 @@ struct ModelsPane: View {
         var color: Color {
             switch id {
             case "anthropic", "claude-subscription": return .sbOrange
-            case "openai": return .sbGreen
+            case "openai", "chatgpt-plan": return .sbGreen
             case "google": return .sbBlue
             case "openrouter": return .sbPurple
             default: return .sbIndigo
@@ -25,6 +25,8 @@ struct ModelsPane: View {
         Kind(id: "openrouter", name: "OpenRouter", symbol: "arrow.triangle.branch", hint: "Hundreds of models through one OpenRouter account: connect it in the browser, or paste a key.", keyURL: "https://openrouter.ai/settings/keys"),
         // Anthropic's second way in (picked under Anthropic, not in the kinds' row): the plan's token, for Claude Code
         Kind(id: "claude-subscription", name: "Claude subscription", symbol: "sparkles", hint: "Your Claude Pro or Max plan, for agents only, through the official Claude Code. Run claude setup-token in a terminal and paste the token it prints: it's valid for a year and stays on the server.", keyURL: ""),
+        // OpenAI's second way in: signing in with ChatGPT
+        Kind(id: "chatgpt-plan", name: "ChatGPT plan", symbol: "brain", hint: "", keyURL: ""),
     ]
     static func kind(_ id: String) -> Kind { kinds.first { $0.id == id } ?? kinds[0] }
 
@@ -50,7 +52,7 @@ struct ModelsPane: View {
     var body: some View {
         Form {
             providersSection
-            advisorSection
+            if !store.stagesSupported { advisorSection }  // (each project's own stages since API level 3)
             memorySection
             AddProviderSection(err: $err, onAdded: { id, openrouter in
                 expanded.insert(id)
@@ -59,7 +61,7 @@ struct ModelsPane: View {
             ErrorLine(text: $err)
         }
         .formStyle(.grouped)
-        .task { await loadAdvisor(); await loadMemSearch(); await store.loadProviders(); await store.loadModels() }
+        .task { await loadAdvisor(); await loadMemSearch(); await store.loadProviders(); await store.loadModels(fresh: true) }
         .task(id: memFollowing) {
             while memFollowing && !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
@@ -73,15 +75,16 @@ struct ModelsPane: View {
                 now = Int64(Date().timeIntervalSince1970 * 1000)
             }
         }
+        .sheet(isPresented: Bindable(ChatGPTPlan.shared).asksConsent) { ChatGPTPlanConsent() }
         .sheet(item: $prices) { m in PricesSheet(model: m, err: $err) }
         .sheet(item: $renaming) { p in RenameProviderSheet(provider: p) }
         .sheet(item: $rekey) { p in ReplaceKeySheet(provider: p) }
         .sheet(item: $choosing) { p in OpenRouterModelsSheet(provider: p) }
-        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        .confirmationDialog(removing?.kind == "chatgpt-plan" ? "Disconnect \(removing?.name ?? "")?" : "Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { p in
-            Button("Remove", role: .destructive) { remove(p) }
-        } message: { _ in
-            Text("Its key and its models go. Chats on its models can't run until they switch to another model.")
+            Button(p.kind == "chatgpt-plan" ? "Disconnect" : "Remove", role: .destructive) { remove(p) }
+        } message: { p in
+            Text((p.kind == "chatgpt-plan" ? "The sign-in ends at OpenAI and its models go." : "Its key and its models go.") + " Chats on its models can't run until they switch to another model.")
         }
     }
 
@@ -104,6 +107,7 @@ struct ModelsPane: View {
                     let older = ModelsLogic.olderIDs(ms) { $0.id == advisor || !failure($0).isEmpty }
                     let unfolded = showOlder.contains(p.id)
                     if p.kind == "openrouter" { TierRow(provider: p, err: $err) }
+                    if p.kind == "chatgpt-plan" { ChatGPTPlanView(provider: p) { expanded.insert($0) }.padding(.leading, 30) }
                     if ms.isEmpty {
                         Text(p.kind == "openrouter" ? "No models chosen yet." : "No models found yet: refresh once the server is up.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -147,9 +151,14 @@ struct ModelsPane: View {
             // what all its models share, said once
             if !sharedLine.isEmpty { Text(sharedLine).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             Tag(text: count == 1 ? "1 model" : "\(count) models")
+            if p.kind == "chatgpt-plan" {
+                let st = ChatGPTPlan.stateText(p.chatgptPlan)
+                Tag(text: st.text, color: st.color, symbol: st.symbol)
+            } else {
             Tag(text: tag.text, color: tok == .expired ? .sbRed : tok == .soon ? .sbYellow : p.hasKey ? .sbGreen : .secondary,
                 symbol: p.hasKey ? "key.fill" : nil)
                 .help(tag.tip)
+            }
             if p.kind == "openrouter" {
                 Button("Choose models", systemImage: "checklist") { choosing = p }.controlSize(.small)
             }
@@ -161,19 +170,19 @@ struct ModelsPane: View {
             .buttonStyle(.borderless).accessibilityLabel("Refresh models").help("Refresh models")
             Menu {
                 Button("Rename…", systemImage: "pencil") { renaming = p }
-                Button(p.subscription ? "Replace token…" : "Replace key…", systemImage: "key") { rekey = p }
+                if p.kind != "chatgpt-plan" { Button(p.subscription ? "Replace token…" : "Replace key…", systemImage: "key") { rekey = p } }
                 Divider()
-                Button("Remove", systemImage: "trash", role: .destructive) { removing = p }
+                Button(p.kind == "chatgpt-plan" ? "Disconnect" : "Remove", systemImage: "trash", role: .destructive) { removing = p }
             } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("More for \(p.name)").help(p.subscription ? "Rename, replace token or remove" : "Rename, replace key or remove")
+                .accessibilityLabel("More for \(p.name)").help(p.kind == "chatgpt-plan" ? "Rename or disconnect" : p.subscription ? "Rename, replace token or remove" : "Rename, replace key or remove")
         }
         .contextMenu {
             Button("Rename…") { renaming = p }
-            Button(p.subscription ? "Replace token…" : "Replace key…") { rekey = p }
+            if p.kind != "chatgpt-plan" { Button(p.subscription ? "Replace token…" : "Replace key…") { rekey = p } }
             Button("Refresh models") { Task { await refresh(p) } }
             Divider()
-            Button("Remove", role: .destructive) { removing = p }
+            Button(p.kind == "chatgpt-plan" ? "Disconnect" : "Remove", role: .destructive) { removing = p }
         }
     }
 
@@ -186,7 +195,7 @@ struct ModelsPane: View {
         let title = !m.caps.labelUser.isEmpty ? m.caps.labelUser
             : p.kind == "openrouter" && !m.caps.label.isEmpty ? (m.caps.label.components(separatedBy: ": ").last ?? m.caps.label) : m.name
         let fail = failure(m)
-        let sub = p.subscription  // (answers agents only: no test)
+        let sub = p.agentsOnly  // (answers agents only: no test)
         let busy = testing.contains(m.id) || m.testing
         let needsTest = !sub && (!fail.isEmpty || m.tested == 0)
         let ctx = m.caps.effectiveContext
@@ -272,7 +281,10 @@ struct ModelsPane: View {
     private func remove(_ p: Provider) {
         guard let c = store.client else { return }
         Task {
-            do { _ = try await c.call("DELETE", "/providers/\(p.id)"); err = "" } catch { err = error.localizedDescription }
+            do {
+                let r = try await c.confirmed("DELETE", "/providers/\(p.id)", purpose: p.kind == "chatgpt-plan" ? "Disconnect your ChatGPT plan" : "Remove this provider")
+                err = r["warning"].string
+            } catch let e as ConfirmRefused where e.reason == ConfirmRefused.cancelled.reason {} catch { err = error.localizedDescription }
             await store.loadProviders(); await store.loadModels()
         }
     }
@@ -283,12 +295,8 @@ struct ModelsPane: View {
         Section {
             LabeledContent {
                 HStack {
-                    Picker("", selection: $advisorPick) {
-                        Text("None").tag("")
-                        ForEach(store.models) { m in Text(store.modelLabel(m.id)).tag(m.id) }
-                        if !advisor.isEmpty && !store.models.contains(where: { $0.id == advisor }) { Text(advisor).tag(advisor) }
-                    }
-                    .labelsHidden().frame(maxWidth: 240)
+                    ModelField(models: store.models, choices: [.init(id: "", name: "None")], value: advisorPick, label: "Advisor") { advisorPick = $0 }
+                        .frame(maxWidth: 260, alignment: .trailing)
                     Button("Use") { saveAdvisor() }.disabled(advisorPick == advisor || busy == "advisor")
                 }
             } label: {
@@ -326,13 +334,9 @@ struct ModelsPane: View {
             let current = memSearch["embedding_model"].string
             LabeledContent {
                 HStack {
-                    Picker("", selection: $embPick) {
-                        Text("Keywords only").tag("")
-                        // (not a subscription's models: they answer agents only)
-                        ForEach(ownCallModels) { m in Text(store.modelLabel(m.id)).tag(m.id) }
-                        if !current.isEmpty && !ownCallModels.contains(where: { $0.id == current }) { Text(current).tag(current) }
-                    }
-                    .labelsHidden().frame(maxWidth: 240)
+                    // (not a subscription's models: they answer agents only)
+                    ModelField(models: ownCallModels, choices: [.init(id: "", name: "Keywords only")], value: embPick, label: "Embedding model") { embPick = $0 }
+                        .frame(maxWidth: 260, alignment: .trailing)
                     Button("Use") { saveEmbedding() }.disabled(embPick == current || busy == "mem")
                     if busy == "mem" { ProgressView().controlSize(.small) }
                 }
@@ -353,9 +357,9 @@ struct ModelsPane: View {
         } header: { Text("Memory search") }
     }
 
-    /// The models Switchboard's own calls can use: not a Claude subscription's (agents only).
+    /// The models Switchboard's own calls can use: not a subscription's (agents only).
     private var ownCallModels: [LLMModel] {
-        let subs = Set(store.providers.filter(\.subscription).map(\.id))
+        let subs = Set(store.providers.filter(\.agentsOnly).map(\.id))
         return store.models.filter { !subs.contains($0.providerID) }
     }
 
@@ -613,6 +617,7 @@ private struct AddProviderSection: View {
     var info: ModelsPane.Kind { ModelsPane.kind(kind) }
     var compat: Bool { kind == "openai-compatible" }
     var sub: Bool { kind == "claude-subscription" }
+    var gpt: Bool { kind == "chatgpt-plan" }
     var problem: String { compat ? "" : ModelsLogic.keyProblem(kind, key) }
     var ready: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty && problem.isEmpty
@@ -621,13 +626,13 @@ private struct AddProviderSection: View {
     }
     /// The kinds' row: a Claude subscription is picked under Anthropic.
     private var rowKind: Binding<String> {
-        Binding(get: { sub ? "anthropic" : kind }, set: { kind = $0 })
+        Binding(get: { sub ? "anthropic" : gpt ? "openai" : kind }, set: { kind = $0 })
     }
 
     var body: some View {
         Section("Add a provider") {
             Picker("Kind", selection: rowKind) {
-                ForEach(ModelsPane.kinds.filter { $0.id != "claude-subscription" }) { k in Text(k.name).tag(k.id) }
+                ForEach(ModelsPane.kinds.filter { $0.id != "claude-subscription" && $0.id != "chatgpt-plan" }) { k in Text(k.name).tag(k.id) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -644,6 +649,21 @@ private struct AddProviderSection: View {
                 }
                 .pickerStyle(.radioGroup).horizontalRadioGroupLayout()
             }
+            if kind == "openai" || gpt, store.whoami["chatgpt_plan"].bool {
+                Picker("Connect with", selection: $kind) {
+                    Text("API key").tag("openai")
+                    Text("ChatGPT plan").tag("chatgpt-plan")
+                }
+                .pickerStyle(.radioGroup).horizontalRadioGroupLayout()
+            }
+            if gpt {
+                if store.providers.contains(where: { $0.kind == "chatgpt-plan" }) {
+                    Label("Your ChatGPT plan is in the list of providers above. A server has one ChatGPT account at a time.", systemImage: "info.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ChatGPTPlanView { onAdded($0, false) }
+                }
+            } else {
             HStack(alignment: .top) {
                 IconTile(symbol: info.symbol, color: info.color, size: 24)
                 Text(info.hint).font(.callout).foregroundStyle(.secondary)
@@ -677,6 +697,7 @@ private struct AddProviderSection: View {
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Button("Add provider", systemImage: "plus") { add() }.disabled(!ready || busy)
+            }
             }
         }
         // (a typed key or token doesn't outlive the page)
@@ -830,7 +851,7 @@ private struct OpenRouterModelsSheet: View {
                 if m["tools"].bool { Tag(text: "tools") }
                 if m["vision"].bool { Tag(text: "vision") }
                 if m["reasoning"].bool { Tag(text: "reasoning") }
-                if m["context"].int > 0 { Tag(text: ModelChips.context(m["context"].int)) }
+                if m["context"].int > 0 { Tag(text: ModelNames.contextText(m["context"].int)) }
                 Text(String(format: "$%g / $%g", m["price_in"].double, m["price_out"].double))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 90, alignment: .trailing)
             }

@@ -109,14 +109,10 @@ struct AppCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(store.currentProject == nil)
             Divider()
-            ForEach(Array(zip(DockPanel.allCases, ["l", "d", "a", "m", "k", "p"])), id: \.0) { panel, key in
-                Button(panel.title) {
+            ForEach(Array(zip(DockPanel.allCases, ["l", "a", "m", "k", "p"])), id: \.0) { panel, key in
+                Button(panel == .overview && store.work.supported ? "Work Beside the Chat" : panel.title) {
                     if store.showDashboard || store.showOperator { return }
                     if panel == .overview { store.showOverview.toggle(); return }
-                    if panel == .changes, store.dock != .changes, store.chat?.thread?.isCoordinator == true {
-                        store.toast("The coordinator doesn't change code itself. Open one of its agents to see what it changed.")
-                        return
-                    }
                     if let held = DockStore.shared.editHolds, held != panel, store.dock == held {
                         store.toast("Save or cancel the edit first."); return
                     }

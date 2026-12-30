@@ -4,19 +4,22 @@ import Testing
 
 /// What the desktop added in December, on the Mac.
 @MainActor struct ParityTests {
-    /// The Changes header lists what the chat changed, a repository it couldn't read, and the one picked.
-    @Test func changesRepositories() {
+    /// Under the requests: what the chat committed that none of them shows.
+    @Test func onThisChatsBranch() {
         let repos: [JSON] = [
-            ["repo": "web", "files": [["path": "a"], ["path": "b"]], "error": ""],
-            ["repo": "api", "files": [], "error": "git fetch failed"],
-            ["repo": "docs", "files": [], "error": "Nothing committed yet."],
-            ["repo": "infra", "files": [], "error": ""],
+            ["repo": "web", "head": "aaa", "commits": [["sha": "a"], ["sha": "b"]], "files": [["path": "a", "added": 40, "removed": 7], ["path": "b", "added": -1, "removed": -1]]],
+            ["repo": "api", "error": "git fetch failed"],
+            ["repo": "docs", "error": "Nothing committed yet."],
+            ["repo": "infra", "head": "ccc", "files": [["path": "x"]]],
+            ["repo": "same", "head": "ddd", "files": []],
         ]
-        #expect(DockChanges.shownRepos(repos, selected: "web").map { $0["repo"].string } == ["web", "api"])
-        #expect(DockChanges.shownRepos(repos, selected: "infra").map { $0["repo"].string } == ["web", "api", "infra"])
-        #expect(DockChanges.menuTitle(repos, selected: "web") == "web · 2 files")
-        #expect(DockChanges.menuTitle(repos, selected: "api") == "api")
-        #expect(DockChanges.menuTitle(repos, selected: "") == "4 repositories")
+        let pulls: [JSON] = [["repo": "infra", "thread_id": "t", "head_sha": "ccc"], ["repo": "web", "thread_id": "other", "head_sha": "aaa"]]
+        #expect(DockPulls.loose(repos: repos, pulls: pulls, tid: "t", loading: false).map { $0["repo"].string } == ["web", "api"])
+        let moved: [JSON] = [["repo": "infra", "thread_id": "t", "head_sha": "old"]]
+        #expect(DockPulls.loose(repos: repos, pulls: moved, tid: "t", loading: false).map { $0["repo"].string } == ["web", "api", "infra"])
+        #expect(DockPulls.loose(repos: repos, pulls: moved, tid: "t", loading: true).map { $0["repo"].string } == ["web", "api"])
+        #expect(DockPulls.looseLine(repos[0]) == "2 commits  ·  2 files  ·  +40 \u{2212}7")
+        #expect(DockPulls.looseLine(repos[1]) == "git fetch failed")
     }
 
     /// A chat's video takes its poster's shape before it loads (a phone recording is tall), else 16:10.
@@ -96,8 +99,8 @@ import Testing
 
     @Test func feedDayLabels() {
         let now = Date()
-        #expect(FeedCard.dayLabel(now, now: now) == "TODAY")
-        #expect(FeedCard.dayLabel(now.addingTimeInterval(-86_400), now: now) == "YESTERDAY")
+        #expect(FeedColumn.dayLabel(now, now: now) == "Today")
+        #expect(FeedColumn.dayLabel(now.addingTimeInterval(-86_400), now: now) == "Yesterday")
     }
 
     @Test func modelDisplayNames() {

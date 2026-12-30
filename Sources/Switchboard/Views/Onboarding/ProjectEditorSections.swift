@@ -55,6 +55,11 @@ extension ProjectEditor {
         let repo = draft.repos[i]
         let conn = store.gitConnections.first { $0.id == repo.conn }
         let problem = editing ? details["repo_problems"][repo.name].string : ""
+        // the server's shared copy of it (nothing to resync before it's saved, or on a server without Resync)
+        let saved = editing && details["project"].exists && details["repo_mirrors"].exists && (live?.repos.contains { $0.name == repo.name } ?? false)
+        let mirror = saved ? details["repo_mirrors"][repo.name] : .null
+        let broken = ["missing", "damaged"].contains(mirror["state"].string)
+        let answer = saved ? RepoResync.shared.answers["\(projectID)/\(repo.name)"] : nil
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: problem.isEmpty ? (conn != nil ? "folder" : "arrow.triangle.branch") : "exclamationmark.triangle.fill")
@@ -65,6 +70,10 @@ extension ProjectEditor {
                         Text(repo.name).font(.body.weight(.medium))
                         OnbChip(text: conn.map { c in c.name.isEmpty ? (c.account.isEmpty ? c.kind : c.account) : c.name } ?? "Git URL")
                             .help(conn == nil ? "Repository by URL" : conn?.kind == "github" ? "From GitHub" : conn?.kind == "gitlab" ? "From GitLab" : "From a connection")
+                        if broken {
+                            Tag(text: mirror["state"].string == "missing" ? "Server copy missing" : "Server copy damaged", color: .sbYellow, symbol: "exclamationmark.triangle")
+                                .help(RepoResync.capital(mirror["message"].string))
+                        }
                     }
                     Text(repo.url).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)
@@ -75,6 +84,11 @@ extension ProjectEditor {
                     .labelsHidden()
                     .frame(width: 140)
                     .help("The branch chats start from (empty: the repository's default)")
+                if saved {
+                    Button { resync(repo.name) } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless).disabled(answer?.busy == true)
+                        .accessibilityLabel("Resync").help("Check the server's copy and repair it")
+                }
                 Button {
                     if i < draft.repos.count { draft.repos.remove(at: i) }
                 } label: { Image(systemName: "trash") }
@@ -87,8 +101,28 @@ extension ProjectEditor {
                     .font(.callout).foregroundStyle(.sbYellow)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let answer {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if answer.busy { ProgressView().controlSize(.mini) } else {
+                        Image(systemName: answer.ok && answer.problems.isEmpty ? "checkmark.circle" : "exclamationmark.triangle")
+                            .foregroundStyle(!answer.ok ? Color.sbRed : answer.problems.isEmpty ? .sbGreen : .sbYellow)
+                    }
+                    Text(answer.text).foregroundStyle(answer.busy || answer.ok ? Color.secondary : .sbRed).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.caption).padding(.leading, 32)
+            }
         }
         .padding(.vertical, 2)
+    }
+
+    private func resync(_ name: String) {
+        guard let c = store.client else { return }
+        let pid = projectID
+        Task {
+            await RepoResync.shared.run(pid, name) { try await c.call("POST", $0, body: [:], timeout: 1500) }
+            await reloadDetails()
+        }
     }
 
     // MARK: - Image
@@ -382,62 +416,76 @@ extension ProjectEditor {
         store.models.filter { $0.caps.tools != false && $0.name.range(of: "embed", options: .caseInsensitive) == nil }
     }
 
-    /// A choice that names a model no longer there still shows (as its id).
-    @ViewBuilder
-    func missing(_ id: String, in list: [LLMModel]) -> some View {
-        if !id.isEmpty && id != "off" && !list.contains(where: { $0.id == id }) {
-            Text("\(id) (not available)").tag(id)
+    static let stageRows: [(key: String, name: String, text: String)] = [
+        ("planner", "Planner", "Plans a feature or fix once the agent has researched it, before it implements."),
+        ("advisor", "Advisor", "Gives a second opinion when an agent is stuck or unsure."),
+        ("tester", "Tester", "Builds, runs and exercises the finished work, and passes or fails it."),
+        ("reviewer", "Reviewer", "Code-reviews the work once the tester passes."),
+    ]
+
+    private func model(_ id: String) -> LLMModel? { store.models.first { $0.id == id } }
+
+    private func modelRow(_ title: String, _ text: String, models: [LLMModel], choices: [ModelList.Choice] = [], value: String,
+                          effort: String = "", phrase: String = "%@", efforts: Bool = true,
+                          onEffort: @escaping (String) -> Void = { _ in }, onPicked: @escaping (String) -> Void) -> some View {
+        LabeledContent {
+            HStack {
+                if efforts { EffortField(model: model(value), value: effort, label: title + " effort", onPicked: onEffort) }
+                ModelField(models: models, choices: choices, value: value, phrase: phrase, label: title, onPicked: onPicked)
+            }
+        } label: {
+            Text(title)
+            Text(text)
         }
     }
 
     @ViewBuilder
     var modelsSection: some View {
         Section {
-            Picker(selection: $draft.defaultModel) {
-                if draft.defaultModel.isEmpty { Text("None").tag("") }
-                missing(draft.defaultModel, in: store.models)
-                ForEach(store.models) { m in Text(store.modelLabel(m.id)).tag(m.id) }
-            } label: {
-                Text("Default model")
-                Text("New chats use it unless you pick another.")
+            modelRow("Default model", "New chats use it, at this effort, unless you pick another.", models: store.models,
+                     value: draft.defaultModel, effort: draft.effort, onEffort: { draft.effort = $0 }) { id in
+                draft.effort = ModelNames.keptEffort(draft.effort, for: model(id))
+                draft.defaultModel = id
             }
-            Picker(selection: $draft.agentModel) {
-                Text("Same as the chat that starts them").tag("")
-                missing(draft.agentModel, in: agentModels)
-                ForEach(agentModels) { m in Text(store.modelLabel(m.id)).tag(m.id) }
-            } label: {
-                Text("Agent model")
-                Text("Agents run on it, unless you name a model in your message.")
+            .help("A chat can pick its own from its model chip. The effort applies where a model has that level. More effort is slower and costs more.")
+            modelRow("Agent model", "Agents run on it, unless you name a model in your message.", models: agentModels,
+                     choices: [.init(id: "", name: "Same as the chat that starts them")], value: draft.agentModel,
+                     effort: draft.agentEffort, efforts: draft.agentEfforts, onEffort: { draft.agentEffort = $0 }) { id in
+                draft.agentEffort = ModelNames.keptEffort(draft.agentEffort, for: model(id))
+                draft.agentModel = id
             }
-            .help("The model every agent starts on, whoever starts it. A model you name in your message (in words or with @) wins; memory rules don't. Same as the chat that starts them: agents run on the coordinator's model (or their parent agent's).")
-            Picker(selection: $draft.effort) {
-                Text("Default (the model's own)").tag("")
-                ForEach(EffortLevels.all, id: \.self) { l in Text(Steps.effortName(l).capitalized).tag(l) }
-                if !draft.effort.isEmpty && !EffortLevels.all.contains(draft.effort) { Text(draft.effort).tag(draft.effort) }
-            } label: {
-                Text("Default effort")
-                Text("How hard its chats' models reason, for models with effort levels.")
-            }
-            .help("A chat can set its own with the effort chip beside its model. A model without this level uses its own default; more effort is slower and costs more.")
-            Picker(selection: $draft.fallbackModel) {
-                Text("Wait and retry").tag("")
-                missing(draft.fallbackModel, in: store.models)
-                ForEach(store.models) { m in Text("Switch to \(store.modelLabel(m.id))").tag(m.id) }
-            } label: {
-                Text("When rate-limited")
-                Text("When its provider keeps limiting requests.")
+            .help("A model you name in a message (in words or with @) wins. Same as the chat: agents run on the model of the chat that starts them.")
+            modelRow("When rate-limited", "When its provider keeps limiting requests.", models: store.models,
+                     choices: [.init(id: "", name: "Wait and retry")], value: draft.fallbackModel, phrase: "Switch to %@", efforts: false) {
+                draft.fallbackModel = $0
             }
             .help("A wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to this model and carries on, or waits and retries.")
-            Picker(selection: $draft.advisor) {
-                Text(serverAdvisor.isEmpty ? "Server default (none set)" : "Server default (\(store.modelLabel(serverAdvisor)))").tag("")
-                Text("Off for this project").tag("off")
-                missing(draft.advisor, in: store.models)
-                ForEach(store.models) { m in Text(store.modelLabel(m.id)).tag(m.id) }
-            } label: {
-                Text("Advisor")
-                Text("A model its agents and plain chats consult for a second opinion.")
+            if !draft.staged {
+                modelRow("Advisor", "A model its agents and plain chats consult for a second opinion.", models: store.models,
+                         choices: [.init(id: "", name: "Server default", note: serverAdvisor.isEmpty ? "none set" : store.modelLabel(serverAdvisor)),
+                                   .init(id: "off", name: "Off for this project")], value: draft.advisor, efforts: false) { draft.advisor = $0 }
+                    .help("They ask it about their plan or when stuck. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
             }
-            .help("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+        }
+        if draft.staged {
+            Section {
+                ForEach(Self.stageRows, id: \.key) { s in
+                    let chosen = draft.stages[s.key] ?? ProjectDraft.Stage()
+                    modelRow(s.name, s.text, models: s.key == "advisor" ? store.models : agentModels, choices: [.init(id: "", name: "None")],
+                             value: chosen.model, effort: chosen.effort, onEffort: { draft.stages[s.key] = .init(model: chosen.model, effort: $0) }) { id in
+                        draft.stages[s.key] = .init(model: id, effort: ModelNames.keptEffort(chosen.effort, for: model(id)))
+                    }
+                }
+            } header: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Stage agents")
+                    Text("Models that plan, advise on, test and review its agents' work. Each is off until you pick one, and adds its own time and cost.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("Default effort is the default model's, set above, when the stage's model has that level, else its model's own.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -754,11 +802,19 @@ extension ProjectEditor {
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                OnbConfirmButton(title: "Delete project", armedTitle: "Delete it and all its chats?") {
-                    guard store.client != nil else { return }
-                    store.deleteProject(projectID)
-                    dismiss()
-                }
+                Button("Delete Project…", systemImage: "trash", role: .destructive) { deleting = true }
+                    .buttonStyle(.bordered)
+                    .alert("Delete “\(store.project(projectID)?.name ?? "this project")”?", isPresented: $deleting) {
+                        // (Return and Esc are Cancel)
+                        Button("Delete Project", role: .destructive) {
+                            guard store.client != nil else { return }
+                            store.deleteProject(projectID)
+                            dismiss()
+                        }
+                        Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+                    } message: {
+                        Text("Its chats, repositories, memory, secrets and image go too, here and on every machine. This can't be undone.")
+                    }
             }
             .padding(.vertical, 4)
         }

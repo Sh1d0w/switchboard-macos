@@ -26,8 +26,7 @@ struct HelpView: View {
             Shortcut(keys: ["⇧⌘O"], what: "Operator: ask the server's assistant"),
             Shortcut(keys: ["⌘E"], what: "Go to a coordinator or agent: any project's, filtered as you type"),
             Shortcut(keys: ["⌘P"], what: "The project's and the chat's actions: pull requests, artifacts, memory, skills, settings"),
-            Shortcut(keys: ["⇧⌘L"], what: "Overview panel in the coordinator's chat"),
-            Shortcut(keys: ["⇧⌘D"], what: "Changes on the chat's branch"),
+            Shortcut(keys: ["⇧⌘L"], what: "The project's work beside its coordinator's chat"),
             Shortcut(keys: ["⇧⌘A"], what: "Artifacts"),
             Shortcut(keys: ["⇧⌘M"], what: "Project memory"),
             Shortcut(keys: ["⇧⌘K"], what: "Skills"),
@@ -40,7 +39,7 @@ struct HelpView: View {
             Shortcut(keys: ["⇧⌘F"], what: "Search and manage artifacts"),
             Shortcut(keys: ["⌘N"], what: "New project"),
             Shortcut(keys: ["⌥⌘,"], what: "Project settings"),
-            Shortcut(keys: ["⌘,"], what: "Settings: models, connections, usage, server, machines and chat"),
+            Shortcut(keys: ["⌘,"], what: "Settings: models, connections, chat, archived chats, usage, server and machines"),
             Shortcut(keys: ["esc"], what: "Close a dialog or Needs you, or leave the Dashboard"),
             Shortcut(keys: ["⌘/"], what: "This help"),
             Shortcut(keys: ["⌘Q"], what: "Quit"),
@@ -60,7 +59,7 @@ struct HelpView: View {
         ("tray.full", "Needs you",
          "Questions and approvals from every project wait in Needs you (⌘I). Agents carry on with other work while they wait."),
         ("square.grid.2x2", "Dashboard",
-         "Every project at a glance: who is working, what needs you, tasks in flight, machines, automations, pull requests and today's numbers (⇧⌘H)."),
+         "Every project's work at a glance: what needs you, what is ready to merge and what is being worked on (⇧⌘H). A project opens on its Work tab, with its chat one click away."),
     ]
 
     var body: some View {

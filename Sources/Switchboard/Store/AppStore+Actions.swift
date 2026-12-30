@@ -5,16 +5,27 @@ import Foundation
 @MainActor extension AppStore {
     // MARK: - Inbox
 
-    func answerInbox(_ id: String, body: JSON) async {
-        guard let c = client else { return }
+    /// Sends an answer once. The item goes when the server took it, or says it's gone or answered
+    /// elsewhere; any other error is shown and it can be answered again.
+    @discardableResult
+    func answerInbox(_ id: String, body: JSON) async -> Bool {
+        guard let c = client, answering[id] == nil else { return false }
+        answering[id] = body["text"].string
+        defer { answering[id] = nil }
+        let sentAt = changes
         do {
             try await c.call("POST", "/inbox/\(id)/answer", body: body)
-        } catch let e as AppError where e.status == 409 || e.status == 404 {
+        } catch let e as AppError where (e.status == 409 && e.body["error"].string != "confirm_required") || e.status == 404 {
             // answered elsewhere, or gone: not an error
         } catch {
+            if settledSince(id, sentAt) { return true }  // (an event said so meanwhile)
             toast(error.localizedDescription, error: true)
+            await loadInbox()
+            return false
         }
+        settle(id)
         await loadInbox()
+        return true
     }
 
     func inboxItem(_ id: String) -> InboxItem? { inbox.first { $0.id == id } }
@@ -81,20 +92,6 @@ import Foundation
             do { try await api().call("DELETE", "/pending-spawns/\(id)") } catch let e as AppError where e.status == 404 {
             } catch { toast(error.localizedDescription, error: true) }
             await loadPendingSpawns()
-        }
-    }
-
-    func deleteArchived(projectID: String, olderThanDays: Int) {
-        Task {
-            do {
-                let j = try await api().call("POST", "/projects/\(projectID)/archive/delete", body: ["older_than_days": .num(olderThanDays)])
-                let n = j["deleted"].exists ? (j["deleted"].array.isEmpty ? j["deleted"].int : j["deleted"].array.count) : 0
-                var t = n == 0 ? "No archived chats to delete" : n == 1 ? "Deleting 1 archived chat" : "Deleting \(n) archived chats"
-                let sk = j["skipped"].array
-                if sk.count == 1 { t += " · 1 kept: " + sk[0]["reason"].string }
-                else if sk.count > 1 { t += " · \(sk.count) kept (working, or not archived)" }
-                toast(t)
-            } catch { toast(error.localizedDescription, error: true) }
         }
     }
 
@@ -231,12 +228,12 @@ import Foundation
     func saveBlob(sha: String, name: String, mime: String) {
         Task {
             do {
-                let data = try await api().blob(sha)
+                let file = try await BlobCache.shared.file(sha: sha, name: Media.isImage(mime) ? BlobCache.picture : name, client: api())
                 let panel = NSSavePanel()
                 panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
                 panel.nameFieldStringValue = BlobCache.pictureName(name, mime: mime)
                 if panel.runModal() == .OK, let u = panel.url {
-                    try data.write(to: u)
+                    try Data(contentsOf: file, options: .mappedIfSafe).write(to: u)
                     Quarantine.mark(u)
                     toast("Saved " + u.lastPathComponent, action: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
                 }
@@ -259,18 +256,19 @@ enum Quarantine {
     }
 }
 
-/// The download cache: `<cache>/attachments`, files named `<sha>-<name>`, dropped after 14
-/// days unused.
+/// The download cache: `<cache>/attachments` (this user's alone), files named `<sha>-<name>`, dropped
+/// after 14 days unused, and the longest unused first past 2 GB.
 actor BlobCache {
-    static let shared = BlobCache()
-    let dir: URL = {
-        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Switchboard/attachments", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return d
-    }()
-    private var memory: [String: Data] = [:]
-    private var order: [String] = []
+    static let shared = BlobCache(dir: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Switchboard/attachments", isDirectory: true))
+    nonisolated let dir: URL
+
+    init(dir: URL) {
+        self.dir = dir
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)  // (one made before)
+    }
 
     static func safeName(_ s: String) -> String {
         let ok = s.unicodeScalars.map { CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-").contains($0) ? Character($0) : "_" }
@@ -289,39 +287,45 @@ actor BlobCache {
         return base + "." + ext
     }
 
-    func data(sha: String, client: APIClient) async throws -> Data {
-        if let d = memory[sha] { return d }
-        let d = try await client.blob(sha)
-        memory[sha] = d
-        order.append(sha)
-        var total = memory.values.reduce(0) { $0 + $1.count }
-        while total > 200_000_000, !order.isEmpty {
-            let old = order.removeFirst(); total -= memory[old]?.count ?? 0; memory[old] = nil
-        }
-        return d
+    nonisolated func path(sha: String, name: String) -> URL { dir.appendingPathComponent("\(sha)-\(Self.safeName(name))") }
+
+    /// Whether the file is here; one that is used again is kept two more weeks.
+    nonisolated func touch(_ file: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        return true
+    }
+
+    /// A picture's own name isn't its file's: a tile, the viewer and a save share one copy.
+    static let picture = "picture", poster = "poster"
+
+    func data(sha: String, name: String = picture, client: APIClient) async throws -> Data {
+        try Data(contentsOf: try await file(sha: sha, name: name, client: client), options: .mappedIfSafe)
     }
 
     func file(sha: String, name: String, client: APIClient) async throws -> URL {
-        guard APIClient.validSha(sha) else { throw AppError.message("Not a file of this server") }
-        let url = dir.appendingPathComponent("\(sha)-\(Self.safeName(name))")
-        if FileManager.default.fileExists(atPath: url.path) {
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-            return url
-        }
-        let d = try await data(sha: sha, client: client)
-        try d.write(to: url, options: .atomic)
-        Quarantine.mark(url)
-        return url
+        try await BlobDownload.file(sha: sha, name: name, client: client, cache: self)
     }
 
-    func prune() {
-        let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .contentAccessDateKey]) else { return }
-        let cutoff = Date().addingTimeInterval(-14 * 86400)
-        for u in items {
-            let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .contentAccessDateKey])
-            let last = max(v?.contentModificationDate ?? .distantPast, v?.contentAccessDate ?? .distantPast)
-            if last < cutoff { try? fm.removeItem(at: u) }
+    /// Whether the copy was damaged on this Mac: it goes, and is fetched again next time (the server's
+    /// own damaged file is kept, so it isn't downloaded at every look).
+    nonisolated func dropDamaged(_ file: URL) -> Bool {
+        guard let is_ = try? BlobDownload.hash(file), !file.lastPathComponent.hasPrefix(is_ + "-") else { return false }
+        try? FileManager.default.removeItem(at: file)
+        return true
+    }
+
+    func prune(most: Int64 = 2 << 30, now: Date = Date()) {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .contentAccessDateKey, .fileSizeKey, .isRegularFileKey]
+        let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys))) ?? []
+        let files = items.compactMap { u -> (url: URL, used: Date, size: Int64)? in
+            guard let v = try? u.resourceValues(forKeys: keys), v.isRegularFile == true else { return nil }
+            return (u, max(v.contentModificationDate ?? .distantPast, v.contentAccessDate ?? .distantPast), Int64(v.fileSize ?? 0))
+        }.sorted { $0.used > $1.used }
+        let cutoff = now.addingTimeInterval(-14 * 86400)
+        var size: Int64 = 0
+        for f in files {
+            if f.used < cutoff || size + f.size > most { try? FileManager.default.removeItem(at: f.url) } else { size += f.size }
         }
     }
 }

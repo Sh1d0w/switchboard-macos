@@ -230,7 +230,7 @@ struct DockOverview: View {
     // MARK: Needs you
 
     private func inboxRow(_ item: InboxItem) -> some View {
-        let (symbol, text, pill) = Self.inboxWords(item)
+        let (symbol, text, pill) = Self.inboxWords(item, artifacts: store.artifacts)
         return Button { store.showInbox = true } label: {
             HStack(spacing: 8) {
                 Image(systemName: symbol).foregroundStyle(.sbRed).frame(width: 18)
@@ -256,7 +256,7 @@ struct DockOverview: View {
         return t.title.isEmpty ? (t.role.isEmpty ? "Agent" : t.role) : t.title
     }
 
-    static func inboxWords(_ item: InboxItem) -> (String, String, String) {
+    static func inboxWords(_ item: InboxItem, artifacts: [ArtifactSummary] = []) -> (String, String, String) {
         switch item.kind {
         case "approval":
             let b = item.body
@@ -273,7 +273,7 @@ struct DockOverview: View {
         case "automation":
             return ("calendar.badge.clock", item.body["text"].stringOrNil ?? item.bodyText.split(separator: "\n").first.map(String.init) ?? "", "Open")
         default:
-            let q = item.body["question"].stringOrNil ?? item.bodyText
+            let q = ArtifactLinks.named(item.body["question"].stringOrNil ?? item.bodyText, artifacts)
             return ("questionmark.bubble", q.split(separator: "\n").first.map(String.init) ?? q, "Answer")
         }
     }

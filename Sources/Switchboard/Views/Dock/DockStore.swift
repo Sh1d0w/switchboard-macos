@@ -52,8 +52,20 @@ final class DockStore {
     /// Per chat: a permission ticked in one chat's review never goes with another's.
     var reviewPush: [String: Bool] = [:]
     var reviewPR: [String: Bool] = [:]
-    var selectedRepo: [String: String] = [:]
-    var selectedFile: [String: String] = [:]
+    /// The line a comment's link leads to, until the diff that has it takes it.
+    var reveal: DiffReveal? = nil
+    /// What is typed under a request's Comments ("project/repo#12").
+    var pullDrafts: [String: String] = [:]
+    /// The repository whose request (or branch) the Pull requests view opens at: a comment's link.
+    var openRepo = ""
+
+    /// A comment's file:line in the chat: the repository's request (or the branch) on that line.
+    func openLine(_ store: AppStore, _ c: JSON) {
+        guard store.chat?.thread?.isCoordinator == false, !c["repo"].string.isEmpty else { return }
+        reveal = DiffReveal(path: c["path"].string, side: c["side"].string == "old" ? "old" : "new", line: c["line_end"].int)
+        openRepo = c["repo"].string
+        store.dock = .pulls
+    }
 
     // MARK: Events
 

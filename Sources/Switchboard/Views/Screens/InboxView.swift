@@ -1,56 +1,63 @@
 import SwiftUI
 
-/// Needs you (NOTIF-001): everything agents are waiting on, across projects, answered here
-/// with the same cards the chat shows (InboxPopup.qml). Shown in a popover from the toolbar.
+/// Needs you (NOTIF-001): everything that waits for the user, in full, across every project and
+/// on the server; the Dashboard's second mode. Answered here with the cards the chat shows.
+/// Notifications open it, at their item when there is one.
 struct InboxView: View {
     @Environment(AppStore.self) private var store
-
-    /// The items by project, in the server's order (newest first); projects in the order
-    /// their newest item came. An item whose project is gone goes under "Other".
-    private var groups: [(id: String, name: String, items: [InboxItem])] {
-        var order: [String] = []
-        var by: [String: [InboxItem]] = [:]
-        for it in store.inbox {
-            let key = store.project(it.projectID) == nil ? "" : it.projectID
-            if by[key] == nil { order.append(key) }
-            by[key, default: []].append(it)
-        }
-        return order.map { k in (k, k.isEmpty ? "Other" : (store.project(k)?.name ?? k), by[k] ?? []) }
-    }
+    @State private var settle = Settle()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Needs you").font(.title2.bold())
-                Text(store.inbox.isEmpty ? "Nothing is waiting for you."
-                     : "Questions and approvals from your agents. They carry on with other work while they wait.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
-            Divider()
-            if store.inbox.isEmpty {
-                ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
-                                       description: Text("Questions and approvals from your agents show up here."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(groups, id: \.id) { g in
-                            HStack(spacing: 8) {
-                                if g.id.isEmpty { Image(systemName: "tray").foregroundStyle(.secondary) } else { Monogram(name: g.name, size: 20) }
-                                Text(g.name).font(.headline)
-                                CountBadge(count: g.items.count, color: .sbRed)
-                                Spacer()
-                            }
-                            .padding(.top, 6)
-                            ForEach(g.items) { item in InboxEntry(item: item).id(item.id) }
-                        }
+        let items = WorkLogic.needsItems(store.inbox), approvals = store.sec.waitingApprovals
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if items.isEmpty && approvals.isEmpty {
+                        ContentUnavailableView("Nothing is waiting for you.", systemImage: "tray",
+                                               description: Text("Questions and approvals from your agents show here. They carry on with other work while they wait."))
+                            .padding(.top, 72)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    ForEach(approvals, id: \.["id"].string) { a in approval(a) }
+                    ForEach(items) { item in
+                        InboxEntry(item: item)
+                            .padding(6)
+                            .background(store.needsMark == item.id ? Color.sbAccent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                            .animation(.easeOut(duration: 0.25), value: store.needsMark)
+                            .id(item.id)
+                    }
                 }
+                .frame(maxWidth: 760).padding(.horizontal, 24).padding(.bottom, 28).frame(maxWidth: .infinity)
+            }
+            .allowsHitTesting(!settle.holding)
+            .task(id: store.needsMark) {
+                guard !store.needsMark.isEmpty else { return }
+                let id = store.needsMark
+                for _ in 0..<2 {  // (again once the cards above have their height)
+                    withAnimation { proxy.scrollTo(id, anchor: .top) }
+                    try? await Task.sleep(for: .milliseconds(800))
+                    if Task.isCancelled { return }
+                }
+                store.needsMark = ""
             }
         }
+        .onChange(of: items.map(\.id)) { old, new in if old.contains(where: { !new.contains($0) }) { settle.hold() } }
         .task { await store.loadInbox() }
+    }
+
+    private func approval(_ a: JSON) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Approval request").font(.callout.weight(.semibold)).foregroundStyle(.sbOrange)
+                Text(verbatim: a["device_name"].string).font(.callout).foregroundStyle(.secondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let s = max(0, (a["expires_at"].int64 - store.serverNow) / 1000)
+                    Text("\(s / 60):" + String(format: "%02d", s % 60) + " left").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            Text(verbatim: a["method"].string + " " + a["path"].string).font(.callout.monospaced()).textSelection(.enabled)
+            HStack { Spacer(); Button("Review") { store.sec.reviewApproval(a["id"].string) }.buttonStyle(.borderedProminent) }
+        }
+        .padding(14).cardSurface()
     }
 }
 
@@ -90,7 +97,7 @@ private struct InboxEntry: View {
                 NetworkHostLine(ask: item.ask)
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "questionmark.bubble.fill").foregroundStyle(.tint)
-                    Text(item.bodyText).fontWeight(.medium).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    QuestionText(text: item.bodyText, project: item.projectID)
                 }
                 AskCard(inboxID: item.id, ask: item.ask.exists ? item.ask : ["kind": "text", "allow_other": true],
                         pending: true, answer: "", answered: false)
@@ -129,7 +136,7 @@ private struct InboxEntry: View {
                    detail: !b["error"].string.isEmpty ? b["error"].string : b["reason"].string.isEmpty ? "" : "Why: " + b["reason"].string,
                    detailIsError: !b["error"].string.isEmpty) {
                 Button(paused ? "Open Automations" : "Open Automation") {
-                    store.showInbox = false
+                    if !paused { OnbAutomationsFocus.shared.selectID = b["automation_id"].string }
                     store.showAutomations = true
                 }
                 .buttonStyle(.borderedProminent)
@@ -142,8 +149,7 @@ private struct InboxEntry: View {
                    title: b["title"].string.isEmpty ? "\(m?.name ?? "A machine") needs you" : b["title"].string,
                    detail: b["text"].string) {
                 Button("Open") {
-                    store.showInbox = false
-                    store.openMachine(b["machine_id"].string)
+                    store.openServerItem(item)
                 }
                 .buttonStyle(.borderedProminent)
                 Button("Dismiss") { answer("dismiss") }
@@ -153,7 +159,7 @@ private struct InboxEntry: View {
                    title: "\(b["server_name"].string.isEmpty ? "A connected tool" : b["server_name"].string) needs you to sign in again",
                    detail: b["reason"].string.isEmpty ? "" : b["reason"].string + ". Its tools fail until then; chats carry on without them.") {
                 Button {
-                    signIn(serverID: b["server_id"].string)
+                    store.openServerItem(item)
                 } label: { Label("Sign In", systemImage: "person.badge.key") }
                 .buttonStyle(.borderedProminent)
                 Button("Dismiss") { answer("dismiss") }
@@ -163,25 +169,11 @@ private struct InboxEntry: View {
 
     private func open(_ threadID: String) {
         guard store.threads[threadID] != nil else { return }
-        store.showInbox = false
         store.openChat(threadID)
     }
 
     private func answer(_ text: String) {
         Task { await store.answerInbox(item.id, body: ["text": .string(text)]) }
-    }
-
-    /// A project's own server is signed in to in that project's settings; the others in
-    /// Settings → Connections.
-    private func signIn(serverID: String) {
-        store.showInbox = false
-        if let srv = store.mcpServers.first(where: { $0.id == serverID }), !srv.projectID.isEmpty,
-           let p = store.project(srv.projectID) {
-            store.projectSettingsFor = p
-        } else {
-            store.settingsPane = "connections"
-            SettingsOpener.open()
-        }
     }
 }
 

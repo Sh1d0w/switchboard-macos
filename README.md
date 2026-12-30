@@ -13,7 +13,7 @@ A native SwiftUI app for macOS 26, with Liquid Glass and the Mac conventions you
 ![macOS 26](https://img.shields.io/badge/macOS-26%2B-black?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white)
 ![Universal](https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-blue)
-![Client API](https://img.shields.io/badge/client%20API-level%202-6f42c1)
+![Client API](https://img.shields.io/badge/client%20API-level%206-6f42c1)
 ![MIT licence](https://img.shields.io/badge/licence-MIT-green)
 [![Sponsor](https://img.shields.io/github/sponsors/Sh1d0w?style=flat-square&logo=githubsponsors&logoColor=white&label=sponsor&color=ea4aaa)](https://github.com/sponsors/Sh1d0w)
 
@@ -29,7 +29,7 @@ open draft pull requests, and ask you when they need a decision. Nothing merges 
 This repository is the Mac app. It has feature parity with the
 [Linux desktop app](https://github.com/Sh1d0w/switchboard) and talks to the same server,
 [switchboard-core](https://github.com/Sh1d0w/switchboard-core), through its documented client
-contract (API level 2, and level 1 servers too). The Android app is
+contract (API level 6, and servers from level 1 up). The Android app is
 [on Google Play](https://play.google.com/store/apps/details?id=com.beyondrealitystudio.switchboard).
 
 ## What it does
@@ -38,9 +38,13 @@ contract (API level 2, and level 1 servers too). The Android app is
 
 <img src="docs/images/dashboard.png" width="100%" alt="The Dashboard: counters for 1 working, 3 need you, 0 queued, 2 idle and 1 done today; On it now lists each agent with its state, project and progress; Needs you lists a question about bumping the minimum iOS version, an approval to push sb/safari and a question about when to run an index migration, each with an Answer or Review button; Tasks in flight shows each agent's progress (2 of 5, 2 of 4, 1 of 3); Machines shows this machine's CPU, memory and disk.">
 
-The **Dashboard** (⇧⌘H) shows who needs you, what is at work and what finished today, what is
-moving now, your machines, pull requests and today's spend. Questions and approvals land in one inbox (⌘I), and in
+The **Dashboard** (⇧⌘H) has a card per project, the one that needs you first: questions you can
+answer on the spot, requests ready to merge, new results and what is being worked on, with your
+agents' feed beside them. **Needs you** (⌘I) shows everything that waits in full, and it reaches
 Notification Center when the app is in the background.
+
+Each project has a **Work** tab: every piece of work with its outcome, proof, pull requests and
+who checked it, new until you've looked.
 
 <img src="docs/images/dashboard-more.png" width="100%" alt="Further down the Dashboard: upcoming automations (Nightly dependency check, Monday changelog, an Hourly issue triage whose last run failed, Certificate expiry watch); pull requests with their checks (#129 running, #128 passing, #57 failing); and Today: $0.69 spent, 1.49M tokens, 8 chats started, 41 model requests.">
 
@@ -82,20 +86,23 @@ runs with their own model, permissions and run history (⇧⌘T).
 
 <img src="docs/images/settings.png" width="100%" alt="Settings, in the style of System Settings: a sidebar of coloured icons (Models, Connections, Web search, Chat, Notifications; Server, Machines, Backups, Usage, Export). The Models pane shows a self-hosted provider named Home GPU with one model, the Advisor (second opinions) setting, Memory search by meaning, and tabs to add a Self-hosted, Anthropic, OpenAI, Google or OpenRouter provider.">
 
-Anthropic (with an API key or your Claude subscription), OpenAI, Google, OpenRouter, or your own
+Anthropic (with an API key or your Claude subscription), OpenAI (with an API key or your ChatGPT
+plan), Google, OpenRouter, or your own
 server (vLLM, llama.cpp, Ollama). Switch a
-chat's model with ⌘K; an agent on a small local model can ask a bigger one for a second
-opinion. Containers have no network of their own: model calls and the web go through the
+chat's model with ⌘K; a project can name its own planner, advisor, tester and
+reviewer models. Containers have no network of their own: model calls and the web go through the
 server, which adds the keys and applies each project's rules.
 
 ### And the rest
 
-- **Changes, pull requests and review** in the inspector: diffs with inline comments, push or
-  open a pull request from the chat, and preview a pull request and merge it at the head you saw.
+- **Pull requests and review:** diffs with inline comments, the conversation on the request,
+  push or open one from the chat, and merge it at the head you saw.
+- **Operator** (⇧⌘O), the server's own assistant over every project: it reads, takes files, and
+  proposes changes and work for you to approve.
 - **Artifacts:** plans, documents, HTML pages and design canvases, shown in a locked-down
   sandbox. ⇧⌘F searches them all.
 - **Machines:** the pool's machines with their load and storage, and tidying them up.
-- **Backups and restore**, connections (MCP servers), web search, usage and export.
+- **Backups and restore**, connections (MCP servers), web search, usage charts, archived chats and export.
 - **Feels like a Mac app:** a sidebar and an inspector, the Settings window (⌘,), Project
   Settings (⌥⌘,), ⌘E to go to any coordinator or agent, ⌘P for the project's actions, SF Symbols,
   light and dark mode, and ⌘/ for every shortcut.

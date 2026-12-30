@@ -15,6 +15,7 @@ struct ProjectEditor: View {
     @State var draft = ProjectDraft()
     @State var base = ProjectDraft()
     @State var loaded = false
+    @State var deleting = false
     @State var err = ""
     @State var saving = false
     @State var details: JSON = .null  // GET /projects/{id}: secrets, repo_problems, mcp_reach
@@ -112,7 +113,8 @@ struct ProjectEditor: View {
                 : "Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository."
         case .image: return "The container image every chat starts from, built by the bootstrap script."
         case .environment: return "What each chat's container starts with: a start hook, variables and secrets."
-        case .models: return "The model its chats and agents use, what happens when its provider is busy, and the advisor."
+        case .models: return store.stagesSupported ? "The models its chats and agents use, and those that plan, advise on, test and review the work."
+            : "The model its chats and agents use, what happens when its provider is busy, and the advisor."
         case .permissions: return "What agents may do without asking you first."
         case .network: return "What chat containers can reach, and the outside tools its agents may use."
         case .machines: return "Which machines run its chats."
@@ -247,6 +249,8 @@ struct ProjectEditor: View {
             draft = ProjectDraft()
             nameFocused = true
         }
+        draft.staged = store.stagesSupported
+        draft.agentEfforts = store.agentEffortSupported
         base = draft
         fillDefaultModel()
         Task {
@@ -257,6 +261,7 @@ struct ProjectEditor: View {
             if let r = try? await c.get("/settings/advisor") { serverAdvisor = r["model"].string }
             await reloadDetails()
         }
+        Task { await store.loadModels(fresh: true) }
         Task { await store.loadAutomations() }
         Task { await store.loadMachines() }
         Task { await store.loadConnections() }
@@ -280,10 +285,11 @@ struct ProjectEditor: View {
     func save() {
         guard canSave else { return }
         let b: JSON
-        do { b = try draft.body() } catch {
+        do { b = try editing ? draft.patch(from: base) : draft.body() } catch {
             err = error.localizedDescription; section = .environment; return
         }
         guard store.client != nil else { err = "Not connected to the server."; return }
+        if editing && b.object.isEmpty { dismiss(); return }  // nothing changed
         saving = true
         err = ""
         Task {

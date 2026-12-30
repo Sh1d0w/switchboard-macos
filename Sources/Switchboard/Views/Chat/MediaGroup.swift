@@ -57,7 +57,7 @@ struct PosterImage: View {
         }
         .task(id: sha) {
             guard let c = store.client, APIClient.validSha(sha) else { failed = true; return }
-            if let d = try? await BlobCache.shared.data(sha: sha, client: c), let i = Media.strictImage(d) { image = i } else { failed = true }
+            if let i = await Pictures.poster(sha, client: c) { image = i } else if !Task.isCancelled { failed = true }
         }
     }
 }
@@ -141,44 +141,5 @@ private struct MediaTile: View {
         .accessibilityLabel(file["name"].string.isEmpty ? (video ? "video" : "picture") : file["name"].string)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
-    }
-}
-
-enum MediaViewer {
-    /// The viewer on one of a run's items: pictures and videos step through together.
-    @MainActor static func open(_ files: [JSON], at i: Int) {
-        let lb = LightboxModel.shared
-        lb.items = files.map { LightboxItem(sha: $0["sha"].string, name: $0["name"].string, mime: $0["mime"].string, caption: $0["caption"].string) }
-        lb.index = max(0, min(files.count - 1, i))
-        lb.shown = true
-    }
-}
-
-/// A video in the viewer: fetched when it's shown, then it plays.
-struct LightboxVideo: View {
-    @Environment(AppStore.self) private var store
-    let item: LightboxItem
-    @State private var player: AVPlayer?
-    @State private var failed = false
-
-    var body: some View {
-        ZStack {
-            if let player {
-                PlayerView(player: player)
-            } else if failed {
-                Label("Couldn't load the video", systemImage: "exclamationmark.triangle").foregroundStyle(.white)
-            } else {
-                ProgressView().controlSize(.large).tint(.white)
-            }
-        }
-        .task(id: item.sha) {
-            player?.pause(); player = nil; failed = false
-            guard let c = store.client, APIClient.validSha(item.sha),
-                  let url = try? await BlobCache.shared.file(sha: item.sha, name: item.name, client: c) else { failed = true; return }
-            let p = AVPlayer(url: url)
-            player = p
-            p.play()
-        }
-        .onDisappear { player?.pause() }
     }
 }

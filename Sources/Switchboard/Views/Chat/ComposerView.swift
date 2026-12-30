@@ -573,7 +573,7 @@ struct ComposerView: View {
                 Text(s.description).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             case .model(let m, let disabled):
                 Image(systemName: "cpu").foregroundStyle(.secondary).frame(width: 18)
-                Text(m.label)
+                Text(ModelNames.shortName(m))
                 Text(store.providerName(m.providerID)).font(.callout).foregroundStyle(.secondary)
                 if let d = disabled { Text(d).font(.caption).foregroundStyle(.sbOrange) }
             case .color:
@@ -624,11 +624,16 @@ struct ComposerView: View {
 }
 
 struct AttachmentStrip: View {
-    let chat: ChatSession
+    let files: [PendingFile]
+    let remove: (PendingFile) -> Void
+
+    init(files: [PendingFile], remove: @escaping (PendingFile) -> Void) { self.files = files; self.remove = remove }
+    init(chat: ChatSession) { self.init(files: chat.files) { chat.remove($0) } }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(chat.files) { f in
+                ForEach(files) { f in
                     ZStack(alignment: .topTrailing) {
                         Group {
                             if f.isPicture, Int64(f.size) <= UploadLimits.small, let d = f.data ?? f.path.flatMap({ try? Data(contentsOf: $0) }), let img = NSImage(data: d) {
@@ -642,6 +647,9 @@ struct AttachmentStrip: View {
                                         }
                                     }
                                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(f.error.isEmpty ? .clear : .sbRed, lineWidth: 2))
+                                    .onTapGesture { MediaViewer.open(files, at: f) }
+                                    .accessibilityLabel("Picture \(f.name)").accessibilityAddTraits(.isButton)
+                                    .accessibilityAction { MediaViewer.open(files, at: f) }
                             } else {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(f.name).font(.caption).lineLimit(1).truncationMode(.middle)
@@ -657,7 +665,7 @@ struct AttachmentStrip: View {
                                 .background(f.error.isEmpty ? Color.secondary.opacity(0.08) : Color.sbRed.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                             }
                         }
-                        Button { chat.remove(f) } label: {
+                        Button { remove(f) } label: {
                             Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
                         }
                         .buttonStyle(.plain).offset(x: 5, y: -5)

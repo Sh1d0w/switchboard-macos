@@ -13,6 +13,9 @@ struct DockPulls: View {
     /// The request previewed in place of the list (on a server with the preview).
     @State private var open: (repo: String, number: Int, row: JSON, project: String)? = nil
 
+    /// This chat's commits in a repository that no request shows, opened in the list's place.
+    @State private var openBranch = ""
+
     private var tid: String { store.chat?.threadID ?? "" }
     private var lean: Bool { store.chat?.thread?.isCoordinator ?? false }
 
@@ -30,12 +33,73 @@ struct DockPulls: View {
                            onBack: { open = nil },
                            onOther: { r, n in open = (r, n, raw.first { $0["repo"].string == r && $0["number"].int == n } ?? .null, o.project) })
                     .id("\(o.repo)#\(o.number)")
+            } else if !openBranch.isEmpty {
+                BranchDetailView(tid: tid, repo: openBranch, onBack: { openBranch = "" })
             } else {
                 list(all: all, shown: shown)
             }
         }
+        .task(id: tid) { if !lean { DockStore.shared.ensureChanges(store, tid, age: 0) } }
+        // a push, or a turn's end, changes what the branch has
+        .onChange(of: store.threads[tid]?.isWorking ?? false) { _, w in if !w && !lean { DockStore.shared.fetchChanges(store, tid) } }
+        .onChange(of: raw.filter { $0["thread_id"].string == tid }.map { $0["repo"].string + $0["head_sha"].string }) { _, _ in
+            if !lean { DockStore.shared.fetchChanges(store, tid) }
+        }
+        .onChange(of: "\(DockStore.shared.openRepo)|\(loaded)", initial: true) { _, _ in openWanted() }
         // (another project's list: the preview goes back to it)
         .onChange(of: store.currentProjectID) { _, _ in open = nil }
+    }
+
+    /// A comment's link: its repository's request (the open one, else the last), or the branch.
+    private func openWanted() {
+        let repo = DockStore.shared.openRepo
+        guard loaded, !repo.isEmpty else { return }
+        DockStore.shared.openRepo = ""
+        let prs = raw.filter { $0["thread_id"].string == tid && $0["repo"].string == repo }
+        if let p = prs.first(where: { $0["state"].string == "open" }) ?? prs.max(by: { $0["number"].int < $1["number"].int }), store.whoami["pull_preview"].bool {
+            openBranch = ""; show(p)
+        } else { open = nil; openBranch = repo }
+    }
+
+    /// What the chat committed that no request shows, a row per repository.
+    static func loose(repos: [JSON], pulls: [JSON], tid: String, loading: Bool) -> [JSON] {
+        repos.filter { r in
+            let prs = pulls.filter { $0["thread_id"].string == tid && $0["repo"].string == r["repo"].string }
+            if !prs.isEmpty && loading { return false }  // (its head may be the older one)
+            let err = r["error"].string
+            if !err.isEmpty { return prs.isEmpty && err != "Nothing committed yet." }
+            return !r["files"].array.isEmpty && !prs.contains { $0["head_sha"].string == r["head"].string }
+        }
+    }
+
+    static func looseLine(_ r: JSON) -> String {
+        if !r["error"].string.isEmpty { return r["error"].string }
+        let files = r["files"].array, n = r["commits"].array.count, (a, d) = DiffParse.counts(files)
+        return [n == 1 ? "1 commit" : "\(n) commits", DiffParse.filesLabel(files.count), "+\(a) \u{2212}\(d)"].joined(separator: "  ·  ")
+    }
+
+    private func looseRows(_ rows: [JSON]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("On this chat's branch").foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.["repo"].string) { r in
+                    let bad = !r["error"].string.isEmpty
+                    Button { openBranch = r["repo"].string } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: bad ? "exclamationmark.triangle" : "circle.and.line.horizontal").foregroundStyle(bad ? Color.sbYellow : .secondary).frame(width: 24)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(r["repo"].string).fontWeight(.medium)
+                                Text(Self.looseLine(r)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(10).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 
     /// A row opens its preview in the app; a server from before the preview opens it on the host.
@@ -51,14 +115,19 @@ struct DockPulls: View {
         VStack(spacing: 0) {
             DockHeader(title: lean ? "Open pull requests" : "Pull requests",
                        detail: lean ? "\(shown.count) open" : DockRules.prSummary(shown)) {
-                DockIconButton(label: "Check again on GitHub/GitLab", symbol: "arrow.clockwise") { Task { await load(refresh: true) } }
+                DockIconButton(label: "Check again on GitHub/GitLab", symbol: "arrow.clockwise") {
+                    Task { await load(refresh: true) }
+                    if !lean { DockStore.shared.fetchChanges(store, tid) }
+                }
             }
             Picker("Scope", selection: $scope) {
                 ForEach(DockArtifacts.Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.bottom, 6)
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.sbRed).padding(.horizontal, 14) }
-            if shown.isEmpty {
+            let st = DockStore.shared.state(tid)
+            let loose = lean ? [] : Self.loose(repos: st.repos, pulls: raw, tid: tid, loading: st.loading)
+            if shown.isEmpty && loose.isEmpty {
                 empty(all: all)
                 Spacer()
             } else {
@@ -76,8 +145,9 @@ struct DockPulls: View {
                             Text("Merged and closed requests stay here for a week (the latest 20).")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
+                        if !loose.isEmpty { looseRows(loose) }
                     }
-                    .padding(14)
+                    .padding(14).frame(maxWidth: 900).frame(maxWidth: .infinity)
                 }
             }
         }

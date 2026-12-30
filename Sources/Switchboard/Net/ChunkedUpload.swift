@@ -114,6 +114,8 @@ struct UploadRate {
     enum Outcome { case done(JSON), failed(String), cancelled }
 
     let threadID: String
+    /// Where the server keeps the files: the chat, or an Operator conversation.
+    let holder: String
     let url: URL
     let name: String
     let size: Int64
@@ -139,7 +141,8 @@ struct UploadRate {
     private var shown: Double = 0
     private var task: Task<Outcome, Never>?
 
-    init(threadID: String, url: URL, name: String, size: Int64, limits: UploadLimits, transport: @escaping () -> UploadTransport?) {
+    init(threadID: String, url: URL, name: String, size: Int64, limits: UploadLimits, holder: String? = nil, transport: @escaping () -> UploadTransport?) {
+        self.holder = holder ?? "/threads/\(threadID)"
         self.threadID = threadID; self.url = url; self.name = name; self.size = size
         self.maxFile = limits.maxFile; self.chunk = limits.chunk; self.transport = transport
     }
@@ -178,7 +181,7 @@ struct UploadRate {
             case .create:
                 let body = JSON.object(["name": .string(name), "size": .number(Double(size))]).data()
                 // not stopped by a cancel: the server may have made the upload already, and only its answer names it
-                let path = "/threads/\(threadID)/uploads", tr = transport()
+                let path = holder + "/uploads", tr = transport()
                 let (status, j) = await Task { (try? await tr?.send("POST", path, query: [:], body: body, timeout: 60, progress: nil)) ?? (0, .null) }.value
                 let made = j["id"].string
                 if phase == .cancelled {

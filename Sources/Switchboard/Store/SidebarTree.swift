@@ -5,7 +5,6 @@ struct SidebarProject: Identifiable {
     var project: Project
     var main: ChatThread?
     var rows: [SidebarRow]
-    var archived: [ChatThread]
     var needs: Int
     var working: Int
     var id: String { project.id }
@@ -28,7 +27,6 @@ struct SidebarRow: Identifiable {
             let all = byProject[p.id] ?? []
             let main = mainChat(of: p.id)
             var rows: [SidebarRow] = []
-            var archived: [ChatThread] = []
             @MainActor func shown(_ t: ChatThread) -> Bool {
                 if !isArchived(t) { return true }
                 let st = stateOf(t)
@@ -36,7 +34,7 @@ struct SidebarRow: Identifiable {
             }
             @MainActor func walk(_ parent: String, depth: Int) {
                 for c in all.filter({ $0.parentID == parent }).sorted(by: { $0.created < $1.created }) {
-                    if shown(c) { rows.append(SidebarRow(kind: .agent, thread: c, depth: depth)) } else { archived.append(c) }
+                    if shown(c) { rows.append(SidebarRow(kind: .agent, thread: c, depth: depth)) }
                     walk(c.id, depth: depth + 1)
                 }
             }
@@ -49,7 +47,7 @@ struct SidebarRow: Identifiable {
                 rows.append(SidebarRow(kind: .pending, spawn: s, depth: 1))
             }
             for t in tops {
-                if shown(t) { rows.append(SidebarRow(kind: .other, thread: t, depth: 0)) } else { archived.append(t) }
+                if shown(t) { rows.append(SidebarRow(kind: .other, thread: t, depth: 0)) }
                 walk(t.id, depth: 1)
                 for s in spawns where s.parentID == t.id && visibleTops.contains(t.id) {
                     rows.append(SidebarRow(kind: .pending, spawn: s, depth: 2))
@@ -58,7 +56,7 @@ struct SidebarRow: Identifiable {
             let counted = ([main].compactMap { $0 }) + rows.compactMap(\.thread)
             let needs = counted.reduce(0) { n, t in n + inbox.filter { $0.threadID == t.id }.count }
             let working = counted.filter { [.working, .starting].contains(stateOf($0)) }.count
-            result.append(SidebarProject(project: p, main: main, rows: rows, archived: archived.sorted { $0.created > $1.created },
+            result.append(SidebarProject(project: p, main: main, rows: rows,
                                          needs: needs, working: working))
         }
         return result
@@ -69,7 +67,7 @@ struct SidebarRow: Identifiable {
         var out: [String] = []
         for sp in sidebar() {
             if let m = sp.main { out.append(m.id) }
-            if collapsed.contains(sp.id) && sp.id != currentProjectID { continue }
+            if !expanded.contains(sp.id) { continue }
             out += sp.rows.compactMap(\.thread?.id)
         }
         return out

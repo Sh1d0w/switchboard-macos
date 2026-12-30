@@ -3,7 +3,7 @@ import PDFKit
 import SwiftUI
 
 
-/// A picture from the server's blobs (never any other URL).
+/// A picture's tile from the server's blobs (never any other URL).
 struct BlobImage: View {
     @Environment(AppStore.self) private var store
     let sha: String
@@ -12,7 +12,7 @@ struct BlobImage: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let image = image ?? Pictures.madeTile(sha) {
                 Image(nsImage: image).resizable().scaledToFill()
             } else if failed {
                 Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
@@ -23,28 +23,10 @@ struct BlobImage: View {
         }
         .task(id: sha) {
             guard let c = store.client else { return }
-            do {
-                let d = try await BlobCache.shared.data(sha: sha, client: c)
-                image = NSImage(data: d)
-                failed = image == nil
-            } catch { failed = true }
+            failed = false
+            do { image = try await Pictures.tile(sha, client: c) } catch { if !Task.isCancelled { failed = true } }
         }
     }
-}
-
-struct LightboxItem: Identifiable, Equatable {
-    var id: String { sha }
-    var sha: String
-    var name: String
-    var mime: String
-    var caption: String
-}
-
-@MainActor @Observable final class LightboxModel {
-    static let shared = LightboxModel()
-    var items: [LightboxItem] = []
-    var index = 0
-    var shown = false
 }
 
 /// Pictures and files above a user's bubble, or an agent's files in the main chat.
@@ -136,10 +118,7 @@ struct PictureTile: View {
     }
 
     private func open() {
-        let lb = LightboxModel.shared
-        lb.items = all.map { LightboxItem(sha: $0["sha"].string, name: $0["name"].string, mime: $0["mime"].string, caption: $0["caption"].string) }
-        lb.index = index
-        lb.shown = true
+        MediaViewer.open(all, at: index)
     }
 }
 
@@ -294,7 +273,7 @@ struct DocumentCard: View {
         let sha = pv["sha"].string.isEmpty ? file["sha"].string : pv["sha"].string
         if !force && pv["size"].int > 25 * 1024 * 1024 { askLarge = true; return }
         do {
-            let d = try await BlobCache.shared.data(sha: sha, client: c)
+            let d = try await BlobCache.shared.data(sha: sha, name: "document", client: c)
             guard let doc = PDFDocument(data: d), let p = doc.page(at: 0) else { failed = "this PDF can't be opened"; return }
             pageCount = doc.pageCount
             page = p.thumbnail(of: CGSize(width: 480, height: 600), for: .cropBox)
@@ -356,6 +335,7 @@ struct DocumentViewer: View {
                 }
             }
             .background(Color.secondary.opacity(0.08))
+            if target != nil {  // (one sent to Operator takes no comments)
             Divider()
             HStack(alignment: .bottom) {
                 TextField(box == nil ? "Comment on this \(unit)…" : "Comment on the part you marked…", text: $comment, axis: .vertical)
@@ -365,10 +345,11 @@ struct DocumentViewer: View {
                     .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending || target == nil)
             }
             .padding(12)
+            }
         }
         .frame(minWidth: 720, minHeight: 640)
         .task {
-            if let c = store.client, let d = try? await BlobCache.shared.data(sha: pdfSha, client: c) { doc = PDFDocument(data: d) }
+            if let c = store.client, let d = try? await BlobCache.shared.data(sha: pdfSha, name: "document", client: c) { doc = PDFDocument(data: d) }
         }
     }
 
@@ -436,70 +417,4 @@ enum DocComments {
         let pw = min(100 - px, Int((w * 100 + 0.5).rounded(.down))), ph = min(100 - py, Int((h * 100 + 0.5).rounded(.down)))
         return (px, py, pw, ph)
     }
-}
-
-/// The picture viewer: the row's pictures, zoom, step, download.
-struct LightboxView: View {
-    @Environment(AppStore.self) private var store
-    @Bindable var model = LightboxModel.shared
-    @State private var zoom: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @GestureState private var drag: CGSize = .zero
-    @State private var folded = false  // a tap on the picture folds the bars away, and back
-
-    var body: some View {
-        if model.shown, model.items.indices.contains(model.index) {
-            let item = model.items[model.index]
-            ZStack {
-                Color.black.opacity(0.88).ignoresSafeArea().onTapGesture { close() }
-                if Media.isVideo(item.mime) {
-                    LightboxVideo(item: item).padding(60)
-                } else {
-                BlobImage(sha: item.sha).scaledToFit()
-                    .scaleEffect(zoom)
-                    .offset(x: offset.width + drag.width, y: offset.height + drag.height)
-                    .gesture(MagnifyGesture().onChanged { v in zoom = min(6, max(1, v.magnification)) })
-                    .simultaneousGesture(DragGesture().updating($drag) { v, s, _ in if zoom > 1 { s = v.translation } }
-                        .onEnded { v in if zoom > 1 { offset.width += v.translation.width; offset.height += v.translation.height } })
-                    .onTapGesture(count: 2) { withAnimation { zoom = zoom > 1 ? 1 : 2.5; offset = .zero } }
-                    .onTapGesture(count: 1) { withAnimation(.easeInOut(duration: 0.18)) { folded.toggle() } }
-                    .accessibilityAction(named: folded ? "Show the bars" : "Hide the bars") { folded.toggle() }
-                    .padding(60)
-                }
-                VStack {
-                    HStack {
-                        Text("\(model.index + 1) / \(model.items.count)").foregroundStyle(.white).monospacedDigit()
-                        Spacer()
-                        Button { store.saveBlob(sha: item.sha, name: item.name, mime: item.mime) } label: { Image(systemName: "arrow.down.circle.fill") }
-                            .accessibilityLabel("Download")
-                        Button { close() } label: { Image(systemName: "xmark.circle.fill") }
-                            .keyboardShortcut(.cancelAction).accessibilityLabel("Close")
-                    }
-                    .font(.title2).buttonStyle(.plain).foregroundStyle(.white).padding(16)
-                    Spacer()
-                    HStack {
-                        Button { step(-1) } label: { Image(systemName: "chevron.left.circle.fill") }
-                            .keyboardShortcut(.leftArrow, modifiers: []).disabled(model.index == 0)
-                        Spacer()
-                        VStack {
-                            Text(item.name).foregroundStyle(.white)
-                            if !item.caption.isEmpty { Text(item.caption).font(.callout).foregroundStyle(.white.opacity(0.8)) }
-                        }
-                        Spacer()
-                        Button { step(1) } label: { Image(systemName: "chevron.right.circle.fill") }
-                            .keyboardShortcut(.rightArrow, modifiers: []).disabled(model.index >= model.items.count - 1)
-                    }
-                    .font(.largeTitle).buttonStyle(.plain).foregroundStyle(.white).padding(20)
-                }
-                .opacity(folded ? 0 : 1)
-                .allowsHitTesting(!folded)  // (a folded button doesn't take the click meant for the viewer)
-            }
-            .transition(.opacity)
-        }
-    }
-
-    private func step(_ d: Int) {
-        model.index = max(0, min(model.items.count - 1, model.index + d)); zoom = 1; offset = .zero
-    }
-    private func close() { model.shown = false; zoom = 1; offset = .zero; folded = false }
 }

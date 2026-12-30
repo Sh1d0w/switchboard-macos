@@ -203,7 +203,7 @@ enum Sandbox {
     static let canvasHook = """
     (function(){var h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.sbcanvas;if(!h)return;
     var post=h.postMessage.bind(h);['info','log'].forEach(function(k){var o=console[k];console[k]=function(){
-    try{var m=arguments[0];if(typeof m==='string'&&m.slice(0,10)==='sb-canvas '&&m.length<=20000)post(m)}catch(e){}
+    try{var m=arguments[0];if(typeof m==='string'&&(m.slice(0,10)==='sb-canvas '||m.slice(0,8)==='sb-plan ')&&m.length<=20000)post(m)}catch(e){}
     return o.apply(console,arguments)}})})();
     """
 
@@ -328,6 +328,9 @@ final class SandboxWKWebView: WKWebView {
     /// A pull request page's media, from the server.
     @ObservationIgnored var media: SandboxSchemeHandler.Media?
 
+    /// The next source is this page after an answer: put in place, not loaded again.
+    @ObservationIgnored var inPlace = false
+
     /// Shows `html` (an HTML page) or a mermaid source; the same source again keeps the page.
     func show(_ source: String, kind: String, canvas: Bool) {
         let k = kind == "mermaid" || kind == "pr" ? kind : "html"
@@ -335,6 +338,15 @@ final class SandboxWKWebView: WKWebView {
         if newKey == key, webView != nil { return }
         key = newKey
         lastSource = (source, k, canvas)
+        if inPlace, let w = webView {
+            inPlace = false
+            Task {
+                let took = try? await w.evaluateJavaScript("sbPlan.update(\(JSON.string(source).text()))") as? Bool
+                if took != true, key == newKey { await load(source, kind: k, canvas: canvas, key: newKey) }
+            }
+            return
+        }
+        inPlace = false
         Task { await load(source, kind: k, canvas: canvas, key: newKey) }
     }
 

@@ -15,6 +15,9 @@ final class LoopbackAuth {
     private var done = false
     private var timeout: Task<Void, Never>?
     private var onDone: ((Outcome) -> Void)?
+    /// It stays open after the browser came back, for a second round (`expect` arms it again),
+    /// until it's cancelled or its time is up.
+    var stays = false
     /// What the page says when the browser comes back (title, text).
     var okPage = ("Back to Switchboard", "You can close this tab: Switchboard finishes the sign-in.")
 
@@ -93,7 +96,11 @@ final class LoopbackAuth {
     private func accept(_ c: NWConnection) {
         if done { c.cancel(); return }
         c.start(queue: .main)
-        let kill = Task { try? await Task.sleep(for: .seconds(10)); c.cancel() }
+        let kill = Task {
+            // (called off once the request is in: closing then would cut the reply short)
+            guard (try? await Task.sleep(for: .seconds(10))) != nil else { return }
+            c.cancel()
+        }
         read(c, buf: Data(), kill: kill)
     }
 
@@ -152,6 +159,7 @@ final class LoopbackAuth {
             return
         }
         respond(c, 200, okPage.0, okPage.1)
+        if stays { expectedPath = ""; onDone?(.query(q, hasIss: hasIss)); return }
         finish(.query(q, hasIss: hasIss))
     }
 

@@ -140,13 +140,10 @@ struct OnbAutomationEditor: View {
                 }
                 .disabled(!model.isNew)
                 .help(model.isNew ? "" : "An automation stays in its project. Duplicate it (⌘D) to copy it to another.")
-                Picker("Model", selection: field(\.model)) {
+                LabeledContent("Model") {
                     let def = project?.defaultModel ?? ""
-                    Text("Project default (\(def.isEmpty ? "none" : store.modelLabel(def)))").tag("")
-                    if !d.model.isEmpty && !toolModels.contains(where: { $0.id == d.model }) {
-                        Text("\(d.model) (not available)").tag(d.model)
-                    }
-                    ForEach(toolModels) { m in Text(store.modelLabel(m.id)).tag(m.id) }
+                    ModelField(models: toolModels, choices: [.init(id: "", name: "Project default", note: def.isEmpty ? "none" : store.modelLabel(def))],
+                               value: d.model) { field(\.model).wrappedValue = $0 }
                 }
                 reposRow
             }

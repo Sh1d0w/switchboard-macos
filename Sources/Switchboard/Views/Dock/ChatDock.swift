@@ -59,7 +59,7 @@ final class DockData {
 }
 
 /// The chat's views in its header's row: icons with their live state (client contract, "The chat
-/// dock"). This chat's work (its changes and pull requests) and its artifacts (in an agent's
+/// dock"). This chat's work (its pull requests) and its artifacts (in an agent's
 /// chat, the ones made there; the coordinator's: the project's). A pill opens its view over the
 /// window (the pill of the view showing is marked). Memory, Skills and Connected tools are in the
 /// header's ••• menu (and the Overview's tabs).
@@ -78,14 +78,12 @@ struct ChatDock: View {
     var body: some View {
         let data = DockData.shared
         let dock = DockStore.shared
-        let st = dock.state(tid)
-        let changes = DockPills.changes(repos: st.repos, error: st.error, known: st.known, readAt: st.readAt,
-                                        drafts: dock.drafts(tid).count, working: thread?.isWorking ?? false)
         let tree = DockRules.tree(tid, parents: store.threads.mapValues(\.parentID))
         let prs = store.pulls
         let pulls = DockPills.pulls(tree: prs.filter { tree.contains($0.threadID) }, others: prs.filter { !tree.contains($0.threadID) }, lean: lean)
+            .with(drafts: lean ? 0 : dock.drafts(tid).count)
         let arts = data.artifactCount(pid: pid, tid: tid, wholeProject: wholeProject)
-        row(form: 3, changes: changes, pulls: pulls, arts: arts)
+        row(form: 3, pulls: pulls, arts: arts)
         .task(id: pid) { data.loadTools(store, pid) }
         .task(id: tid) { data.loadArtifacts(store, pid: pid, tid: tid, wholeProject: wholeProject) }
         .onChange(of: store.project(pid)?.network) { _, _ in data.loadTools(store, pid) }
@@ -97,9 +95,8 @@ struct ChatDock: View {
         }
     }
 
-    private func row(form: Int, changes: DockPills.ChangesLook, pulls: DockPills.PullsLook, arts: Int?) -> some View {
+    private func row(form: Int, pulls: DockPills.PullsLook, arts: Int?) -> some View {
         HStack(spacing: 4) {
-            if !lean { changesPill(changes, form: form) }
             pullsPill(pulls, form: form)
             DockPill(active: store.dock == .artifacts, dimmed: (arts ?? 0) == 0, flat: true,
                      help: artifactsTip(arts), action: { open(.artifacts) }) {
@@ -108,26 +105,6 @@ struct ChatDock: View {
             }
         }
         .fixedSize()
-    }
-
-    private func changesPill(_ c: DockPills.ChangesLook, form: Int) -> some View {
-        DockPill(active: store.dock == .changes, dimmed: c.dimmed, flat: true, help: c.tip, action: { open(.changes) }) {
-            Image(systemName: "plus.forwardslash.minus")
-            if let n = c.files {
-                Text(form < 2 ? (n == 1 ? "1 file" : "\(n) files") : "\(n)").fontWeight(.semibold)
-                if c.lines && form < 3 {
-                    Text("+\(c.added)").font(.system(size: 11).monospaced()).foregroundStyle(.sbGreen)
-                    Text("\u{2212}\(c.deleted)").font(.system(size: 11).monospaced()).foregroundStyle(.sbRed)
-                }
-            } else if form < 3 || c.warn {
-                Text("Changes")
-            }
-            if c.warn { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.sbYellow) }
-            if c.drafts > 0 {
-                Image(systemName: "text.bubble").font(.system(size: 11)).foregroundStyle(.sbYellow)
-                Text("\(c.drafts)").foregroundStyle(.sbYellow)
-            }
-        }
     }
 
     private func pullsPill(_ p: DockPills.PullsLook, form: Int) -> some View {
@@ -142,6 +119,10 @@ struct ChatDock: View {
                 if !p.number.isEmpty { Text(p.number).fontWeight(.semibold) }
             }
             if let g = p.glyph { Image(systemName: g.symbol).font(.system(size: 11)).foregroundStyle(Self.color(g.tint) ?? .secondary) }
+            if p.drafts > 0 {
+                Image(systemName: "text.bubble").font(.system(size: 11)).foregroundStyle(.sbYellow)
+                Text("\(p.drafts)").foregroundStyle(.sbYellow)
+            }
         }
     }
 

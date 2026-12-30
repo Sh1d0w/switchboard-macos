@@ -426,6 +426,14 @@ struct ProjectDraft: Equatable {
     var fallbackModel = ""
     var advisor = ""  // "" the server's default, "off", or a model id
     var effort = ""
+    var agentEffort = ""
+    /// planner, advisor, tester and reviewer: each one's model ("" none) and effort.
+    struct Stage: Equatable { var model = "", effort = "" }
+    var stages: [String: Stage] = [:]
+    /// What the server knows: stage agents (else only the advisor), the agent model's effort.
+    var staged = false
+    var agentEfforts = false
+    static let stageKeys = ["planner", "advisor", "tester", "reviewer"]
 
     init() {}
 
@@ -439,6 +447,8 @@ struct ProjectDraft: Equatable {
         labelsText = p.machineLabels.joined(separator: ", ")
         defaultModel = p.defaultModel; agentModel = p.defaultAgentModel; fallbackModel = p.fallbackModel
         advisor = p.advisor; effort = p.defaultEffort
+        agentEffort = p.raw["default_agent_effort"].string
+        for (k, v) in p.raw["stages"].object { stages[k] = Stage(model: v["model"].string, effort: v["effort"].string) }
     }
 
     var allow: [String] { allowPresets + ProjectForm.hosts(allowHosts) }
@@ -449,7 +459,18 @@ struct ProjectDraft: Equatable {
     func body() throws -> JSON {
         let v = ProjectForm.parseVars(envText)
         if !v.bad.isEmpty { throw AppError.message("Variables must be KEY=VALUE: \(v.bad)") }
-        return bodyWith(env: .object(v.map.mapValues { .string($0) }))
+        var o = bodyWith(env: .object(v.map.mapValues { .string($0) })).object
+        // (a new project names only the stages that are set)
+        if staged { o["stages"] = .object(o["stages"]!.object.filter { !$0.value["model"].string.isEmpty }) }
+        if o["stages"]?.object.isEmpty == true { o["stages"] = nil }
+        return .object(o)
+    }
+
+    private var stagesJSON: JSON {
+        .object(Dictionary(uniqueKeysWithValues: Self.stageKeys.map { k in
+            let s = stages[k] ?? Stage()
+            return (k, ["model": .string(s.model), "effort": .string(s.model.isEmpty ? "" : s.effort)])
+        }))
     }
 
     /// For comparing: malformed variables give their text instead of failing.
@@ -465,14 +486,28 @@ struct ProjectDraft: Equatable {
             return Repo(name: n.isEmpty ? ProjectForm.repoName(u) : n, url: u,
                         branch: r.branch.trimmingCharacters(in: .whitespaces), conn: r.conn).json
         }
-        return [
+        var o: [String: JSON] = [
             "name": .string(name.trimmingCharacters(in: .whitespaces)), "repos": .array(rs), "bootstrap": .string(bootstrap),
             "start_hook": .string(startHook), "env": env, "network": .string(network),
             "allow": .array(allow.map { .string($0) }), "permission": .string(permission),
             "machine_labels": .array(ProjectForm.labels(labelsText).map { .string($0) }),
             "fallback_model": .string(fallbackModel), "default_agent_model": .string(agentModel),
-            "advisor": .string(advisor), "default_effort": .string(effort), "default_model": .string(defaultModel),
+            "default_effort": .string(effort), "default_model": .string(defaultModel),
         ]
+        if agentEfforts { o["default_agent_effort"] = .string(agentEffort) }
+        if staged { o["stages"] = stagesJSON } else { o["advisor"] = .string(advisor) }
+        return .object(o)
+    }
+
+    /// What a Save of an existing project sends: only the fields that differ from `base` (any
+    /// other in the body, even at its present value, makes the server ask for a confirmation).
+    func patch(from base: ProjectDraft) throws -> JSON {
+        _ = try body()  // (a malformed variable)
+        let a = draftBody.object, b = base.draftBody
+        var out = a.filter { b[$0.key] != $0.value }
+        // only the stages that changed
+        if let s = out["stages"] { out["stages"] = .object(s.object.filter { b["stages"][$0.key] != $0.value }) }
+        return .object(out)
     }
 
     enum Section: String, CaseIterable, Identifiable {
@@ -488,7 +523,7 @@ struct ProjectDraft: Equatable {
         if d(["name", "repos"]) { out.insert(.general) }
         if d(["bootstrap"]) { out.insert(.image) }
         if d(["start_hook", "env"]) { out.insert(.environment) }
-        if d(["default_model", "default_agent_model", "default_effort", "fallback_model", "advisor"]) { out.insert(.models) }
+        if d(["default_model", "default_agent_model", "default_effort", "default_agent_effort", "fallback_model", "advisor", "stages"]) { out.insert(.models) }
         if d(["permission"]) { out.insert(.permissions) }
         if d(["network", "allow"]) { out.insert(.network) }
         if d(["machine_labels"]) { out.insert(.machines) }
